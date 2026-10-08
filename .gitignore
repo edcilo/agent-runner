@@ -1,0 +1,15 @@
+# macOS
+.DS_Store
+
+# Node
+node_modules/
+dist/
+coverage/
+*.log
+
+# Entorno local
+.env
+.env.*
+
+# Directorios de trabajo del orquestador
+.agent-work/
