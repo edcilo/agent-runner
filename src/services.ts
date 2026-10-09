@@ -15,6 +15,7 @@ import { createWorkspace } from "./orchestrator/workspace.js";
 import { createSandboxAgent } from "./sandbox/agent-runner.js";
 import { AGENT_GIT_IDENTITY } from "./sandbox/prompts.js";
 import { createMirrorDeps, syncMirror } from "./sandbox/mirror.js";
+import { createRunLog } from "./sandbox/run-log.js";
 import { createSbxClient } from "./sandbox/sbx.js";
 import { createCommandRunner } from "./system/command.js";
 
@@ -66,6 +67,7 @@ function createRealAgent(config: Config, octokit: Octokit, log: (message: string
       modelFor: (task) => selectModel(task.labels, agent.model, log),
       mainGuard: createMainGuard(octokit, { owner, repo }, AGENT_GIT_IDENTITY.email),
       branches: createBranchFinder(octokit, { owner, repo }),
+      runLog: createRunLog(agent.logsDir),
       log,
     },
     {

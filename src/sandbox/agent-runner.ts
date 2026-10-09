@@ -8,6 +8,7 @@ import { parseClaudeOutput, type AgentUsage } from "./claude-output.js";
 import { classifyClaudeFailure, FAILURE_HINTS } from "./failures.js";
 import type { Mirror } from "./mirror.js";
 import { AGENT_GIT_IDENTITY, agentBranch, buildClaudeCommand, type PromptContext } from "./prompts.js";
+import type { RunLog, RunRecord } from "./run-log.js";
 import type { SbxClient } from "./sbx.js";
 
 export interface SandboxAgentOptions {
@@ -31,6 +32,8 @@ export interface SandboxAgentDeps {
   mainGuard: MainGuard;
   /** Para enlazar la rama del agente en los fallos. */
   branches: BranchFinder;
+  /** Log completo de cada ejecución (salida de Claude sin recortar). */
+  runLog: RunLog;
   log(message: string): void;
 }
 
@@ -70,11 +73,12 @@ export function createSandboxAgent(deps: SandboxAgentDeps, options: SandboxAgent
         await sbx.copyIn(name, taskFile, REMOTE_TASK_FILE);
 
         log(`#${task.number}: agente en ejecución (${model})`);
+        const startedAt = new Date();
         const execution = await sbx.exec(name, buildClaudeCommand(ctx, { model, maxTurns: options.maxTurns }), {
           timeoutMs: options.timeoutMs,
         });
         const branch = agentBranch(task.number);
-        const result = await interpret(execution, deps.pulls, branch, options.timeoutMs);
+        let result = await interpret(execution, deps.pulls, branch, options.timeoutMs);
 
         // Capa 3: se verifica siempre, con cualquier desenlace. Si la verificación falla, se propaga:
         // sin poder comprobar la rama base, la tarea no se da por buena.
@@ -82,9 +86,28 @@ export function createSandboxAgent(deps: SandboxAgentDeps, options: SandboxAgent
         if (agentCommits.length > 0) {
           const shas = agentCommits.map((commit) => commit.sha.slice(0, 7)).join(", ");
           log(`#${task.number}: ⚠️ commits del agente en ${options.base}: ${shas}`);
-          return await withContext(mainPushFailure(options.base, agentCommits, result.usage), deps, branch);
+          result = mainPushFailure(options.base, agentCommits, result.usage);
         }
-        return result.status === "failure" ? await withContext(result, deps, branch) : result;
+        if (result.status === "failure") result = await withContext(result, deps, branch);
+
+        const finishedAt = new Date();
+        await writeRunLog(deps, task.number, {
+          issue: task.number,
+          startedAt: startedAt.toISOString(),
+          finishedAt: finishedAt.toISOString(),
+          durationMs: finishedAt.getTime() - startedAt.getTime(),
+          model,
+          sandbox: name,
+          mirrorSha: mirror.headSha,
+          result,
+          claude: {
+            exitCode: execution.exitCode,
+            timedOut: execution.timedOut,
+            stdout: execution.stdout,
+            stderr: execution.stderr,
+          },
+        });
+        return result;
       } finally {
         if (options.keepSandbox) {
           log(`#${task.number}: sandbox conservado (${name})`);
@@ -176,6 +199,15 @@ function mainPushFailure(base: string, commits: BranchCommit[], usage?: AgentUsa
 }
 
 type Failure = Extract<AgentResult, { status: "failure" }>;
+
+/** Un fallo al escribir el log se registra y no afecta el resultado. */
+async function writeRunLog(deps: SandboxAgentDeps, issue: number, record: RunRecord): Promise<void> {
+  try {
+    deps.log(`#${issue}: log completo en ${await deps.runLog.write(record)}`);
+  } catch (error) {
+    deps.log(`#${issue}: no se pudo escribir el log completo: ${(error as Error).message}`);
+  }
+}
 
 /**
  * Agrega a un fallo la rama y el PR que el agente alcanzó a dejar, para ver hasta dónde llegó.

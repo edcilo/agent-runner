@@ -68,6 +68,7 @@ function setup(
     } as SandboxAgentDeps["pulls"],
     modelFor: vi.fn(() => "claude-opus-5-5"),
     mainGuard: { check: vi.fn(async () => (calls.push("mainGuard"), overrides.mainCommits ?? [])) },
+    runLog: { write: vi.fn(async () => "/logs/issue-12-x.json") },
     branches: {
       find: vi.fn(async (name: string) =>
         overrides.branchExists ? { name, url: `https://github.com/edcilo/docker-sandbox-test/tree/${name}` } : undefined,
@@ -351,6 +352,47 @@ describe("createSandboxAgent", () => {
       await createSandboxAgent(deps, options).run({ task, taskFile: "t" });
 
       expect(deps.branches.find).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("log completo de la ejecución", () => {
+    it("guarda la salida completa de Claude y el resultado final", async () => {
+      const { deps } = setup({ claude: { timedOut: true, exitCode: null, stdout: "parcial", stderr: "trabajando" } });
+
+      await createSandboxAgent(deps, options).run({ task, taskFile: "t" });
+
+      expect(deps.runLog.write).toHaveBeenCalledWith(
+        expect.objectContaining({
+          issue: 12,
+          model: "claude-opus-5-5",
+          sandbox: NAME,
+          mirrorSha: "abc123",
+          claude: { exitCode: null, timedOut: true, stdout: "parcial", stderr: "trabajando" },
+          result: expect.objectContaining({ status: "failure", kind: "timeout" }),
+          startedAt: expect.any(String),
+          finishedAt: expect.any(String),
+          durationMs: expect.any(Number),
+        }),
+      );
+    });
+
+    it("registra el resultado ya clasificado (por ejemplo, main_push)", async () => {
+      const { deps } = setup({
+        mainCommits: [{ sha: "abcdef1", url: "u", message: "m", authorEmail: "a", committerEmail: "a" }],
+      });
+
+      await createSandboxAgent(deps, options).run({ task, taskFile: "t" });
+
+      expect(vi.mocked(deps.runLog.write).mock.calls[0]?.[0].result).toMatchObject({ kind: "main_push" });
+    });
+
+    it("un error al escribir el log no afecta el resultado", async () => {
+      const { deps } = setup();
+      vi.mocked(deps.runLog.write).mockRejectedValue(new Error("disco lleno"));
+
+      await expect(createSandboxAgent(deps, options).run({ task, taskFile: "t" })).resolves.toMatchObject({
+        status: "success",
+      });
     });
   });
 });

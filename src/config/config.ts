@@ -37,6 +37,7 @@ export interface Config {
     maxTurns: number;
     keepSandbox: boolean;
     reposDir: string;
+    logsDir: string;
     baseBranch: string;
     /** Solo necesario con el agente real (ver requireSandboxToken). */
     sandboxToken?: string;
@@ -83,6 +84,7 @@ const envSchema = z.object({
     .default("false")
     .transform((value) => value === "1" || value.toLowerCase() === "true"),
   AGENT_REPOS_DIR: trimmed.min(1).optional(),
+  AGENT_LOGS_DIR: trimmed.min(1).optional(),
   AGENT_BASE_BRANCH: trimmed.min(1).default("main"),
   HOME: z.string().optional(),
 });
@@ -116,6 +118,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       maxTurns: parsed.AGENT_MAX_TURNS,
       keepSandbox: parsed.AGENT_KEEP_SANDBOX,
       reposDir: parsed.AGENT_REPOS_DIR ?? join(parsed.HOME ?? homedir(), ".agent-runner", "repos"),
+      logsDir: parsed.AGENT_LOGS_DIR ?? join(parsed.HOME ?? homedir(), ".agent-runner", "logs"),
       baseBranch: parsed.AGENT_BASE_BRANCH,
       ...(parsed.AGENT_SANDBOX_GH_TOKEN ? { sandboxToken: parsed.AGENT_SANDBOX_GH_TOKEN } : {}),
     },

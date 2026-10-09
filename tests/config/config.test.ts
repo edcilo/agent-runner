@@ -115,6 +115,7 @@ describe("loadConfig: agente real", () => {
       maxTurns: 150,
       keepSandbox: false,
       reposDir: "/home/me/.agent-runner/repos",
+      logsDir: "/home/me/.agent-runner/logs",
       baseBranch: "main",
     });
   });
@@ -129,6 +130,7 @@ describe("loadConfig: agente real", () => {
       AGENT_MAX_TURNS: "40",
       AGENT_KEEP_SANDBOX: "true",
       AGENT_REPOS_DIR: "/data/repos",
+      AGENT_LOGS_DIR: "/data/logs",
       AGENT_BASE_BRANCH: "develop",
     });
 
@@ -138,6 +140,7 @@ describe("loadConfig: agente real", () => {
       maxTurns: 40,
       keepSandbox: true,
       reposDir: "/data/repos",
+      logsDir: "/data/logs",
       baseBranch: "develop",
       sandboxToken: "github_pat_x",
     });
