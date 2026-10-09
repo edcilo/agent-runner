@@ -10,6 +10,7 @@ import { createMainGuard } from "./github/main-guard.js";
 import { createPullRequestFinder } from "./github/pulls.js";
 import { createSimulatedAgent, type AgentRunner } from "./orchestrator/agent.js";
 import { cleanupClosedTask, type CloseResult } from "./orchestrator/close.js";
+import { recoverTask, type RecoverResult } from "./orchestrator/recover.js";
 import { runTask, type RunDeps, type RunResult } from "./orchestrator/run.js";
 import { renderShow } from "./orchestrator/show.js";
 import { createWorkspace } from "./orchestrator/workspace.js";
@@ -99,6 +100,28 @@ export async function closeCommand({ issue }: { issue: number }): Promise<CloseR
       config,
       issues: createIssueGateway(octokit, repo),
       labels: createLabelGateway(octokit, repo),
+      log: (message) => console.error(`[agent-runner] ${message}`),
+    },
+    issue,
+  );
+}
+
+export async function recoverCommand({ issue }: { issue: number }): Promise<RecoverResult> {
+  const config = loadConfig();
+  const octokit = new Octokit({ auth: config.github.token });
+  const repo = { owner: config.github.owner, repo: config.github.repo };
+  const project = { owner: config.github.projectOwner, number: config.github.projectNumber };
+  return recoverTask(
+    {
+      config,
+      issues: createIssueGateway(octokit, repo),
+      labels: createLabelGateway(octokit, repo),
+      board: createBoard(createProjectGateway(octokit, repo), project, config.statuses),
+      comments: createCommentGateway(octokit, repo),
+      sbx: createSbxClient(createCommandRunner()),
+      branches: createBranchFinder(octokit, repo),
+      pulls: createPullRequestFinder(octokit, repo),
+      run: runContextFromEnv(),
       log: (message) => console.error(`[agent-runner] ${message}`),
     },
     issue,

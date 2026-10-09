@@ -4,13 +4,15 @@ import { fileURLToPath } from "node:url";
 import { Command, CommanderError, InvalidArgumentError, Option } from "commander";
 import { ConfigError } from "./config/config.js";
 import type { CloseResult } from "./orchestrator/close.js";
+import type { RecoverResult } from "./orchestrator/recover.js";
 import type { RunResult } from "./orchestrator/run.js";
-import { closeCommand, runCommand, showCommand, type RunCommandOptions } from "./services.js";
+import { closeCommand, recoverCommand, runCommand, showCommand, type RunCommandOptions } from "./services.js";
 
 export interface CliHandlers {
   run(options: RunCommandOptions): Promise<RunResult>;
   show(options: { issue: number }): Promise<string>;
   close(options: { issue: number }): Promise<CloseResult>;
+  recover(options: { issue: number }): Promise<RecoverResult>;
 }
 
 interface ProgramOptions {
@@ -34,7 +36,7 @@ function parseIssueNumber(value: string): number {
 }
 
 export function createProgram({
-  handlers = { run: runCommand, show: showCommand, close: closeCommand },
+  handlers = { run: runCommand, show: showCommand, close: closeCommand, recover: recoverCommand },
   print = (line) => console.log(line),
   printError = (line) => console.error(line),
   setExitCode = (code) => {
@@ -101,6 +103,17 @@ export function createProgram({
     .action(
       guarded(async ({ issue }: { issue: number }) => {
         print(JSON.stringify(await handlers.close({ issue }), null, 2));
+        return 0;
+      }),
+    );
+
+  program
+    .command("recover")
+    .description("Tras un job cancelado o agotado: elimina el sandbox y marca como fallida la tarea interrumpida")
+    .requiredOption("--issue <number>", "número del issue", parseIssueNumber)
+    .action(
+      guarded(async ({ issue }: { issue: number }) => {
+        print(JSON.stringify(await handlers.recover({ issue }), null, 2));
         return 0;
       }),
     );

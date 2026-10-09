@@ -9,7 +9,7 @@ import { classifyClaudeFailure, FAILURE_HINTS } from "./failures.js";
 import type { Mirror } from "./mirror.js";
 import { AGENT_GIT_IDENTITY, agentBranch, buildClaudeCommand, type PromptContext } from "./prompts.js";
 import type { RunLog, RunRecord } from "./run-log.js";
-import type { SbxClient } from "./sbx.js";
+import { agentSandboxName, type SbxClient } from "./sbx.js";
 
 export interface SandboxAgentOptions {
   owner: string;
@@ -50,7 +50,7 @@ export function createSandboxAgent(deps: SandboxAgentDeps, options: SandboxAgent
       const mirror = await deps.syncMirror();
       log(`#${task.number}: copia espejo en ${mirror.headSha.slice(0, 7)}`);
 
-      const name = `agent-issue-${task.number}`;
+      const name = agentSandboxName(task.number);
       if ((await sbx.list()).includes(name)) {
         log(`#${task.number}: se elimina un sandbox huérfano (${name})`);
         await sbx.remove(name);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createSbxClient, isValidSandboxName } from "../../src/sandbox/sbx.js";
+import { agentSandboxName, createSbxClient, isValidSandboxName } from "../../src/sandbox/sbx.js";
 import { commandLine, fakeRunner, when } from "../helpers/fake-runner.js";
 
 const SECRETS_OK = "SCOPE      TYPE      NAME        SECRET\n(global)   service   anthropic   (oauth configured)\n";
@@ -11,6 +11,12 @@ describe("isValidSandboxName", () => {
 
   it.each(["a", "-abc", "con espacio", "default", "agent/issue"])("rechaza %s", (name) => {
     expect(isValidSandboxName(name)).toBe(false);
+  });
+});
+
+describe("agentSandboxName", () => {
+  it("es agent-issue-<n>", () => {
+    expect(agentSandboxName(6)).toBe("agent-issue-6");
   });
 });
 

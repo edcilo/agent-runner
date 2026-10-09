@@ -16,6 +16,11 @@ export interface SbxClient {
 
 const TIMEOUTS = { create: 300_000, short: 60_000, remove: 120_000 };
 
+/** Nombre del sandbox de una tarea; lo comparten `run` y `recover`. */
+export function agentSandboxName(issueNumber: number): string {
+  return `agent-issue-${issueNumber}`;
+}
+
 /** Reglas de nombre de `sbx create --name`. */
 export function isValidSandboxName(name: string): boolean {
   return /^[A-Za-z0-9][A-Za-z0-9.-]+$/.test(name) && name !== "default";

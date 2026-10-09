@@ -16,6 +16,7 @@ export type FailureKind =
   | "main_push"
   | "agent_error"
   | "orchestrator_error"
+  | "interrupted"
   | "simulated";
 
 export interface ClassifiedFailure {
@@ -31,6 +32,7 @@ export const FAILURE_HINTS = {
   draft_pr: "Revisa el PR: corrige la tarea o el código y vuelve a poner `agent:ready`, o termina el PR a mano.",
   main_push: "Revisa los commits listados y revierte los que no correspondan. Después vuelve a poner `agent:ready`.",
   agent_error: "Revisa el log del job; si el error es del sandbox, ejecuta `gh workflow run agent-diagnose.yml`.",
+  interrupted: "Revisa el run en Actions. Para reintentar, vuelve a poner `agent:ready` (si la tarea es larga, divídela).",
 } as const;
 
 /** Clasifica una salida de Claude Code que no terminó bien (ver phase_3.md, tarea 1). */
