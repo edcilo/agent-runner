@@ -46,6 +46,12 @@ export function createIssueGateway(octokit: Octokit, { owner, repo }: RepoRef): 
   };
 }
 
+export function labelNames(issue: Pick<RawIssue, "labels">): string[] {
+  return issue.labels
+    .map((label) => (typeof label === "string" ? label : label.name))
+    .filter((name): name is string => Boolean(name));
+}
+
 export async function fetchTask(gateway: IssueGateway, number: number): Promise<Task> {
   const issue = await gateway.getIssue(number);
   if (issue.pull_request) {
@@ -61,9 +67,7 @@ export async function fetchTask(gateway: IssueGateway, number: number): Promise<
     url: issue.html_url,
     state: issue.state === "closed" ? "closed" : "open",
     author: issue.user?.login ?? "",
-    labels: issue.labels
-      .map((label) => (typeof label === "string" ? label : label.name))
-      .filter((name): name is string => Boolean(name)),
+    labels: labelNames(issue),
     body: issue.body ?? "",
     sections,
     missingSections: missing,

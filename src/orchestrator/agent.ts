@@ -1,0 +1,26 @@
+import type { Task } from "../github/task.js";
+
+export interface AgentInput {
+  task: Task;
+  /** Ruta absoluta del TASK.md generado para el agente. */
+  taskFile: string;
+}
+
+export type AgentResult =
+  | { status: "success"; prUrl?: string }
+  | { status: "failure"; reason: string; log?: string };
+
+export interface AgentRunner {
+  run(input: AgentInput): Promise<AgentResult>;
+}
+
+/** Agente de la Fase 1: no ejecuta nada; devuelve el resultado indicado. */
+export function createSimulatedAgent(outcome: "success" | "failure"): AgentRunner {
+  return {
+    async run() {
+      return outcome === "success"
+        ? { status: "success" }
+        : { status: "failure", reason: "Fallo simulado (--simulate failure)" };
+    },
+  };
+}

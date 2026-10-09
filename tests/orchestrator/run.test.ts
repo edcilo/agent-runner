@@ -1,0 +1,219 @@
+import { describe, expect, it, vi } from "vitest";
+import { LABELS, loadConfig } from "../../src/config/config.js";
+import type { StatusKey } from "../../src/github/board.js";
+import type { RawComment, RawIssue } from "../../src/github/issues.js";
+import { AGENT_COMMENT_MARKER } from "../../src/github/task.js";
+import type { AgentResult, AgentRunner } from "../../src/orchestrator/agent.js";
+import { runTask, type RunDeps } from "../../src/orchestrator/run.js";
+
+const VALID_BODY =
+  "### Objetivo\n\nA\n\n### Contexto\n\nB\n\n### Criterios de aceptación\n\n- [ ] C\n\n### Cómo verificar\n\nD";
+
+/** GitHub en memoria: issue, etiquetas, comentarios y movimientos del tablero. */
+function fakeGitHub(issue: Partial<RawIssue> = {}) {
+  const state = {
+    labels: ["agent:ready"] as string[],
+    comments: [] as string[],
+    moves: [] as StatusKey[],
+  };
+  const raw = (): RawIssue => ({
+    number: 7,
+    title: "Tarea",
+    body: VALID_BODY,
+    html_url: "https://github.com/edcilo/docker-sandbox-test/issues/7",
+    state: "open",
+    user: { login: "edcilo" },
+    ...issue,
+    labels: state.labels.map((name) => ({ name })),
+  });
+
+  return {
+    state,
+    issues: {
+      getIssue: vi.fn(async () => raw()),
+      listComments: vi.fn(async (): Promise<RawComment[]> => []),
+    },
+    labels: {
+      addLabels: vi.fn(async (_n: number, labels: string[]) => {
+        state.labels.push(...labels.filter((l) => !state.labels.includes(l)));
+      }),
+      removeLabel: vi.fn(async (_n: number, label: string) => {
+        state.labels = state.labels.filter((l) => l !== label);
+      }),
+    },
+    comments: {
+      createComment: vi.fn(async (_n: number, body: string) => {
+        state.comments.push(body);
+      }),
+    },
+    board: {
+      moveIssue: vi.fn(async (_n: number, status: StatusKey) => {
+        state.moves.push(status);
+      }),
+    },
+  };
+}
+
+function agentReturning(result: AgentResult | (() => Promise<AgentResult>)): AgentRunner {
+  return { run: vi.fn(typeof result === "function" ? result : async () => result) };
+}
+
+function setup(options: { issue?: Partial<RawIssue>; agent?: AgentRunner; sender?: string } = {}) {
+  const github = fakeGitHub(options.issue);
+  const workspace = { writeTaskFile: vi.fn(async () => "/work/issue-7/TASK.md") };
+  const agent = options.agent ?? agentReturning({ status: "success" });
+  const deps: RunDeps = {
+    config: loadConfig({ GH_TOKEN: "t" }),
+    issues: github.issues,
+    labels: github.labels,
+    board: github.board,
+    comments: github.comments,
+    agent,
+    workspace,
+    run: { url: "https://run/1", runner: "mac-agent" },
+    log: () => {},
+  };
+  return { deps, github, workspace, agent };
+}
+
+/** Primera línea significativa de cada comentario (sin la marca). */
+const headlines = (comments: string[]) => comments.map((c) => c.split("\n")[1]);
+
+describe("runTask: validación", () => {
+  it.each([
+    ["el issue está cerrado", { issue: { state: "closed" } }, "closed"],
+    ["el autor no está permitido", { issue: { user: { login: "intruso" } } }, "author-not-allowed"],
+    ["el sender no está permitido", { sender: "intruso" }, "sender-not-allowed"],
+  ])("sale sin cambios si %s", async (_desc, options, reason) => {
+    const { deps, github, agent } = setup(options);
+
+    const result = await runTask(deps, 7, "sender" in options ? { sender: options.sender } : {});
+
+    expect(result).toEqual({ outcome: "skipped", reason });
+    expect(github.state).toEqual({ labels: ["agent:ready"], comments: [], moves: [] });
+    expect(agent.run).not.toHaveBeenCalled();
+  });
+
+  it("sale sin cambios si el issue ya no tiene agent:ready", async () => {
+    const { deps, github } = setup();
+    github.state.labels = ["agent:review"];
+
+    await expect(runTask(deps, 7)).resolves.toEqual({ outcome: "skipped", reason: "not-ready" });
+    expect(github.state.comments).toEqual([]);
+  });
+
+  it("marca como fallida una tarea con secciones obligatorias faltantes", async () => {
+    const { deps, github, agent } = setup({ issue: { body: "### Objetivo\n\nA" } });
+
+    const result = await runTask(deps, 7);
+
+    expect(result).toEqual({
+      outcome: "invalid",
+      missing: ["Contexto", "Criterios de aceptación", "Cómo verificar"],
+    });
+    expect(github.state.labels).toEqual([LABELS.failed]);
+    expect(github.state.moves).toEqual(["blocked"]);
+    expect(github.state.comments[0]).toContain("- Contexto\n- Criterios de aceptación\n- Cómo verificar");
+    expect(agent.run).not.toHaveBeenCalled();
+  });
+});
+
+describe("runTask: ejecución", () => {
+  it("camino feliz: working → agente → review", async () => {
+    const { deps, github, workspace, agent } = setup({
+      agent: agentReturning({ status: "success", prUrl: "https://github.com/x/y/pull/3" }),
+    });
+
+    const result = await runTask(deps, 7);
+
+    expect(result).toEqual({ outcome: "succeeded", prUrl: "https://github.com/x/y/pull/3" });
+    expect(github.state.labels).toEqual([LABELS.review]);
+    expect(github.state.moves).toEqual(["inProgress", "review"]);
+    expect(headlines(github.state.comments)).toEqual([
+      expect.stringContaining("Tarea tomada"),
+      expect.stringContaining("Tarea completada"),
+    ]);
+    expect(github.state.comments[1]).toContain("https://github.com/x/y/pull/3");
+    expect(workspace.writeTaskFile).toHaveBeenCalledWith(7, expect.stringContaining("# Tarea #7: Tarea"));
+    expect(agent.run).toHaveBeenCalledWith(
+      expect.objectContaining({ taskFile: "/work/issue-7/TASK.md", task: expect.objectContaining({ number: 7 }) }),
+    );
+  });
+
+  it("todos los comentarios llevan la marca del orquestador", async () => {
+    const { deps, github } = setup();
+
+    await runTask(deps, 7);
+
+    for (const comment of github.state.comments) expect(comment.startsWith(AGENT_COMMENT_MARKER)).toBe(true);
+  });
+
+  it("fallo del agente: working → failed + Blocked con motivo y log", async () => {
+    const { deps, github } = setup({
+      agent: agentReturning({ status: "failure", reason: "Tests en rojo", log: "FAIL x.test.ts" }),
+    });
+
+    const result = await runTask(deps, 7);
+
+    expect(result).toEqual({ outcome: "failed", reason: "Tests en rojo" });
+    expect(github.state.labels).toEqual([LABELS.failed]);
+    expect(github.state.moves).toEqual(["inProgress", "blocked"]);
+    expect(github.state.comments[1]).toContain("Tests en rojo");
+    expect(github.state.comments[1]).toContain("FAIL x.test.ts");
+  });
+
+  it("una excepción del agente se trata como fallo", async () => {
+    const { deps, github } = setup({
+      agent: agentReturning(async () => {
+        throw new Error("sbx no responde");
+      }),
+    });
+
+    await expect(runTask(deps, 7)).resolves.toEqual({ outcome: "failed", reason: "sbx no responde" });
+    expect(github.state.labels).toEqual([LABELS.failed]);
+    expect(github.state.moves).toEqual(["inProgress", "blocked"]);
+  });
+
+  it("un error inesperado tras tomar la tarea la marca como fallida y se relanza", async () => {
+    const { deps, github, workspace } = setup();
+    workspace.writeTaskFile.mockRejectedValue(new Error("disco lleno"));
+
+    await expect(runTask(deps, 7)).rejects.toThrow("disco lleno");
+    expect(github.state.labels).toEqual([LABELS.failed]);
+    expect(github.state.moves).toEqual(["inProgress", "blocked"]);
+    expect(github.state.comments[1]).toContain("disco lleno");
+  });
+});
+
+describe("runTask: edición durante la ejecución", () => {
+  it("si aparece agent:changed, la quita y reencola con agent:ready", async () => {
+    const { deps, github } = setup();
+    deps.agent = agentReturning(async () => {
+      github.state.labels.push(LABELS.changed); // lo pondría agent-edit.yml mientras el agente trabaja
+      return { status: "success" };
+    });
+
+    const result = await runTask(deps, 7);
+
+    expect(result).toEqual({ outcome: "succeeded", requeued: true });
+    expect(github.state.labels).toEqual([LABELS.ready]);
+    expect(github.state.moves).toEqual(["inProgress", "review", "ready"]);
+    expect(headlines(github.state.comments)).toEqual([
+      expect.stringContaining("Tarea tomada"),
+      expect.stringContaining("Tarea completada"),
+      expect.stringContaining("se editó durante la ejecución"),
+    ]);
+  });
+
+  it("también reencola si la ejecución falló", async () => {
+    const { deps, github } = setup();
+    deps.agent = agentReturning(async () => {
+      github.state.labels.push(LABELS.changed);
+      return { status: "failure", reason: "x" };
+    });
+
+    await expect(runTask(deps, 7)).resolves.toEqual({ outcome: "failed", reason: "x", requeued: true });
+    expect(github.state.labels).toEqual([LABELS.ready]);
+    expect(github.state.moves).toEqual(["inProgress", "blocked", "ready"]);
+  });
+});
