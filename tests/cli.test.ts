@@ -1,12 +1,134 @@
-import { describe, expect, it } from "vitest";
-import { createProgram } from "../src/cli.js";
+import { describe, expect, it, vi } from "vitest";
+import { createProgram, exitCodeFor, type CliHandlers } from "../src/cli.js";
+import type { RunResult } from "../src/orchestrator/run.js";
+import { ConfigError } from "../src/config/config.js";
+
+function setup(handlers: Partial<CliHandlers> = {}) {
+  const output: string[] = [];
+  const exitCodes: number[] = [];
+  const all: CliHandlers = {
+    run: vi.fn().mockResolvedValue({ outcome: "succeeded" }),
+    show: vi.fn().mockResolvedValue("# Tarea"),
+    ...handlers,
+  };
+  const program = createProgram({
+    handlers: all,
+    print: (line) => output.push(line),
+    printError: (line) => output.push(`ERR ${line}`),
+    setExitCode: (code) => exitCodes.push(code),
+  });
+  // commander copia estos ajustes a los subcomandos solo al crearlos; se aplican a todos.
+  for (const command of [program, ...program.commands]) {
+    command
+      .exitOverride()
+      .configureOutput({ writeOut: (s) => output.push(s), writeErr: (s) => output.push(`ERR ${s}`) });
+  }
+
+  const parse = (...args: string[]) => program.parseAsync(["node", "agent-runner", ...args]);
+  return { parse, handlers: all, output, exitCodes };
+}
 
 describe("createProgram", () => {
-  it("se llama agent-runner", () => {
-    expect(createProgram().name()).toBe("agent-runner");
+  it("se llama agent-runner y expone la versión", () => {
+    const program = createProgram();
+    expect(program.name()).toBe("agent-runner");
+    expect(program.version()).toBe("0.1.0");
+  });
+});
+
+describe("agent-runner run", () => {
+  it("pasa el issue, el modo simulado y el sender al handler", async () => {
+    const { parse, handlers, exitCodes } = setup();
+
+    await parse("run", "--issue", "7", "--simulate", "failure", "--sender", "edcilo");
+
+    expect(handlers.run).toHaveBeenCalledWith({ issue: 7, simulate: "failure", sender: "edcilo" });
+    expect(exitCodes).toEqual([0]);
   });
 
-  it("expone la versión del paquete", () => {
-    expect(createProgram().version()).toBe("0.1.0");
+  it("no incluye sender si no se indica", async () => {
+    const { parse, handlers } = setup();
+
+    await parse("run", "--issue", "7", "--simulate", "success");
+
+    expect(handlers.run).toHaveBeenCalledWith({ issue: 7, simulate: "success" });
+  });
+
+  it("imprime el resultado", async () => {
+    const { parse, output } = setup();
+
+    await parse("run", "--issue", "7", "--simulate", "success");
+
+    expect(output.join("\n")).toContain('"outcome": "succeeded"');
+  });
+
+  it.each(["0", "-3", "abc", "1.5"])("rechaza --issue %s", async (value) => {
+    const { parse, handlers } = setup();
+
+    await expect(parse("run", "--issue", value, "--simulate", "success")).rejects.toThrow(/entero positivo/);
+    expect(handlers.run).not.toHaveBeenCalled();
+  });
+
+  it("exige --simulate mientras no haya agente real", async () => {
+    const { parse } = setup();
+
+    await expect(parse("run", "--issue", "7")).rejects.toThrow(/--simulate/);
+  });
+
+  it("rechaza valores de --simulate desconocidos", async () => {
+    const { parse } = setup();
+
+    await expect(parse("run", "--issue", "7", "--simulate", "tal-vez")).rejects.toThrow(/tal-vez/);
+  });
+
+  it("usa el código de salida del resultado", async () => {
+    const { parse, exitCodes } = setup({ run: vi.fn().mockResolvedValue({ outcome: "failed", reason: "x" }) });
+
+    await parse("run", "--issue", "7", "--simulate", "failure");
+
+    expect(exitCodes).toEqual([1]);
+  });
+
+  it("un error de configuración sale con 2 y muestra el mensaje", async () => {
+    const { parse, exitCodes, output } = setup({
+      run: vi.fn().mockRejectedValue(new ConfigError("Configuración inválida:\n- GH_TOKEN: es obligatorio")),
+    });
+
+    await parse("run", "--issue", "7", "--simulate", "success");
+
+    expect(exitCodes).toEqual([2]);
+    expect(output.join("\n")).toContain("GH_TOKEN: es obligatorio");
+  });
+
+  it("un error inesperado sale con 2", async () => {
+    const { parse, exitCodes, output } = setup({ run: vi.fn().mockRejectedValue(new Error("red caída")) });
+
+    await parse("run", "--issue", "7", "--simulate", "success");
+
+    expect(exitCodes).toEqual([2]);
+    expect(output.join("\n")).toContain("red caída");
+  });
+});
+
+describe("agent-runner show", () => {
+  it("imprime lo que devuelve el handler", async () => {
+    const { parse, handlers, output, exitCodes } = setup();
+
+    await parse("show", "--issue", "12");
+
+    expect(handlers.show).toHaveBeenCalledWith({ issue: 12 });
+    expect(output).toContain("# Tarea");
+    expect(exitCodes).toEqual([0]);
+  });
+});
+
+describe("exitCodeFor", () => {
+  it.each([
+    [{ outcome: "succeeded" }, 0],
+    [{ outcome: "skipped", reason: "not-ready" }, 0],
+    [{ outcome: "failed", reason: "x" }, 1],
+    [{ outcome: "invalid", missing: ["Contexto"] }, 1],
+  ] as [RunResult, number][])("%j → %i", (result, code) => {
+    expect(exitCodeFor(result)).toBe(code);
   });
 });

@@ -1,18 +1,105 @@
 #!/usr/bin/env node
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { Command } from "commander";
+import { Command, CommanderError, InvalidArgumentError, Option } from "commander";
+import { ConfigError } from "./config/config.js";
+import type { RunResult } from "./orchestrator/run.js";
+import { runCommand, showCommand, type RunCommandOptions } from "./services.js";
 
-export function createProgram(): Command {
-  return new Command()
+export interface CliHandlers {
+  run(options: RunCommandOptions): Promise<RunResult>;
+  show(options: { issue: number }): Promise<string>;
+}
+
+interface ProgramOptions {
+  handlers?: CliHandlers;
+  print?: (line: string) => void;
+  printError?: (line: string) => void;
+  setExitCode?: (code: number) => void;
+}
+
+/** 0: terminó bien o no había nada que hacer · 1: la tarea falló o está incompleta. */
+export function exitCodeFor(result: RunResult): 0 | 1 {
+  return result.outcome === "failed" || result.outcome === "invalid" ? 1 : 0;
+}
+
+/** Errores de configuración o inesperados del orquestador. */
+const EXIT_ERROR = 2;
+
+function parseIssueNumber(value: string): number {
+  if (!/^[1-9]\d*$/.test(value)) throw new InvalidArgumentError("debe ser un entero positivo.");
+  return Number(value);
+}
+
+export function createProgram({
+  handlers = { run: runCommand, show: showCommand },
+  print = (line) => console.log(line),
+  printError = (line) => console.error(line),
+  setExitCode = (code) => {
+    process.exitCode = code;
+  },
+}: ProgramOptions = {}): Command {
+  const program = new Command()
     .name("agent-runner")
     .description("Orquestador que ejecuta tareas de GitHub Issues con un agente en Docker Sandbox")
-    .version("0.1.0");
+    .version("0.1.0")
+    // Se aplica antes de crear los subcomandos para que lo hereden (ver el bloque final).
+    .exitOverride();
+
+  const guarded =
+    <T>(action: (options: T) => Promise<number>) =>
+    async (options: T) => {
+      try {
+        setExitCode(await action(options));
+      } catch (error) {
+        printError(error instanceof ConfigError ? error.message : `Error: ${(error as Error).message ?? error}`);
+        setExitCode(EXIT_ERROR);
+      }
+    };
+
+  program
+    .command("run")
+    .description("Procesa un issue con agent:ready: etiquetas, tablero, agente y comentarios")
+    .requiredOption("--issue <number>", "número del issue", parseIssueNumber)
+    .addOption(
+      new Option("--simulate <outcome>", "resultado simulado del agente (aún no hay agente real)")
+        .choices(["success", "failure"])
+        .makeOptionMandatory(),
+    )
+    .option("--sender <login>", "usuario que puso la etiqueta (se valida contra la lista permitida)")
+    .action(
+      guarded(async (options: RunCommandOptions) => {
+        const { issue, simulate, sender } = options;
+        const result = await handlers.run(sender === undefined ? { issue, simulate } : { issue, simulate, sender });
+        print(JSON.stringify(result, null, 2));
+        return exitCodeFor(result);
+      }),
+    );
+
+  program
+    .command("show")
+    .description("Muestra (solo lectura) la tarea parseada y el TASK.md que recibiría el agente")
+    .requiredOption("--issue <number>", "número del issue", parseIssueNumber)
+    .action(
+      guarded(async ({ issue }: { issue: number }) => {
+        print(await handlers.show({ issue }));
+        return 0;
+      }),
+    );
+
+  return program;
 }
 
 // Solo se ejecuta al invocarse como binario, no al importarse en los tests.
 // realpath resuelve el symlink que crea `npm link`.
 const invokedPath = process.argv[1] ? realpathSync(process.argv[1]) : "";
 if (invokedPath === fileURLToPath(import.meta.url)) {
-  await createProgram().parseAsync(process.argv);
+  try {
+    await createProgram().parseAsync(process.argv);
+  } catch (error) {
+    // Errores de uso de commander (argumentos inválidos u obligatorios faltantes) salen con 2,
+    // para no confundirlos con "la tarea falló" (1). --help y --version salen con 0.
+    if (!(error instanceof CommanderError)) throw error;
+    process.exitCode = error.exitCode === 0 ? 0 : EXIT_ERROR;
+  }
 }
