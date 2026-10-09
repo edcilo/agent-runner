@@ -53,8 +53,13 @@ export const commentTemplates = {
     return compose(run, parts.join("\n\n"));
   },
 
-  failed(run: RunContext, { reason, log, usage }: { reason: string; log?: string; usage?: AgentUsage }): string {
+  failed(
+    run: RunContext,
+    { reason, hint, prUrl, log, usage }: { reason: string; hint?: string; prUrl?: string; log?: string; usage?: AgentUsage },
+  ): string {
     let body = `❌ **La ejecución falló.** La tarjeta pasa a *Blocked*.\n\n**Motivo:** ${reason}`;
+    if (hint) body += `\n\n**Qué hacer:** ${hint}`;
+    if (prUrl) body += `\n\nPull request: ${prUrl}`;
     if (log) body += `\n\n<details><summary>Log</summary>\n\n${codeBlock(tail(log))}\n\n</details>`;
     if (usage) body += `\n\n${usageLine(usage)}`;
     return compose(run, body);

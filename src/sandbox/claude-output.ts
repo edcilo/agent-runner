@@ -14,8 +14,12 @@ export interface AgentUsage {
 export interface ClaudeOutput {
   ok: boolean;
   subtype: string;
-  /** Texto final del agente (su resumen). */
+  /** Texto final del agente (su resumen); vacío en algunos errores. */
   result: string;
+  /** Mensajes de error (p. ej. en `error_max_turns`). */
+  errors: string[];
+  terminalReason?: string;
+  apiErrorStatus?: number;
   usage: AgentUsage;
 }
 
@@ -24,6 +28,9 @@ interface RawResult {
   subtype?: string;
   is_error?: boolean;
   result?: string;
+  errors?: string[];
+  terminal_reason?: string;
+  api_error_status?: number | null;
   num_turns?: number;
   duration_ms?: number;
   total_cost_usd?: number;
@@ -46,6 +53,9 @@ export function parseClaudeOutput(stdout: string): ClaudeOutput | undefined {
     ok: subtype === "success" && raw.is_error !== true,
     subtype,
     result: raw.result ?? "",
+    errors: raw.errors ?? [],
+    ...(raw.terminal_reason ? { terminalReason: raw.terminal_reason } : {}),
+    ...(raw.api_error_status ? { apiErrorStatus: raw.api_error_status } : {}),
     usage: {
       models: Object.keys(raw.modelUsage ?? {}),
       numTurns: raw.num_turns ?? 0,

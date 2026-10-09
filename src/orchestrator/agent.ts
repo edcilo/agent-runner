@@ -1,5 +1,6 @@
 import type { Task } from "../github/task.js";
 import type { AgentUsage } from "../sandbox/claude-output.js";
+import type { FailureKind } from "../sandbox/failures.js";
 
 export interface AgentInput {
   task: Task;
@@ -9,7 +10,17 @@ export interface AgentInput {
 
 export type AgentResult =
   | { status: "success"; prUrl?: string; draft?: boolean; summary?: string; usage?: AgentUsage }
-  | { status: "failure"; reason: string; log?: string; usage?: AgentUsage };
+  | {
+      status: "failure";
+      kind: FailureKind;
+      reason: string;
+      /** Qué hacer a continuación. */
+      hint?: string;
+      log?: string;
+      usage?: AgentUsage;
+      /** PR del agente, si lo abrió (p. ej. en borrador). */
+      prUrl?: string;
+    };
 
 export interface AgentRunner {
   run(input: AgentInput): Promise<AgentResult>;
@@ -21,7 +32,7 @@ export function createSimulatedAgent(outcome: "success" | "failure"): AgentRunne
     async run() {
       return outcome === "success"
         ? { status: "success" }
-        : { status: "failure", reason: "Fallo simulado (--simulate failure)" };
+        : { status: "failure", kind: "simulated", reason: "Fallo simulado (--simulate failure)" };
     },
   };
 }

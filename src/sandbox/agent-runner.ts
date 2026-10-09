@@ -3,7 +3,8 @@ import type { PullRequestFinder } from "../github/pulls.js";
 import type { Task } from "../github/task.js";
 import type { AgentResult, AgentRunner } from "../orchestrator/agent.js";
 import type { CommandResult } from "../system/command.js";
-import { parseClaudeOutput } from "./claude-output.js";
+import { parseClaudeOutput, type AgentUsage } from "./claude-output.js";
+import { classifyClaudeFailure, FAILURE_HINTS } from "./failures.js";
 import type { Mirror } from "./mirror.js";
 import { AGENT_GIT_IDENTITY, agentBranch, buildClaudeCommand, type PromptContext } from "./prompts.js";
 import type { SbxClient } from "./sbx.js";
@@ -113,38 +114,67 @@ async function interpret(
   const rawLog = [execution.stderr, execution.stdout].filter(Boolean).join("\n");
 
   if (execution.timedOut) {
-    return failure(`El agente superó el tiempo límite (${Math.round(timeoutMs / 60_000)} min)`, rawLog);
+    const minutes = Math.round(timeoutMs / 60_000);
+    return failure({
+      kind: "timeout",
+      reason: `El agente superó el tiempo límite (${minutes} min)`,
+      hint: FAILURE_HINTS.timeout,
+      log: rawLog,
+    });
   }
 
   const output = parseClaudeOutput(execution.stdout);
   if (!output) {
-    return failure(`La salida de Claude no es válida (código ${execution.exitCode})`, rawLog);
+    return failure({
+      kind: "invalid_output",
+      reason: `La salida de Claude no es válida (código ${execution.exitCode})`,
+      hint: FAILURE_HINTS.invalid_output,
+      log: rawLog,
+    });
   }
   if (!output.ok) {
-    return failure(`Claude terminó con error (${output.subtype})`, output.result, output.usage);
+    return failure({ ...classifyClaudeFailure(output), log: output.result || rawLog, usage: output.usage });
   }
 
   const pr = await pulls.findOpen(branch);
   if (!pr) {
-    return failure(`El agente terminó sin abrir un PR para \`${branch}\``, output.result, output.usage);
+    return failure({
+      kind: "no_pr",
+      reason: `El agente terminó sin abrir un PR para \`${branch}\``,
+      hint: FAILURE_HINTS.no_pr,
+      log: output.result,
+      usage: output.usage,
+    });
   }
-  return { status: "success", prUrl: pr.url, draft: pr.draft, summary: output.result, usage: output.usage };
+  if (pr.draft) {
+    // El agente abre el PR en borrador cuando la verificación no pasa (regla 4 del prompt).
+    return failure({
+      kind: "draft_pr",
+      reason: "El agente abrió el PR en **borrador**: la verificación no pasó.",
+      hint: FAILURE_HINTS.draft_pr,
+      log: output.result,
+      usage: output.usage,
+      prUrl: pr.url,
+    });
+  }
+  return { status: "success", prUrl: pr.url, draft: false, summary: output.result, usage: output.usage };
 }
 
-function mainPushFailure(base: string, commits: BranchCommit[], usage?: AgentResult["usage"]): AgentResult {
+function mainPushFailure(base: string, commits: BranchCommit[], usage?: AgentUsage): AgentResult {
   const list = commits.map((commit) => `${commit.sha.slice(0, 7)} ${commit.message} — ${commit.url}`).join("\n");
-  return failure(
-    `⚠️ El agente escribió directamente en \`${base}\` (${commits.length} commit(s)). Revisa y revierte si hace falta.`,
-    list,
-    usage,
-  );
+  return failure({
+    kind: "main_push",
+    reason: `⚠️ El agente escribió directamente en \`${base}\` (${commits.length} commit(s)).`,
+    hint: FAILURE_HINTS.main_push,
+    log: list,
+    ...(usage ? { usage } : {}),
+  });
 }
 
-function failure(reason: string, log: string, usage?: AgentResult["usage"]): AgentResult {
-  return {
-    status: "failure",
-    reason,
-    ...(log ? { log } : {}),
-    ...(usage ? { usage } : {}),
-  };
+type Failure = Extract<AgentResult, { status: "failure" }>;
+
+/** Crea un fallo omitiendo los campos opcionales vacíos. */
+function failure(fields: Omit<Failure, "status">): AgentResult {
+  const entries = Object.entries(fields).filter(([, value]) => value !== undefined && value !== "");
+  return { status: "failure", ...(Object.fromEntries(entries) as Omit<Failure, "status">) };
 }

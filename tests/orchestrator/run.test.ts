@@ -150,12 +150,19 @@ describe("runTask: ejecución", () => {
 
   it("fallo del agente: working → failed + Blocked con motivo y log", async () => {
     const { deps, github } = setup({
-      agent: agentReturning({ status: "failure", reason: "Tests en rojo", log: "FAIL x.test.ts" }),
+      agent: agentReturning({
+        status: "failure",
+        kind: "execution_error",
+        reason: "Tests en rojo",
+        hint: "Revisa el log.",
+        log: "FAIL x.test.ts",
+      }),
     });
 
     const result = await runTask(deps, 7);
 
-    expect(result).toEqual({ outcome: "failed", reason: "Tests en rojo" });
+    expect(result).toEqual({ outcome: "failed", kind: "execution_error", reason: "Tests en rojo" });
+    expect(github.state.comments[1]).toContain("**Qué hacer:** Revisa el log.");
     expect(github.state.labels).toEqual([LABELS.failed]);
     expect(github.state.moves).toEqual(["inProgress", "blocked"]);
     expect(github.state.comments[1]).toContain("Tests en rojo");
@@ -169,7 +176,7 @@ describe("runTask: ejecución", () => {
       }),
     });
 
-    await expect(runTask(deps, 7)).resolves.toEqual({ outcome: "failed", reason: "sbx no responde" });
+    await expect(runTask(deps, 7)).resolves.toEqual({ outcome: "failed", kind: "agent_error", reason: "sbx no responde" });
     expect(github.state.labels).toEqual([LABELS.failed]);
     expect(github.state.moves).toEqual(["inProgress", "blocked"]);
   });
@@ -209,10 +216,15 @@ describe("runTask: edición durante la ejecución", () => {
     const { deps, github } = setup();
     deps.agent = agentReturning(async () => {
       github.state.labels.push(LABELS.changed);
-      return { status: "failure", reason: "x" };
+      return { status: "failure", kind: "execution_error", reason: "x" };
     });
 
-    await expect(runTask(deps, 7)).resolves.toEqual({ outcome: "failed", reason: "x", requeued: true });
+    await expect(runTask(deps, 7)).resolves.toEqual({
+      outcome: "failed",
+      kind: "execution_error",
+      reason: "x",
+      requeued: true,
+    });
     expect(github.state.labels).toEqual([LABELS.ready]);
     expect(github.state.moves).toEqual(["inProgress", "blocked", "ready"]);
   });

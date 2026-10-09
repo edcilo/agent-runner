@@ -4,6 +4,7 @@ import { commentTemplates, type CommentGateway, type RunContext } from "../githu
 import { fetchTask, labelNames, type IssueGateway } from "../github/issues.js";
 import { applyAgentState, clearFlag, type LabelGateway } from "../github/labels.js";
 import type { Task } from "../github/task.js";
+import { FAILURE_HINTS, type FailureKind } from "../sandbox/failures.js";
 import type { AgentResult, AgentRunner } from "./agent.js";
 import { renderTaskFile } from "./task-file.js";
 import type { Workspace } from "./workspace.js";
@@ -26,7 +27,7 @@ export type RunResult =
   | { outcome: "skipped"; reason: SkipReason }
   | { outcome: "invalid"; missing: string[] }
   | { outcome: "succeeded"; prUrl?: string; requeued?: true }
-  | { outcome: "failed"; reason: string; requeued?: true };
+  | { outcome: "failed"; kind: FailureKind; reason: string; requeued?: true };
 
 export async function runTask(
   deps: RunDeps,
@@ -64,7 +65,7 @@ export async function runTask(
     // Error del propio orquestador: se intenta no dejar la tarea atascada en In progress.
     const reason = errorMessage(error);
     log(`#${issueNumber}: error inesperado: ${reason}`);
-    await finish(deps, issueNumber, labels, { status: "failure", reason }).catch((cleanupError: unknown) =>
+    await finish(deps, issueNumber, labels, { status: "failure", kind: "orchestrator_error", reason }).catch((cleanupError: unknown) =>
       log(`#${issueNumber}: no se pudo marcar como fallida: ${errorMessage(cleanupError)}`),
     );
     throw error;
@@ -88,7 +89,7 @@ async function runAgent(agent: AgentRunner, task: Task, taskFile: string): Promi
   try {
     return await agent.run({ task, taskFile });
   } catch (error) {
-    return { status: "failure", reason: errorMessage(error) };
+    return { status: "failure", kind: "agent_error", reason: errorMessage(error), hint: FAILURE_HINTS.agent_error };
   }
 }
 
@@ -112,7 +113,7 @@ async function finish(
   await deps.board.moveIssue(issueNumber, "blocked");
   const { status: _status, ...failure } = result;
   await deps.comments.createComment(issueNumber, commentTemplates.failed(deps.run, failure));
-  return { outcome: "failed", reason: result.reason };
+  return { outcome: "failed", kind: result.kind, reason: result.reason };
 }
 
 /**

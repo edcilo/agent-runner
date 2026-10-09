@@ -129,12 +129,16 @@ describe("createSandboxAgent", () => {
     expect(calls.slice(2, 5)).toEqual(["list", `remove ${NAME}`, `create ${NAME}`]);
   });
 
-  it("indica si el PR quedó en borrador", async () => {
-    const { deps } = setup({ pr: { url: "u", draft: true } });
+  it("un PR en borrador es un fallo de verificación, con el enlace al PR", async () => {
+    const { deps } = setup({ pr: { url: "https://github.com/x/y/pull/5", draft: true } });
 
     await expect(createSandboxAgent(deps, options).run({ task, taskFile: "t" })).resolves.toMatchObject({
-      status: "success",
-      draft: true,
+      status: "failure",
+      kind: "draft_pr",
+      prUrl: "https://github.com/x/y/pull/5",
+      reason: expect.stringContaining("borrador"),
+      hint: expect.stringContaining("agent:ready"),
+      log: expect.stringContaining("Listo."),
     });
   });
 
@@ -143,6 +147,7 @@ describe("createSandboxAgent", () => {
 
     await expect(createSandboxAgent(deps, options).run({ task, taskFile: "t" })).resolves.toMatchObject({
       status: "failure",
+      kind: "no_pr",
       reason: expect.stringContaining("sin abrir un PR"),
       log: expect.stringContaining("Listo."),
       usage: expect.objectContaining({ numTurns: 8 }),
@@ -154,7 +159,12 @@ describe("createSandboxAgent", () => {
 
     const outcome = await createSandboxAgent(deps, options).run({ task, taskFile: "t" });
 
-    expect(outcome).toMatchObject({ status: "failure", reason: expect.stringContaining("45 min") });
+    expect(outcome).toMatchObject({
+      status: "failure",
+      kind: "timeout",
+      reason: expect.stringContaining("45 min"),
+      hint: expect.stringContaining("AGENT_TIMEOUT_MINUTES"),
+    });
     expect(calls.at(-1)).toBe(`remove ${NAME}`);
   });
 
@@ -163,18 +173,43 @@ describe("createSandboxAgent", () => {
 
     await expect(createSandboxAgent(deps, options).run({ task, taskFile: "t" })).resolves.toMatchObject({
       status: "failure",
+      kind: "invalid_output",
       reason: expect.stringMatching(/salida de Claude no es válida.*código 1/),
       log: expect.stringContaining("Invalid API key"),
     });
   });
 
-  it("falla si Claude reporta error, con su subtype", async () => {
-    const stdout = JSON.stringify({ ...JSON.parse(okOutput), subtype: "error_max_turns", is_error: true });
+  it("clasifica el error de Claude (límite de turnos)", async () => {
+    const stdout = JSON.stringify({
+      ...JSON.parse(okOutput),
+      subtype: "error_max_turns",
+      is_error: true,
+      result: "",
+      errors: ["Reached maximum number of turns (150)"],
+    });
     const { deps } = setup({ claude: { stdout } });
 
     await expect(createSandboxAgent(deps, options).run({ task, taskFile: "t" })).resolves.toMatchObject({
       status: "failure",
-      reason: expect.stringContaining("error_max_turns"),
+      kind: "max_turns",
+      reason: expect.stringContaining("límite de turnos"),
+      hint: expect.stringContaining("AGENT_MAX_TURNS"),
+    });
+  });
+
+  it("clasifica el límite de uso de Claude", async () => {
+    const stdout = JSON.stringify({
+      ...JSON.parse(okOutput),
+      is_error: true,
+      api_error_status: 429,
+      result: "You've hit your session limit · resets 3:45pm",
+    });
+    const { deps } = setup({ claude: { stdout } });
+
+    await expect(createSandboxAgent(deps, options).run({ task, taskFile: "t" })).resolves.toMatchObject({
+      status: "failure",
+      kind: "usage_limit",
+      reason: expect.stringContaining("resets 3:45pm"),
     });
   });
 
@@ -236,6 +271,7 @@ describe("createSandboxAgent", () => {
 
       expect(outcome).toMatchObject({
         status: "failure",
+        kind: "main_push",
         reason: expect.stringMatching(/⚠️.*escribió directamente en `main`/),
         log: expect.stringContaining("abcdef1 fix: directo a main"),
         usage: expect.objectContaining({ numTurns: 8 }),

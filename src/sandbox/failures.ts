@@ -1,0 +1,83 @@
+import type { ClaudeOutput } from "./claude-output.js";
+
+/** Tipo de fallo de una ejecución; define el mensaje y la sugerencia del comentario. */
+export type FailureKind =
+  // Reportados por Claude Code
+  | "usage_limit"
+  | "max_turns"
+  | "prompt_too_long"
+  | "api_error"
+  | "execution_error"
+  // Detectados por el orquestador
+  | "timeout"
+  | "invalid_output"
+  | "no_pr"
+  | "draft_pr"
+  | "main_push"
+  | "agent_error"
+  | "orchestrator_error"
+  | "simulated";
+
+export interface ClassifiedFailure {
+  kind: FailureKind;
+  reason: string;
+  hint: string;
+}
+
+export const FAILURE_HINTS = {
+  timeout: "Si la tarea es grande, divídela o aumenta `AGENT_TIMEOUT_MINUTES`; luego vuelve a poner `agent:ready`.",
+  invalid_output: "Revisa el log de la ejecución y el estado de `sbx` (`gh workflow run agent-diagnose.yml`).",
+  no_pr: "Lee el resumen del agente: puede que no haya podido completar la tarea. Ajusta la descripción y vuelve a poner `agent:ready`.",
+  draft_pr: "Revisa el PR: corrige la tarea o el código y vuelve a poner `agent:ready`, o termina el PR a mano.",
+  main_push: "Revisa los commits listados y revierte los que no correspondan. Después vuelve a poner `agent:ready`.",
+  agent_error: "Revisa el log del job; si el error es del sandbox, ejecuta `gh workflow run agent-diagnose.yml`.",
+} as const;
+
+/** Clasifica una salida de Claude Code que no terminó bien (ver phase_3.md, tarea 1). */
+export function classifyClaudeFailure(output: ClaudeOutput): ClassifiedFailure {
+  const { result, errors, subtype, terminalReason, apiErrorStatus } = output;
+  const detail = errors.length > 0 ? errors.join("; ") : result.trim();
+
+  const limit = /hit your ([^\n]*?limit(?: · resets [^\n]+)?)\s*$/im.exec(result);
+  if (apiErrorStatus === 429 || limit) {
+    return {
+      kind: "usage_limit",
+      reason: limit
+        ? `Se alcanzó el límite de uso de Claude (${limit[1]?.trim()}).`
+        : "Se alcanzó el límite de uso de Claude.",
+      hint: "Vuelve a poner `agent:ready` después del reinicio del límite.",
+    };
+  }
+
+  if (subtype === "error_max_turns" || terminalReason === "max_turns") {
+    return {
+      kind: "max_turns",
+      reason: `El agente alcanzó el límite de turnos (${detail || `${output.usage.numTurns} turnos`}).`,
+      hint: "Divide la tarea en partes más pequeñas o aumenta `AGENT_MAX_TURNS`.",
+    };
+  }
+
+  if (terminalReason === "prompt_too_long") {
+    return {
+      kind: "prompt_too_long",
+      reason: "El contexto superó el máximo del modelo.",
+      hint: "Divide la tarea o acota los archivos implicados.",
+    };
+  }
+
+  if (terminalReason === "api_error" || terminalReason === "model_error" || apiErrorStatus) {
+    const status = apiErrorStatus ? ` (HTTP ${apiErrorStatus})` : "";
+    return {
+      kind: "api_error",
+      reason: `Error de la API de Claude${status}${detail ? `: ${detail}` : ""}`,
+      hint: "Reintenta más tarde; si persiste, revisa el modelo (`AGENT_MODEL` o la etiqueta `model:*`) y las credenciales de `sbx`.",
+    };
+  }
+
+  const cause = terminalReason ? `${subtype} / ${terminalReason}` : subtype;
+  return {
+    kind: "execution_error",
+    reason: `Claude terminó con error (${cause})${detail ? `: ${detail}` : ""}`,
+    hint: "Revisa el log de la ejecución.",
+  };
+}

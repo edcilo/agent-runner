@@ -24,6 +24,7 @@ describe("parseClaudeOutput", () => {
       ok: true,
       subtype: "success",
       result: success.result,
+      errors: [],
       usage: {
         models: ["claude-opus-5-5"],
         numTurns: 14,
@@ -45,6 +46,20 @@ describe("parseClaudeOutput", () => {
 
   it.each(["error_max_turns", "error_during_execution"])("marca como no exitoso el subtype %s", (subtype) => {
     expect(parseClaudeOutput(JSON.stringify({ ...success, subtype }))).toMatchObject({ ok: false, subtype });
+  });
+
+  it("lee terminal_reason, api_error_status y errors", () => {
+    const parsed = parseClaudeOutput(
+      JSON.stringify({
+        ...success,
+        is_error: true,
+        terminal_reason: "api_error",
+        api_error_status: 404,
+        errors: ["x"],
+      }),
+    );
+
+    expect(parsed).toMatchObject({ ok: false, terminalReason: "api_error", apiErrorStatus: 404, errors: ["x"] });
   });
 
   it("tolera campos de consumo ausentes", () => {

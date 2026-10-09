@@ -155,3 +155,19 @@ describe("commentTemplates: datos del agente real", () => {
   });
 });
 
+describe("commentTemplates.failed: qué hacer y PR", () => {
+  it("muestra la sugerencia y el enlace al PR si existen", () => {
+    const body = t.failed(run, { reason: "PR en borrador", hint: "Revisa el PR.", prUrl: "https://x/pull/5" });
+
+    expect(body).toContain("**Qué hacer:** Revisa el PR.");
+    expect(body).toContain("Pull request: https://x/pull/5");
+  });
+
+  it("sin sugerencia ni PR no agrega esas líneas", () => {
+    const body = t.failed(run, { reason: "x" });
+
+    expect(body).not.toContain("Qué hacer");
+    expect(body).not.toContain("Pull request");
+  });
+});
+
