@@ -8,7 +8,9 @@ El diseño completo está en [`docs/agent-workflow/flujo-de-trabajo.md`](docs/ag
 
 1. Crea un issue con la plantilla **"Tarea para agente"**.
 2. Revisa que la descripción esté completa (puedes previsualizarla con `agent-runner show --issue <n>`).
-3. Agrega la etiqueta `agent:ready` para que el agente la tome.
+3. (Opcional) Elige el modelo con una etiqueta: `model:opus` (Claude Opus 5.5, por defecto) o `model:sonnet` (Claude Sonnet 5.5).
+4. Agrega la etiqueta `agent:ready`. El agente implementa la tarea y abre un PR con `Closes #<n>`.
+5. Revisa el PR y haz **Squash and merge**: el issue se cierra, la tarjeta pasa a *Done* y la rama se borra sola.
 
 ### Ciclo de vida
 
@@ -23,14 +25,24 @@ El diseño completo está en [`docs/agent-workflow/flujo-de-trabajo.md`](docs/ag
 
 ## Orquestador `agent-runner`
 
-CLI en TypeScript que invoca el workflow [`agent-run.yml`](.github/workflows/agent-run.yml) en el self-hosted runner `mac-agent` cuando un issue recibe `agent:ready`. Lee la tarea, cambia etiquetas, mueve la tarjeta, genera `TASK.md`, ejecuta el agente y comenta el resultado.
+CLI en TypeScript que invoca el workflow [`agent-run.yml`](.github/workflows/agent-run.yml) en el self-hosted runner `mac-agent` cuando un issue recibe `agent:ready`. Lee la tarea, cambia etiquetas, mueve la tarjeta, genera `TASK.md`, ejecuta el agente y comenta el resultado (con el resumen del agente y su consumo).
 
-> **Fase 1:** el agente está simulado (`--simulate success|failure`). El sandbox con Claude Code llega en la Fase 2.
+### Cómo trabaja el agente
+
+1. Sincroniza una **copia espejo** del repositorio en `~/.agent-runner/repos/<repo>` (HTTPS, idéntica a `origin/main`).
+2. Crea un **Docker Sandbox** `agent-issue-<n>` en *clone mode* (`sbx create --clone`): el agente trabaja en un clon privado; la copia espejo se monta solo lectura.
+3. Registra el **token del agente** solo para ese sandbox (`sbx secret set github --sandbox …`); el proxy de `sbx` lo inyecta y el agente no puede leerlo. La credencial de Claude (suscripción) también la inyecta `sbx`.
+4. Copia `TASK.md` a `/home/agent/task/` y ejecuta **Claude Code** sin interacción (`claude -p` con las reglas del agente, modelo, límite de turnos y timeout).
+5. El agente trabaja en `agent/issue-<n>`, verifica, hace commits como `agent-runner`, hace push y abre o actualiza el PR.
+6. El orquestador busca el PR, comenta el resultado y **elimina el sandbox** siempre.
 
 ### Requisitos
 
 - Node.js ≥ 24 (instalado con nvm) y npm.
-- Un token de GitHub con scopes `repo` y `project` (ver [Credenciales](docs/agent-workflow/flujo-de-trabajo.md#7-credenciales-y-seguridad)).
+- Docker Desktop con Docker Sandboxes (`sbx`) y la credencial de Claude configurada (`sbx secret ls` muestra `anthropic`).
+- Dos tokens de GitHub (ver [Credenciales](docs/agent-workflow/flujo-de-trabajo.md#7-credenciales-y-seguridad)):
+  - **orquestador** (`GH_TOKEN`): PAT clásico con `repo` y `project`;
+  - **agente** (`AGENT_SANDBOX_GH_TOKEN`): PAT fine-grained solo para este repositorio (Contents y Pull requests RW, sin Workflows).
 
 ### Instalación
 
@@ -48,8 +60,11 @@ Tras cambiar el código basta `npm run build`; el link apunta a este directorio.
 # Solo lectura: resumen de la tarea y el TASK.md que recibiría el agente
 agent-runner show --issue <n>
 
-# Procesa un issue con agent:ready
-agent-runner run --issue <n> --simulate success|failure [--sender <login>]
+# Procesa un issue con agent:ready usando el agente real
+agent-runner run --issue <n> [--sender <login>]
+
+# Igual, pero simulando el resultado del agente (sin sandbox ni Claude)
+agent-runner run --issue <n> --simulate success|failure
 ```
 
 Los mensajes de progreso van a stderr (`[agent-runner] …`) y el resultado (JSON) a stdout.
@@ -70,8 +85,15 @@ Los mensajes de progreso van a stderr (`[agent-runner] …`) y el resultado (JSO
 | `AGENT_PROJECT_NUMBER` | No | `1` |
 | `AGENT_ALLOWLIST` | No | `edcilo` (separada por comas) |
 | `AGENT_WORK_DIR` | No | `.agent-work` (en el runner: `~/.agent-runner/work`) |
+| `AGENT_SANDBOX_GH_TOKEN` | Con el agente real | — |
+| `AGENT_MODEL` | No | `claude-opus-5-5` (una etiqueta `model:*` del issue tiene prioridad) |
+| `AGENT_TIMEOUT_MINUTES` | No | `45` |
+| `AGENT_MAX_TURNS` | No | `150` |
+| `AGENT_KEEP_SANDBOX` | No | `false` (`1` conserva el sandbox para depurar) |
+| `AGENT_REPOS_DIR` | No | `~/.agent-runner/repos` |
+| `AGENT_BASE_BRANCH` | No | `main` |
 
-Solo se lee `GH_TOKEN`, nunca `GITHUB_TOKEN`. Los errores de configuración nunca muestran el valor recibido.
+Solo se lee `GH_TOKEN`, nunca `GITHUB_TOKEN`. Los errores de configuración nunca muestran el valor recibido. Sin `AGENT_SANDBOX_GH_TOKEN`, el agente real se niega a arrancar antes de tocar el issue.
 
 Para probar localmente: `GH_TOKEN=$(gh auth token) agent-runner show --issue 1`.
 
@@ -91,18 +113,27 @@ src/
   cli.ts                 # comandos run/show y códigos de salida
   services.ts            # composición: arma octokit y los módulos desde la configuración
   config/config.ts       # variables de entorno, etiquetas y columnas
+  config/models.ts       # etiquetas model:* → modelo
   github/
     task.ts              # parseo de las secciones del Issue Form
     issues.ts            # lectura del issue y sus comentarios
     labels.ts            # etiquetas agent:* (estados excluyentes y banderas)
     board.ts             # columnas del Project (GraphQL)
     comments.ts          # plantillas de comentarios
+    pulls.ts             # busca el PR abierto de agent/issue-<n>
   orchestrator/
     run.ts               # máquina de estados de una ejecución
     task-file.ts         # genera TASK.md
     show.ts              # salida de `show`
-    agent.ts             # interfaz del agente (simulado en la Fase 1)
+    agent.ts             # interfaz del agente (+ agente simulado)
     workspace.ts         # escritura de TASK.md en disco
+  sandbox/
+    agent-runner.ts      # agente real: copia espejo → sandbox → Claude → PR → limpieza
+    sbx.ts               # adaptador del CLI sbx
+    mirror.ts            # copia espejo HTTPS del repositorio
+    prompts.ts           # reglas del agente y comando de Claude Code
+    claude-output.ts     # interpreta la salida JSON y el consumo
+  system/command.ts      # ejecución de procesos (sin shell, timeout, stdin)
 tests/                   # mismos nombres que src/, con dobles en memoria (sin red)
 ```
 
@@ -114,5 +145,20 @@ tests/                   # mismos nombres que src/, con dobles en memoria (sin r
 | Detener / arrancar | `./svc.sh stop` / `./svc.sh start` |
 | Logs en vivo | `tail -f ~/Library/Logs/actions.runner.edcilo-docker-sandbox-test.mac-agent/stdout.log` |
 
+- **`SessionCreate = false`** en `~/Library/LaunchAgents/actions.runner.edcilo-docker-sandbox-test.mac-agent.plist`: sin esto el runner no accede al llavero y `sbx` no encuentra la credencial de Claude. `./svc.sh install` lo regenera con `true`; tras reinstalar el servicio, repite:
+  ```bash
+  plutil -replace SessionCreate -bool false ~/Library/LaunchAgents/actions.runner.edcilo-docker-sandbox-test.mac-agent.plist
+  ./svc.sh stop && ./svc.sh start
+  ```
 - Si cambias de versión de Node con nvm, repite `npm link` y actualiza la ruta del bin en `~/actions-runner/.path`.
 - No compiles en este directorio el código de una rama del agente: el runner ejecuta lo que haya en `dist/`. Revisa y compila solo desde `main`.
+
+### Workflows de diagnóstico y prueba (manuales)
+
+| Workflow | Comando | Para qué |
+|---|---|---|
+| `agent-diagnose.yml` | `gh workflow run agent-diagnose.yml` | Entorno del runner, `sbx` y llavero (solo lectura) |
+| `agent-sandbox-test.yml` | `gh workflow run agent-sandbox-test.yml -f mode=github` | Token del agente en un sandbox: `gh`, push, PR en borrador y protecciones (con limpieza) |
+| | `… -f mode=claude` | Claude Code sin interacción en un sandbox |
+| | `… -f mode=agent -f issue=<n>` | `agent-runner run` con el agente real sobre un issue |
+
