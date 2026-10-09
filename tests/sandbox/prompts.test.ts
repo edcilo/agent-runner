@@ -1,0 +1,124 @@
+import { describe, expect, it } from "vitest";
+import {
+  AGENT_GIT_IDENTITY,
+  agentBranch,
+  buildClaudeCommand,
+  buildSystemPrompt,
+  buildTaskPrompt,
+  type PromptContext,
+} from "../../src/sandbox/prompts.js";
+
+const ctx: PromptContext = {
+  owner: "edcilo",
+  repo: "docker-sandbox-test",
+  issueNumber: 12,
+  base: "main",
+  workspace: "/Users/edcilo/.agent-runner/repos/docker-sandbox-test",
+  taskFile: "/home/agent/task/TASK.md",
+};
+
+describe("agentBranch", () => {
+  it("es agent/issue-<n>", () => {
+    expect(agentBranch(12)).toBe("agent/issue-12");
+  });
+});
+
+describe("AGENT_GIT_IDENTITY", () => {
+  it("usa una identidad propia con correo noreply de GitHub", () => {
+    expect(AGENT_GIT_IDENTITY).toEqual({
+      name: "agent-runner",
+      email: "agent-runner@users.noreply.github.com",
+    });
+  });
+});
+
+describe("buildSystemPrompt", () => {
+  const prompt = buildSystemPrompt(ctx);
+
+  it("explica que trabaja de forma autónoma sobre el repositorio y la tarea", () => {
+    expect(prompt).toContain("autónoma");
+    expect(prompt).toContain("edcilo/docker-sandbox-test");
+    expect(prompt).toContain("tarea #12");
+  });
+
+  it("fija la rama de trabajo y cómo retomarla", () => {
+    expect(prompt).toContain("`agent/issue-12`");
+    expect(prompt).toContain("`origin/main`");
+    expect(prompt).toMatch(/ya existe en `origin`.*continúa/s);
+  });
+
+  it("prohíbe hacer push a la rama base y forzar", () => {
+    expect(prompt).toMatch(/Nunca hagas push.*`main`/s);
+    expect(prompt).toContain("--force-with-lease");
+  });
+
+  it("protege workflows y el orquestador", () => {
+    expect(prompt).toContain(".github/workflows/");
+    expect(prompt).toContain("`src/`");
+  });
+
+  it("exige verificar y abrir el PR como borrador si la verificación falla", () => {
+    expect(prompt).toContain("Cómo verificar");
+    expect(prompt).toMatch(/borrador/);
+  });
+
+  it("define commits en inglés y PR en español con Closes #n", () => {
+    expect(prompt).toContain("Conventional Commits");
+    expect(prompt).toMatch(/inglés/);
+    expect(prompt).toMatch(/español/);
+    expect(prompt).toContain("`Closes #12`");
+    expect(prompt).toContain("gh pr create --base main");
+  });
+
+  it("pide un resumen final con la URL del PR", () => {
+    expect(prompt).toMatch(/resumen breve.*URL del PR/s);
+  });
+
+  it("usa la rama base configurada", () => {
+    expect(buildSystemPrompt({ ...ctx, base: "develop" })).toContain("`origin/develop`");
+  });
+});
+
+describe("buildTaskPrompt", () => {
+  it("indica dónde está TASK.md y el repositorio", () => {
+    expect(buildTaskPrompt(ctx)).toBe(
+      "Lee la tarea en `/home/agent/task/TASK.md` y complétala siguiendo tus reglas. " +
+        "El repositorio está en `/Users/edcilo/.agent-runner/repos/docker-sandbox-test`.",
+    );
+  });
+});
+
+describe("buildClaudeCommand", () => {
+  const command = buildClaudeCommand(ctx, { model: "claude-opus-5-5", maxTurns: 150 });
+
+  it("entra al workspace y cierra stdin con un script fijo de sh", () => {
+    expect(command.slice(0, 5)).toEqual([
+      "sh",
+      "-c",
+      'cd "$1" && shift && exec "$@" </dev/null',
+      "sh",
+      ctx.workspace,
+    ]);
+  });
+
+  it("ejecuta claude sin interacción, con el modelo, salida JSON y límite de turnos", () => {
+    const claude = command.slice(5);
+
+    expect(claude[0]).toBe("claude");
+    expect(claude).toEqual(
+      expect.arrayContaining(["--output-format", "json", "--dangerously-skip-permissions"]),
+    );
+    expect(claude[claude.indexOf("-p") + 1]).toBe(buildTaskPrompt(ctx));
+    expect(claude[claude.indexOf("--append-system-prompt") + 1]).toBe(buildSystemPrompt(ctx));
+    expect(claude[claude.indexOf("--model") + 1]).toBe("claude-opus-5-5");
+    expect(claude[claude.indexOf("--max-turns") + 1]).toBe("150");
+  });
+
+  it("los prompts viajan como argumentos, nunca dentro del script de sh", () => {
+    const hostile = { ...ctx, workspace: '/tmp/x"; rm -rf ~; echo "' };
+
+    const script = buildClaudeCommand(hostile, { model: "m", maxTurns: 1 })[2];
+
+    expect(script).toBe('cd "$1" && shift && exec "$@" </dev/null');
+  });
+});
