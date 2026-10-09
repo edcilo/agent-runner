@@ -69,10 +69,12 @@ describe("agent-runner run", () => {
     expect(handlers.run).not.toHaveBeenCalled();
   });
 
-  it("exige --simulate mientras no haya agente real", async () => {
-    const { parse } = setup();
+  it("sin --simulate usa el agente real", async () => {
+    const { parse, handlers } = setup();
 
-    await expect(parse("run", "--issue", "7")).rejects.toThrow(/--simulate/);
+    await parse("run", "--issue", "7");
+
+    expect(handlers.run).toHaveBeenCalledWith({ issue: 7 });
   });
 
   it("rechaza valores de --simulate desconocidos", async () => {

@@ -1,3 +1,5 @@
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { z } from "zod";
 
 export const LABELS = {
@@ -29,6 +31,16 @@ export interface Config {
   statuses: typeof STATUSES;
   allowlist: string[];
   workDir: string;
+  agent: {
+    model: string;
+    timeoutMs: number;
+    maxTurns: number;
+    keepSandbox: boolean;
+    reposDir: string;
+    baseBranch: string;
+    /** Solo necesario con el agente real (ver requireSandboxToken). */
+    sandboxToken?: string;
+  };
 }
 
 export class ConfigError extends Error {
@@ -36,6 +48,10 @@ export class ConfigError extends Error {
 }
 
 const trimmed = z.string().trim();
+
+function positiveInt(fallback: string) {
+  return trimmed.regex(/^[1-9]\d*$/, "debe ser un entero positivo").default(fallback).transform(Number);
+}
 
 const envSchema = z.object({
   GH_TOKEN: z.string({ error: "es obligatorio" }).trim().min(1, "es obligatorio"),
@@ -58,6 +74,17 @@ const envSchema = z.object({
     )
     .refine((logins) => logins.length > 0, "debe tener al menos un usuario"),
   AGENT_WORK_DIR: trimmed.min(1).default(".agent-work"),
+  AGENT_SANDBOX_GH_TOKEN: trimmed.min(1).optional(),
+  AGENT_MODEL: trimmed.min(1).default("claude-opus-5-5"),
+  AGENT_TIMEOUT_MINUTES: positiveInt("45"),
+  AGENT_MAX_TURNS: positiveInt("150"),
+  AGENT_KEEP_SANDBOX: trimmed
+    .regex(/^(1|0|true|false)$/i, "debe ser 1, 0, true o false")
+    .default("false")
+    .transform((value) => value === "1" || value.toLowerCase() === "true"),
+  AGENT_REPOS_DIR: trimmed.min(1).optional(),
+  AGENT_BASE_BRANCH: trimmed.min(1).default("main"),
+  HOME: z.string().optional(),
 });
 
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
@@ -83,5 +110,22 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     statuses: STATUSES,
     allowlist: parsed.AGENT_ALLOWLIST,
     workDir: parsed.AGENT_WORK_DIR,
+    agent: {
+      model: parsed.AGENT_MODEL,
+      timeoutMs: parsed.AGENT_TIMEOUT_MINUTES * 60_000,
+      maxTurns: parsed.AGENT_MAX_TURNS,
+      keepSandbox: parsed.AGENT_KEEP_SANDBOX,
+      reposDir: parsed.AGENT_REPOS_DIR ?? join(parsed.HOME ?? homedir(), ".agent-runner", "repos"),
+      baseBranch: parsed.AGENT_BASE_BRANCH,
+      ...(parsed.AGENT_SANDBOX_GH_TOKEN ? { sandboxToken: parsed.AGENT_SANDBOX_GH_TOKEN } : {}),
+    },
   };
+}
+
+/** Token del agente; obligatorio solo cuando se usa el agente real (no `--simulate`). */
+export function requireSandboxToken(config: Config): string {
+  if (!config.agent.sandboxToken) {
+    throw new ConfigError("Configuración inválida:\n- AGENT_SANDBOX_GH_TOKEN: es obligatorio para el agente real");
+  }
+  return config.agent.sandboxToken;
 }

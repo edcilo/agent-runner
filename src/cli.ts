@@ -62,15 +62,20 @@ export function createProgram({
     .description("Procesa un issue con agent:ready: etiquetas, tablero, agente y comentarios")
     .requiredOption("--issue <number>", "número del issue", parseIssueNumber)
     .addOption(
-      new Option("--simulate <outcome>", "resultado simulado del agente (aún no hay agente real)")
-        .choices(["success", "failure"])
-        .makeOptionMandatory(),
+      new Option("--simulate <outcome>", "simula el agente con este resultado (sin él se usa el agente real)").choices([
+        "success",
+        "failure",
+      ]),
     )
     .option("--sender <login>", "usuario que puso la etiqueta (se valida contra la lista permitida)")
     .action(
       guarded(async (options: RunCommandOptions) => {
         const { issue, simulate, sender } = options;
-        const result = await handlers.run(sender === undefined ? { issue, simulate } : { issue, simulate, sender });
+        const result = await handlers.run({
+          issue,
+          ...(simulate === undefined ? {} : { simulate }),
+          ...(sender === undefined ? {} : { sender }),
+        });
         print(JSON.stringify(result, null, 2));
         return exitCodeFor(result);
       }),

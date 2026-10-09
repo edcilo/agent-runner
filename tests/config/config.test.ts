@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ConfigError, loadConfig } from "../../src/config/config.js";
+import { ConfigError, loadConfig, requireSandboxToken } from "../../src/config/config.js";
 
 const baseEnv = { GH_TOKEN: "ghp_test" };
 
@@ -106,3 +106,81 @@ describe("loadConfig", () => {
     }
   });
 });
+
+describe("loadConfig: agente real", () => {
+  it("usa valores por defecto para el agente", () => {
+    expect(loadConfig({ GH_TOKEN: "t", HOME: "/home/me" }).agent).toEqual({
+      model: "claude-opus-5-5",
+      timeoutMs: 45 * 60_000,
+      maxTurns: 150,
+      keepSandbox: false,
+      reposDir: "/home/me/.agent-runner/repos",
+      baseBranch: "main",
+    });
+  });
+
+  it("lee las variables del agente", () => {
+    const config = loadConfig({
+      GH_TOKEN: "t",
+      HOME: "/home/me",
+      AGENT_SANDBOX_GH_TOKEN: "github_pat_x",
+      AGENT_MODEL: "claude-sonnet-5-5",
+      AGENT_TIMEOUT_MINUTES: "10",
+      AGENT_MAX_TURNS: "40",
+      AGENT_KEEP_SANDBOX: "true",
+      AGENT_REPOS_DIR: "/data/repos",
+      AGENT_BASE_BRANCH: "develop",
+    });
+
+    expect(config.agent).toEqual({
+      model: "claude-sonnet-5-5",
+      timeoutMs: 10 * 60_000,
+      maxTurns: 40,
+      keepSandbox: true,
+      reposDir: "/data/repos",
+      baseBranch: "develop",
+      sandboxToken: "github_pat_x",
+    });
+  });
+
+  it.each([
+    ["1", true],
+    ["0", false],
+    ["false", false],
+  ])("AGENT_KEEP_SANDBOX=%s → %s", (value, expected) => {
+    expect(loadConfig({ GH_TOKEN: "t", AGENT_KEEP_SANDBOX: value }).agent.keepSandbox).toBe(expected);
+  });
+
+  it.each([
+    ["AGENT_TIMEOUT_MINUTES", "0"],
+    ["AGENT_MAX_TURNS", "abc"],
+    ["AGENT_KEEP_SANDBOX", "tal-vez"],
+  ])("rechaza %s=%s", (name, value) => {
+    expect(() => loadConfig({ GH_TOKEN: "t", [name]: value })).toThrow(new RegExp(name));
+  });
+
+  it("no expone AGENT_SANDBOX_GH_TOKEN en los errores", () => {
+    const error = (() => {
+      try {
+        loadConfig({ GH_TOKEN: "t", AGENT_SANDBOX_GH_TOKEN: "github_pat_secreto", AGENT_MAX_TURNS: "x" });
+      } catch (e) {
+        return e;
+      }
+    })();
+    expect(String(error)).not.toContain("github_pat_secreto");
+  });
+});
+
+describe("requireSandboxToken", () => {
+  it("devuelve el token si está configurado", () => {
+    const config = loadConfig({ GH_TOKEN: "t", AGENT_SANDBOX_GH_TOKEN: "github_pat_x" });
+
+    expect(requireSandboxToken(config)).toBe("github_pat_x");
+  });
+
+  it("lanza ConfigError si falta", () => {
+    expect(() => requireSandboxToken(loadConfig({ GH_TOKEN: "t" }))).toThrow(ConfigError);
+    expect(() => requireSandboxToken(loadConfig({ GH_TOKEN: "t" }))).toThrow(/AGENT_SANDBOX_GH_TOKEN/);
+  });
+});
+

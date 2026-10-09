@@ -1,31 +1,40 @@
 import { Octokit } from "octokit";
-import { loadConfig, type Config } from "./config/config.js";
+import { loadConfig, requireSandboxToken, type Config } from "./config/config.js";
+import { selectModel } from "./config/models.js";
 import { createBoard, createProjectGateway } from "./github/board.js";
 import { createCommentGateway, runContextFromEnv } from "./github/comments.js";
 import { createIssueGateway, fetchTask } from "./github/issues.js";
 import { createLabelGateway } from "./github/labels.js";
-import { createSimulatedAgent } from "./orchestrator/agent.js";
+import { createPullRequestFinder } from "./github/pulls.js";
+import { createSimulatedAgent, type AgentRunner } from "./orchestrator/agent.js";
 import { runTask, type RunDeps, type RunResult } from "./orchestrator/run.js";
 import { renderShow } from "./orchestrator/show.js";
 import { createWorkspace } from "./orchestrator/workspace.js";
+import { createSandboxAgent } from "./sandbox/agent-runner.js";
+import { createMirrorDeps, syncMirror } from "./sandbox/mirror.js";
+import { createSbxClient } from "./sandbox/sbx.js";
+import { createCommandRunner } from "./system/command.js";
 
 export type SimulatedOutcome = "success" | "failure";
 
 export interface RunCommandOptions {
   issue: number;
-  simulate: SimulatedOutcome;
+  /** Sin valor se usa el agente real (Claude Code en Docker Sandbox). */
+  simulate?: SimulatedOutcome;
   sender?: string;
 }
 
 /** Composición: arma las dependencias reales a partir de la configuración. */
 export function createRunDeps(
   config: Config,
-  simulate: SimulatedOutcome,
+  simulate: SimulatedOutcome | undefined,
   env: Record<string, string | undefined> = process.env,
 ): RunDeps {
   const octokit = new Octokit({ auth: config.github.token });
   const repo = { owner: config.github.owner, repo: config.github.repo };
   const project = { owner: config.github.projectOwner, number: config.github.projectNumber };
+  // Los logs van a stderr para que stdout quede solo con el resultado.
+  const log = (message: string) => console.error(`[agent-runner] ${message}`);
 
   return {
     config,
@@ -33,17 +42,44 @@ export function createRunDeps(
     labels: createLabelGateway(octokit, repo),
     board: createBoard(createProjectGateway(octokit, repo), project, config.statuses),
     comments: createCommentGateway(octokit, repo),
-    agent: createSimulatedAgent(simulate),
+    agent: simulate ? createSimulatedAgent(simulate) : createRealAgent(config, octokit, log),
     workspace: createWorkspace(config.workDir),
     run: runContextFromEnv(env),
-    // Los logs van a stderr para que stdout quede solo con el resultado.
-    log: (message) => console.error(`[agent-runner] ${message}`),
+    log,
   };
+}
+
+function createRealAgent(config: Config, octokit: Octokit, log: (message: string) => void): AgentRunner {
+  const runner = createCommandRunner();
+  const { owner, repo, token } = config.github;
+  const { agent } = config;
+
+  return createSandboxAgent(
+    {
+      sbx: createSbxClient(runner),
+      syncMirror: () =>
+        syncMirror(createMirrorDeps(runner), { reposDir: agent.reposDir, owner, repo, token, branch: agent.baseBranch }),
+      pulls: createPullRequestFinder(octokit, { owner, repo }),
+      modelFor: (task) => selectModel(task.labels, agent.model, log),
+      log,
+    },
+    {
+      owner,
+      repo,
+      base: agent.baseBranch,
+      maxTurns: agent.maxTurns,
+      timeoutMs: agent.timeoutMs,
+      keepSandbox: agent.keepSandbox,
+      sandboxToken: requireSandboxToken(config),
+    },
+  );
 }
 
 export async function runCommand({ issue, simulate, sender }: RunCommandOptions): Promise<RunResult> {
   const config = loadConfig();
-  return runTask(createRunDeps(config, simulate), issue, sender === undefined ? {} : { sender });
+  // Se arma (y valida el token del agente) antes de tocar el issue.
+  const deps = createRunDeps(config, simulate);
+  return runTask(deps, issue, sender === undefined ? {} : { sender });
 }
 
 export async function showCommand({ issue }: { issue: number }): Promise<string> {
