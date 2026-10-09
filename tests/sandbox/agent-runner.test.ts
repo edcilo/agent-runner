@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import type { BranchCommit } from "../../src/github/main-guard.js";
 import type { Task } from "../../src/github/task.js";
 import { createSandboxAgent, type SandboxAgentDeps, type SandboxAgentOptions } from "../../src/sandbox/agent-runner.js";
 import type { SbxClient } from "../../src/sandbox/sbx.js";
@@ -34,7 +35,9 @@ function result(partial: Partial<CommandResult>): CommandResult {
   return { exitCode: 0, stdout: "", stderr: "", timedOut: false, ...partial };
 }
 
-function setup(overrides: { claude?: Partial<CommandResult>; existing?: string[]; pr?: unknown } = {}) {
+function setup(
+  overrides: { claude?: Partial<CommandResult>; existing?: string[]; pr?: unknown; mainCommits?: BranchCommit[] } = {},
+) {
   const calls: string[] = [];
   const sbx: SbxClient = {
     checkReady: vi.fn(async () => void calls.push("checkReady")),
@@ -58,6 +61,7 @@ function setup(overrides: { claude?: Partial<CommandResult>; existing?: string[]
       ),
     } as SandboxAgentDeps["pulls"],
     modelFor: vi.fn(() => "claude-opus-5-5"),
+    mainGuard: { check: vi.fn(async () => (calls.push("mainGuard"), overrides.mainCommits ?? [])) },
     log: () => {},
   };
   return { deps, sbx, calls };
@@ -79,6 +83,7 @@ describe("createSandboxAgent", () => {
       "git config --global user.email agent-runner@users.noreply.github.com",
       "copy /home/agent/task/TASK.md",
       "claude",
+      "mainGuard",
       `remove ${NAME}`,
     ]);
     expect(sbx.create).toHaveBeenCalledWith(NAME, WORKSPACE);
@@ -204,6 +209,54 @@ describe("createSandboxAgent", () => {
 
     await expect(createSandboxAgent(deps, options).run({ task, taskFile: "t" })).resolves.toMatchObject({
       status: "success",
+    });
+  });
+
+  describe("capa 3: commits del agente en main", () => {
+    const agentCommit: BranchCommit = {
+      sha: "abcdef1234",
+      url: "https://github.com/edcilo/docker-sandbox-test/commit/abcdef1234",
+      message: "fix: directo a main",
+      authorEmail: "agent-runner@users.noreply.github.com",
+      committerEmail: "agent-runner@users.noreply.github.com",
+    };
+
+    it("verifica main contra el SHA de la copia espejo", async () => {
+      const { deps } = setup();
+
+      await createSandboxAgent(deps, options).run({ task, taskFile: "t" });
+
+      expect(deps.mainGuard.check).toHaveBeenCalledWith("main", "abc123");
+    });
+
+    it("falla con alerta si el agente escribió en main, aunque haya PR", async () => {
+      const { deps } = setup({ mainCommits: [agentCommit] });
+
+      const outcome = await createSandboxAgent(deps, options).run({ task, taskFile: "t" });
+
+      expect(outcome).toMatchObject({
+        status: "failure",
+        reason: expect.stringMatching(/⚠️.*escribió directamente en `main`/),
+        log: expect.stringContaining("abcdef1 fix: directo a main"),
+        usage: expect.objectContaining({ numTurns: 8 }),
+      });
+    });
+
+    it("también verifica main tras un timeout", async () => {
+      const { deps } = setup({ claude: { timedOut: true, exitCode: null }, mainCommits: [agentCommit] });
+
+      await expect(createSandboxAgent(deps, options).run({ task, taskFile: "t" })).resolves.toMatchObject({
+        status: "failure",
+        reason: expect.stringContaining("main"),
+      });
+    });
+
+    it("si no se puede verificar main, falla y elimina el sandbox", async () => {
+      const { deps, calls } = setup();
+      vi.mocked(deps.mainGuard.check).mockRejectedValue(new Error("API caída"));
+
+      await expect(createSandboxAgent(deps, options).run({ task, taskFile: "t" })).rejects.toThrow(/API caída/);
+      expect(calls.at(-1)).toBe(`remove ${NAME}`);
     });
   });
 });

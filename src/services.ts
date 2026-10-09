@@ -5,12 +5,14 @@ import { createBoard, createProjectGateway } from "./github/board.js";
 import { createCommentGateway, runContextFromEnv } from "./github/comments.js";
 import { createIssueGateway, fetchTask } from "./github/issues.js";
 import { createLabelGateway } from "./github/labels.js";
+import { createMainGuard } from "./github/main-guard.js";
 import { createPullRequestFinder } from "./github/pulls.js";
 import { createSimulatedAgent, type AgentRunner } from "./orchestrator/agent.js";
 import { runTask, type RunDeps, type RunResult } from "./orchestrator/run.js";
 import { renderShow } from "./orchestrator/show.js";
 import { createWorkspace } from "./orchestrator/workspace.js";
 import { createSandboxAgent } from "./sandbox/agent-runner.js";
+import { AGENT_GIT_IDENTITY } from "./sandbox/prompts.js";
 import { createMirrorDeps, syncMirror } from "./sandbox/mirror.js";
 import { createSbxClient } from "./sandbox/sbx.js";
 import { createCommandRunner } from "./system/command.js";
@@ -61,6 +63,7 @@ function createRealAgent(config: Config, octokit: Octokit, log: (message: string
         syncMirror(createMirrorDeps(runner), { reposDir: agent.reposDir, owner, repo, token, branch: agent.baseBranch }),
       pulls: createPullRequestFinder(octokit, { owner, repo }),
       modelFor: (task) => selectModel(task.labels, agent.model, log),
+      mainGuard: createMainGuard(octokit, { owner, repo }, AGENT_GIT_IDENTITY.email),
       log,
     },
     {

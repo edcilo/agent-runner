@@ -1,3 +1,4 @@
+import type { BranchCommit, MainGuard } from "../github/main-guard.js";
 import type { PullRequestFinder } from "../github/pulls.js";
 import type { Task } from "../github/task.js";
 import type { AgentResult, AgentRunner } from "../orchestrator/agent.js";
@@ -24,6 +25,8 @@ export interface SandboxAgentDeps {
   syncMirror(): Promise<Mirror>;
   pulls: PullRequestFinder;
   modelFor(task: Task): string;
+  /** Capa 3: detecta commits del agente en la rama base. */
+  mainGuard: MainGuard;
   log(message: string): void;
 }
 
@@ -66,7 +69,17 @@ export function createSandboxAgent(deps: SandboxAgentDeps, options: SandboxAgent
         const execution = await sbx.exec(name, buildClaudeCommand(ctx, { model, maxTurns: options.maxTurns }), {
           timeoutMs: options.timeoutMs,
         });
-        return await interpret(execution, deps.pulls, agentBranch(task.number), options.timeoutMs);
+        const result = await interpret(execution, deps.pulls, agentBranch(task.number), options.timeoutMs);
+
+        // Capa 3: se verifica siempre, con cualquier desenlace. Si la verificación falla, se propaga:
+        // sin poder comprobar la rama base, la tarea no se da por buena.
+        const agentCommits = await deps.mainGuard.check(options.base, mirror.headSha);
+        if (agentCommits.length > 0) {
+          const shas = agentCommits.map((commit) => commit.sha.slice(0, 7)).join(", ");
+          log(`#${task.number}: ⚠️ commits del agente en ${options.base}: ${shas}`);
+          return mainPushFailure(options.base, agentCommits, result.usage);
+        }
+        return result;
       } finally {
         if (options.keepSandbox) {
           log(`#${task.number}: sandbox conservado (${name})`);
@@ -116,6 +129,15 @@ async function interpret(
     return failure(`El agente terminó sin abrir un PR para \`${branch}\``, output.result, output.usage);
   }
   return { status: "success", prUrl: pr.url, draft: pr.draft, summary: output.result, usage: output.usage };
+}
+
+function mainPushFailure(base: string, commits: BranchCommit[], usage?: AgentResult["usage"]): AgentResult {
+  const list = commits.map((commit) => `${commit.sha.slice(0, 7)} ${commit.message} — ${commit.url}`).join("\n");
+  return failure(
+    `⚠️ El agente escribió directamente en \`${base}\` (${commits.length} commit(s)). Revisa y revierte si hace falta.`,
+    list,
+    usage,
+  );
 }
 
 function failure(reason: string, log: string, usage?: AgentResult["usage"]): AgentResult {
