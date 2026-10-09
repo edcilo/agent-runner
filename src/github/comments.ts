@@ -1,0 +1,90 @@
+import type { Octokit } from "octokit";
+import type { RepoRef } from "./issues.js";
+import { AGENT_COMMENT_MARKER } from "./task.js";
+
+/** Dónde corre la ejecución; vacío fuera de GitHub Actions. */
+export interface RunContext {
+  url?: string;
+  runner?: string;
+}
+
+export interface CommentGateway {
+  createComment(number: number, body: string): Promise<void>;
+}
+
+export function createCommentGateway(octokit: Octokit, { owner, repo }: RepoRef): CommentGateway {
+  return {
+    async createComment(number, body) {
+      await octokit.rest.issues.createComment({ owner, repo, issue_number: number, body });
+    },
+  };
+}
+
+export function runContextFromEnv(env: Record<string, string | undefined> = process.env): RunContext {
+  const { GITHUB_SERVER_URL, GITHUB_REPOSITORY, GITHUB_RUN_ID, RUNNER_NAME } = env;
+  const context: RunContext = {};
+  if (GITHUB_SERVER_URL && GITHUB_REPOSITORY && GITHUB_RUN_ID) {
+    context.url = `${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}`;
+  }
+  if (RUNNER_NAME) context.runner = RUNNER_NAME;
+  return context;
+}
+
+/** Máximo de caracteres del log incluidos en un comentario (GitHub admite ~65 000 por comentario). */
+const MAX_LOG_CHARS = 3000;
+
+export const commentTemplates = {
+  taken(run: RunContext): string {
+    return compose(run, "🤖 **Tarea tomada por el agente.** La tarjeta pasa a *In progress*.");
+  },
+
+  succeeded(run: RunContext, { prUrl }: { prUrl?: string }): string {
+    const pr = prUrl ? `Pull request: ${prUrl}` : "Ejecución sin PR (agente simulado).";
+    return compose(run, `✅ **Tarea completada.** La tarjeta pasa a *In review*.\n\n${pr}`);
+  },
+
+  failed(run: RunContext, { reason, log }: { reason: string; log?: string }): string {
+    let body = `❌ **La ejecución falló.** La tarjeta pasa a *Blocked*.\n\n**Motivo:** ${reason}`;
+    if (log) body += `\n\n<details><summary>Log</summary>\n\n${codeBlock(tail(log))}\n\n</details>`;
+    return compose(run, body);
+  },
+
+  requeued(run: RunContext): string {
+    return compose(
+      run,
+      "🔁 **El issue se editó durante la ejecución.** Se vuelve a encolar para procesar los cambios.",
+    );
+  },
+
+  invalidTask(run: RunContext, missing: string[]): string {
+    const list = missing.map((heading) => `- ${heading}`).join("\n");
+    return compose(
+      run,
+      `⚠️ **La tarea no se puede ejecutar:** faltan secciones obligatorias o están vacías:\n\n${list}\n\n` +
+        "Completa la descripción y vuelve a poner la etiqueta `agent:ready`.",
+    );
+  },
+};
+
+function compose(run: RunContext, body: string): string {
+  return `${AGENT_COMMENT_MARKER}\n${body}\n\n<sub>${footer(run)}</sub>`;
+}
+
+function footer({ url, runner }: RunContext): string {
+  const where = runner ? ` en \`${runner}\`` : "";
+  return url ? `agent-runner · [run](${url})${where}` : `agent-runner · ejecución local${where}`;
+}
+
+/** Conserva el final del log (donde suelen estar los errores), cortando en un salto de línea. */
+function tail(log: string): string {
+  if (log.length <= MAX_LOG_CHARS) return log;
+  const cut = log.slice(-MAX_LOG_CHARS);
+  return `… (log recortado, se muestran las últimas líneas)\n${cut.slice(cut.indexOf("\n") + 1)}`;
+}
+
+/** Usa un cercado más largo que cualquier secuencia de comillas invertidas del contenido. */
+function codeBlock(content: string): string {
+  const longestRun = Math.max(0, ...(content.match(/`+/g) ?? []).map((run) => run.length));
+  const fence = "`".repeat(Math.max(3, longestRun + 1));
+  return `${fence}\n${content}\n${fence}`;
+}
