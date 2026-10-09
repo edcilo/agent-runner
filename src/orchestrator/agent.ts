@@ -1,4 +1,5 @@
 import type { Task } from "../github/task.js";
+import type { AgentUsage } from "../sandbox/claude-output.js";
 
 export interface AgentInput {
   task: Task;
@@ -7,8 +8,8 @@ export interface AgentInput {
 }
 
 export type AgentResult =
-  | { status: "success"; prUrl?: string }
-  | { status: "failure"; reason: string; log?: string };
+  | { status: "success"; prUrl?: string; draft?: boolean; summary?: string; usage?: AgentUsage }
+  | { status: "failure"; reason: string; log?: string; usage?: AgentUsage };
 
 export interface AgentRunner {
   run(input: AgentInput): Promise<AgentResult>;

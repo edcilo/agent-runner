@@ -120,3 +120,38 @@ describe("createCommentGateway", () => {
     expect(createComment).toHaveBeenCalledWith({ ...repo, issue_number: 7, body: "hola" });
   });
 });
+
+describe("commentTemplates: datos del agente real", () => {
+  const usage = {
+    models: ["claude-opus-5-5"],
+    numTurns: 8,
+    durationMs: 60_000,
+    costUsd: 0.9,
+    inputTokens: 10,
+    outputTokens: 2_000,
+    cacheReadTokens: 500_000,
+    cacheCreationTokens: 40_000,
+  };
+
+  it("succeeded incluye el resumen del agente como cita", () => {
+    const body = t.succeeded(run, { prUrl: "https://x/pull/9", summary: "Agregué /health.\nTests en verde." });
+
+    expect(body).toContain("**Resumen del agente**\n\n> Agregué /health.\n> Tests en verde.");
+  });
+
+  it("succeeded advierte si el PR quedó en borrador", () => {
+    expect(t.succeeded(run, { prUrl: "u", draft: true })).toContain("borrador");
+    expect(t.succeeded(run, { prUrl: "u", draft: false })).not.toContain("borrador");
+  });
+
+  it("succeeded y failed muestran el consumo", () => {
+    for (const body of [t.succeeded(run, { prUrl: "u", usage }), t.failed(run, { reason: "x", usage })]) {
+      expect(body).toContain("**Consumo:** claude-opus-5-5 · 8 turnos · 1 min 0 s");
+    }
+  });
+
+  it("sin consumo no agrega la línea", () => {
+    expect(t.succeeded(run, { prUrl: "u" })).not.toContain("Consumo");
+  });
+});
+

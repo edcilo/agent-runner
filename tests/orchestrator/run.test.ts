@@ -217,3 +217,34 @@ describe("runTask: edición durante la ejecución", () => {
     expect(github.state.moves).toEqual(["inProgress", "blocked", "ready"]);
   });
 });
+
+describe("runTask: datos del agente en los comentarios", () => {
+  it("el comentario de éxito incluye borrador, resumen y consumo", async () => {
+    const { deps, github } = setup({
+      agent: agentReturning({
+        status: "success",
+        prUrl: "https://github.com/x/y/pull/3",
+        draft: true,
+        summary: "Hecho.",
+        usage: {
+          models: ["claude-opus-5-5"],
+          numTurns: 3,
+          durationMs: 5_000,
+          costUsd: 0.2,
+          inputTokens: 1,
+          outputTokens: 2,
+          cacheReadTokens: 3,
+          cacheCreationTokens: 4,
+        },
+      }),
+    });
+
+    await runTask(deps, 7);
+
+    const comment = github.state.comments[1]!;
+    expect(comment).toContain("borrador");
+    expect(comment).toContain("> Hecho.");
+    expect(comment).toContain("**Consumo:** claude-opus-5-5 · 3 turnos");
+  });
+});
+

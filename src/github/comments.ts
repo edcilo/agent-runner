@@ -1,4 +1,5 @@
 import type { Octokit } from "octokit";
+import { formatUsage, type AgentUsage } from "../sandbox/claude-output.js";
 import type { RepoRef } from "./issues.js";
 import { AGENT_COMMENT_MARKER } from "./task.js";
 
@@ -38,14 +39,24 @@ export const commentTemplates = {
     return compose(run, "🤖 **Tarea tomada por el agente.** La tarjeta pasa a *In progress*.");
   },
 
-  succeeded(run: RunContext, { prUrl }: { prUrl?: string }): string {
-    const pr = prUrl ? `Pull request: ${prUrl}` : "Ejecución sin PR (agente simulado).";
-    return compose(run, `✅ **Tarea completada.** La tarjeta pasa a *In review*.\n\n${pr}`);
+  succeeded(
+    run: RunContext,
+    { prUrl, draft, summary, usage }: { prUrl?: string; draft?: boolean; summary?: string; usage?: AgentUsage },
+  ): string {
+    const parts = [
+      "✅ **Tarea completada.** La tarjeta pasa a *In review*.",
+      prUrl ? `Pull request: ${prUrl}` : "Ejecución sin PR (agente simulado).",
+    ];
+    if (draft) parts.push("⚠️ El PR quedó en **borrador**: el agente reportó que la verificación no pasó.");
+    if (summary) parts.push(`**Resumen del agente**\n\n${quote(summary)}`);
+    if (usage) parts.push(usageLine(usage));
+    return compose(run, parts.join("\n\n"));
   },
 
-  failed(run: RunContext, { reason, log }: { reason: string; log?: string }): string {
+  failed(run: RunContext, { reason, log, usage }: { reason: string; log?: string; usage?: AgentUsage }): string {
     let body = `❌ **La ejecución falló.** La tarjeta pasa a *Blocked*.\n\n**Motivo:** ${reason}`;
     if (log) body += `\n\n<details><summary>Log</summary>\n\n${codeBlock(tail(log))}\n\n</details>`;
+    if (usage) body += `\n\n${usageLine(usage)}`;
     return compose(run, body);
   },
 
@@ -73,6 +84,18 @@ function compose(run: RunContext, body: string): string {
 function footer({ url, runner }: RunContext): string {
   const where = runner ? ` en \`${runner}\`` : "";
   return url ? `agent-runner · [run](${url})${where}` : `agent-runner · ejecución local${where}`;
+}
+
+function quote(text: string): string {
+  return text
+    .trim()
+    .split("\n")
+    .map((line) => `> ${line}`.trimEnd())
+    .join("\n");
+}
+
+function usageLine(usage: AgentUsage): string {
+  return `**Consumo:** ${formatUsage(usage)}`;
 }
 
 /** Conserva el final del log (donde suelen estar los errores), cortando en un salto de línea. */

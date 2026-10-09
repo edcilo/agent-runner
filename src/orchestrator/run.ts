@@ -103,14 +103,14 @@ async function finish(
   if (result.status === "success") {
     await applyAgentState(deps.labels, issueNumber, labels, "review", config.labels);
     await deps.board.moveIssue(issueNumber, "review");
-    const pr = result.prUrl ? { prUrl: result.prUrl } : {};
-    await deps.comments.createComment(issueNumber, commentTemplates.succeeded(deps.run, pr));
-    return { outcome: "succeeded", ...pr };
+    const { status: _status, ...details } = result;
+    await deps.comments.createComment(issueNumber, commentTemplates.succeeded(deps.run, details));
+    return { outcome: "succeeded", ...(result.prUrl ? { prUrl: result.prUrl } : {}) };
   }
 
   await applyAgentState(deps.labels, issueNumber, labels, "failed", config.labels);
   await deps.board.moveIssue(issueNumber, "blocked");
-  const failure = result.log ? { reason: result.reason, log: result.log } : { reason: result.reason };
+  const { status: _status, ...failure } = result;
   await deps.comments.createComment(issueNumber, commentTemplates.failed(deps.run, failure));
   return { outcome: "failed", reason: result.reason };
 }
