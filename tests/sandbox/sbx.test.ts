@@ -1,0 +1,135 @@
+import { describe, expect, it } from "vitest";
+import { createSbxClient, isValidSandboxName } from "../../src/sandbox/sbx.js";
+import { commandLine, fakeRunner, when } from "../helpers/fake-runner.js";
+
+const SECRETS_OK = "SCOPE      TYPE      NAME        SECRET\n(global)   service   anthropic   (oauth configured)\n";
+
+describe("isValidSandboxName", () => {
+  it.each(["agent-issue-7", "ab", "a.b-1"])("acepta %s", (name) => {
+    expect(isValidSandboxName(name)).toBe(true);
+  });
+
+  it.each(["a", "-abc", "con espacio", "default", "agent/issue"])("rechaza %s", (name) => {
+    expect(isValidSandboxName(name)).toBe(false);
+  });
+});
+
+describe("createSbxClient", () => {
+  describe("checkReady", () => {
+    it("pasa si existe la credencial anthropic", async () => {
+      const runner = fakeRunner(when(["secret", "ls"], { stdout: SECRETS_OK }));
+
+      await expect(createSbxClient(runner).checkReady()).resolves.toBeUndefined();
+      expect(runner.calls.map(commandLine)).toEqual(["sbx secret ls"]);
+    });
+
+    it("falla apuntando a SessionCreate si no hay credencial", async () => {
+      const runner = fakeRunner(when(["secret", "ls"], { stdout: "No secrets found." }));
+
+      await expect(createSbxClient(runner).checkReady()).rejects.toThrow(/anthropic.*SessionCreate/s);
+    });
+  });
+
+  it("create usa clone mode, pull missing y el agente claude", async () => {
+    const runner = fakeRunner();
+
+    await createSbxClient(runner).create("agent-issue-7", "/repos/docker-sandbox-test");
+
+    expect(runner.calls.map(commandLine)).toEqual([
+      "sbx create --clone --name agent-issue-7 --pull missing claude /repos/docker-sandbox-test",
+    ]);
+    expect(runner.calls[0]?.options?.timeoutMs).toBeGreaterThan(0);
+  });
+
+  it("create rechaza nombres inválidos sin llamar a sbx", async () => {
+    const runner = fakeRunner();
+
+    await expect(createSbxClient(runner).create("agent/issue 7", "/repos/x")).rejects.toThrow(/nombre/);
+    expect(runner.calls).toEqual([]);
+  });
+
+  it("setGitHubToken pasa el token solo por stdin", async () => {
+    const runner = fakeRunner();
+
+    await createSbxClient(runner).setGitHubToken("agent-issue-7", "github_pat_secreto");
+
+    expect(runner.calls.map(commandLine)).toEqual(["sbx secret set github --sandbox agent-issue-7"]);
+    expect(runner.calls[0]?.options?.input).toBe("github_pat_secreto");
+    expect(runner.calls[0]?.args.join(" ")).not.toContain("github_pat_secreto");
+  });
+
+  it("setGitHubToken falla sin mostrar el token si sbx devuelve error", async () => {
+    const runner = fakeRunner(when(["secret", "set"], { exitCode: 1, stderr: "error: sandbox not found" }));
+
+    const error = await createSbxClient(runner)
+      .setGitHubToken("agent-issue-7", "github_pat_secreto")
+      .catch((e: unknown) => e);
+
+    expect(String(error)).toMatch(/sandbox not found/);
+    expect(String(error)).not.toContain("github_pat_secreto");
+  });
+
+  it("copyIn crea el directorio destino y copia el archivo", async () => {
+    const runner = fakeRunner();
+
+    await createSbxClient(runner).copyIn("agent-issue-7", "/tmp/TASK.md", "/home/agent/task/TASK.md");
+
+    expect(runner.calls.map(commandLine)).toEqual([
+      "sbx exec agent-issue-7 mkdir -p /home/agent/task",
+      "sbx cp /tmp/TASK.md agent-issue-7:/home/agent/task/TASK.md",
+    ]);
+  });
+
+  it("exec devuelve el resultado sin lanzar aunque el comando falle", async () => {
+    const runner = fakeRunner(when(["exec"], { exitCode: 1, stdout: "{}", stderr: "x" }));
+
+    const result = await createSbxClient(runner).exec("agent-issue-7", ["claude", "-p", "hola"], { timeoutMs: 1000 });
+
+    expect(result).toMatchObject({ exitCode: 1, stdout: "{}" });
+    expect(runner.calls.map(commandLine)).toEqual(["sbx exec agent-issue-7 claude -p hola"]);
+    expect(runner.calls[0]?.options?.timeoutMs).toBe(1000);
+  });
+
+  describe("remove", () => {
+    it("borra primero el secret del sandbox y después el sandbox", async () => {
+      const runner = fakeRunner();
+
+      await createSbxClient(runner).remove("agent-issue-7");
+
+      expect(runner.calls.map(commandLine)).toEqual([
+        "sbx secret rm github --sandbox agent-issue-7 -f",
+        "sbx rm --force agent-issue-7",
+      ]);
+    });
+
+    it("ignora el error al borrar el secret (y no expone su salida)", async () => {
+      const runner = fakeRunner(
+        when(["secret", "rm"], { exitCode: 1, stdout: "github******...******jqmE", stderr: "no secret" }),
+      );
+
+      const error = await createSbxClient(runner).remove("agent-issue-7").catch((e: unknown) => e);
+
+      expect(error).toBeUndefined();
+      expect(runner.calls.map(commandLine)).toContain("sbx rm --force agent-issue-7");
+    });
+
+    it("reporta el error si no se pudo eliminar el sandbox", async () => {
+      const runner = fakeRunner(when(["rm", "--force"], { exitCode: 1, stderr: "daemon unavailable" }));
+
+      await expect(createSbxClient(runner).remove("agent-issue-7")).rejects.toThrow(/daemon unavailable/);
+    });
+  });
+
+  it("list devuelve los nombres de los sandboxes", async () => {
+    const runner = fakeRunner(
+      when(["ls"], {
+        stdout:
+          "SANDBOX        AGENT    STATUS    PORTS   WORKSPACE\n" +
+          "agent-issue-7  claude   running           /repos/x\n" +
+          "edcilo-notes   claude   stopped           /notes\n",
+      }),
+    );
+
+    await expect(createSbxClient(runner).list()).resolves.toEqual(["agent-issue-7", "edcilo-notes"]);
+  });
+});
