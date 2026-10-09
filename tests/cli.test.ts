@@ -9,6 +9,7 @@ function setup(handlers: Partial<CliHandlers> = {}) {
   const all: CliHandlers = {
     run: vi.fn().mockResolvedValue({ outcome: "succeeded" }),
     show: vi.fn().mockResolvedValue("# Tarea"),
+    close: vi.fn().mockResolvedValue({ outcome: "cleaned", removed: ["agent:review"] }),
     ...handlers,
   };
   const program = createProgram({
@@ -121,6 +122,24 @@ describe("agent-runner show", () => {
     expect(handlers.show).toHaveBeenCalledWith({ issue: 12 });
     expect(output).toContain("# Tarea");
     expect(exitCodes).toEqual([0]);
+  });
+});
+
+describe("agent-runner close", () => {
+  it("llama al handler con el issue e imprime el resultado", async () => {
+    const { parse, handlers, output, exitCodes } = setup();
+
+    await parse("close", "--issue", "6");
+
+    expect(handlers.close).toHaveBeenCalledWith({ issue: 6 });
+    expect(output.join("\n")).toContain('"removed"');
+    expect(exitCodes).toEqual([0]);
+  });
+
+  it("rechaza --issue inválido", async () => {
+    const { parse } = setup();
+
+    await expect(parse("close", "--issue", "x")).rejects.toThrow(/entero positivo/);
   });
 });
 

@@ -3,12 +3,14 @@ import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { Command, CommanderError, InvalidArgumentError, Option } from "commander";
 import { ConfigError } from "./config/config.js";
+import type { CloseResult } from "./orchestrator/close.js";
 import type { RunResult } from "./orchestrator/run.js";
-import { runCommand, showCommand, type RunCommandOptions } from "./services.js";
+import { closeCommand, runCommand, showCommand, type RunCommandOptions } from "./services.js";
 
 export interface CliHandlers {
   run(options: RunCommandOptions): Promise<RunResult>;
   show(options: { issue: number }): Promise<string>;
+  close(options: { issue: number }): Promise<CloseResult>;
 }
 
 interface ProgramOptions {
@@ -32,7 +34,7 @@ function parseIssueNumber(value: string): number {
 }
 
 export function createProgram({
-  handlers = { run: runCommand, show: showCommand },
+  handlers = { run: runCommand, show: showCommand, close: closeCommand },
   print = (line) => console.log(line),
   printError = (line) => console.error(line),
   setExitCode = (code) => {
@@ -88,6 +90,17 @@ export function createProgram({
     .action(
       guarded(async ({ issue }: { issue: number }) => {
         print(await handlers.show({ issue }));
+        return 0;
+      }),
+    );
+
+  program
+    .command("close")
+    .description("Quita las etiquetas agent:* de un issue cerrado (lo invoca agent-close.yml)")
+    .requiredOption("--issue <number>", "número del issue", parseIssueNumber)
+    .action(
+      guarded(async ({ issue }: { issue: number }) => {
+        print(JSON.stringify(await handlers.close({ issue }), null, 2));
         return 0;
       }),
     );

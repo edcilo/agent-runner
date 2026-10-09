@@ -9,6 +9,7 @@ import { createLabelGateway } from "./github/labels.js";
 import { createMainGuard } from "./github/main-guard.js";
 import { createPullRequestFinder } from "./github/pulls.js";
 import { createSimulatedAgent, type AgentRunner } from "./orchestrator/agent.js";
+import { cleanupClosedTask, type CloseResult } from "./orchestrator/close.js";
 import { runTask, type RunDeps, type RunResult } from "./orchestrator/run.js";
 import { renderShow } from "./orchestrator/show.js";
 import { createWorkspace } from "./orchestrator/workspace.js";
@@ -87,6 +88,21 @@ export async function runCommand({ issue, simulate, sender }: RunCommandOptions)
   // Se arma (y valida el token del agente) antes de tocar el issue.
   const deps = createRunDeps(config, simulate);
   return runTask(deps, issue, sender === undefined ? {} : { sender });
+}
+
+export async function closeCommand({ issue }: { issue: number }): Promise<CloseResult> {
+  const config = loadConfig();
+  const octokit = new Octokit({ auth: config.github.token });
+  const repo = { owner: config.github.owner, repo: config.github.repo };
+  return cleanupClosedTask(
+    {
+      config,
+      issues: createIssueGateway(octokit, repo),
+      labels: createLabelGateway(octokit, repo),
+      log: (message) => console.error(`[agent-runner] ${message}`),
+    },
+    issue,
+  );
 }
 
 export async function showCommand({ issue }: { issue: number }): Promise<string> {
