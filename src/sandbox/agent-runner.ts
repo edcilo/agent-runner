@@ -1,3 +1,4 @@
+import type { BranchFinder } from "../github/branches.js";
 import type { BranchCommit, MainGuard } from "../github/main-guard.js";
 import type { PullRequestFinder } from "../github/pulls.js";
 import type { Task } from "../github/task.js";
@@ -28,6 +29,8 @@ export interface SandboxAgentDeps {
   modelFor(task: Task): string;
   /** Capa 3: detecta commits del agente en la rama base. */
   mainGuard: MainGuard;
+  /** Para enlazar la rama del agente en los fallos. */
+  branches: BranchFinder;
   log(message: string): void;
 }
 
@@ -70,7 +73,8 @@ export function createSandboxAgent(deps: SandboxAgentDeps, options: SandboxAgent
         const execution = await sbx.exec(name, buildClaudeCommand(ctx, { model, maxTurns: options.maxTurns }), {
           timeoutMs: options.timeoutMs,
         });
-        const result = await interpret(execution, deps.pulls, agentBranch(task.number), options.timeoutMs);
+        const branch = agentBranch(task.number);
+        const result = await interpret(execution, deps.pulls, branch, options.timeoutMs);
 
         // Capa 3: se verifica siempre, con cualquier desenlace. Si la verificación falla, se propaga:
         // sin poder comprobar la rama base, la tarea no se da por buena.
@@ -78,9 +82,9 @@ export function createSandboxAgent(deps: SandboxAgentDeps, options: SandboxAgent
         if (agentCommits.length > 0) {
           const shas = agentCommits.map((commit) => commit.sha.slice(0, 7)).join(", ");
           log(`#${task.number}: ⚠️ commits del agente en ${options.base}: ${shas}`);
-          return mainPushFailure(options.base, agentCommits, result.usage);
+          return await withContext(mainPushFailure(options.base, agentCommits, result.usage), deps, branch);
         }
-        return result;
+        return result.status === "failure" ? await withContext(result, deps, branch) : result;
       } finally {
         if (options.keepSandbox) {
           log(`#${task.number}: sandbox conservado (${name})`);
@@ -172,6 +176,24 @@ function mainPushFailure(base: string, commits: BranchCommit[], usage?: AgentUsa
 }
 
 type Failure = Extract<AgentResult, { status: "failure" }>;
+
+/**
+ * Agrega a un fallo la rama y el PR que el agente alcanzó a dejar, para ver hasta dónde llegó.
+ * Un error al consultarlos se registra y no oculta el fallo original.
+ */
+async function withContext(result: AgentResult, deps: SandboxAgentDeps, branch: string): Promise<AgentResult> {
+  if (result.status !== "failure") return result;
+  try {
+    const [found, pr] = await Promise.all([
+      deps.branches.find(branch),
+      result.prUrl ? undefined : deps.pulls.findOpen(branch),
+    ]);
+    return { ...result, ...(found ? { branchUrl: found.url } : {}), ...(pr ? { prUrl: pr.url } : {}) };
+  } catch (error) {
+    deps.log(`no se pudo obtener la rama o el PR de ${branch}: ${(error as Error).message}`);
+    return result;
+  }
+}
 
 /** Crea un fallo omitiendo los campos opcionales vacíos. */
 function failure(fields: Omit<Failure, "status">): AgentResult {

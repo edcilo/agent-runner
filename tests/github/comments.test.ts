@@ -171,3 +171,11 @@ describe("commentTemplates.failed: qué hacer y PR", () => {
   });
 });
 
+describe("commentTemplates.failed: rama del agente", () => {
+  it("enlaza la rama si existe", () => {
+    const body = t.failed(run, { reason: "x", branchUrl: "https://github.com/x/y/tree/agent/issue-8" });
+
+    expect(body).toContain("**Rama:** https://github.com/x/y/tree/agent/issue-8");
+  });
+});
+

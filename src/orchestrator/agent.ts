@@ -20,6 +20,8 @@ export type AgentResult =
       usage?: AgentUsage;
       /** PR del agente, si lo abrió (p. ej. en borrador). */
       prUrl?: string;
+      /** Rama del agente, si alcanzó a publicarla. */
+      branchUrl?: string;
     };
 
 export interface AgentRunner {

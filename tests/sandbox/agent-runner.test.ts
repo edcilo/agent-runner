@@ -36,7 +36,13 @@ function result(partial: Partial<CommandResult>): CommandResult {
 }
 
 function setup(
-  overrides: { claude?: Partial<CommandResult>; existing?: string[]; pr?: unknown; mainCommits?: BranchCommit[] } = {},
+  overrides: {
+    claude?: Partial<CommandResult>;
+    existing?: string[];
+    pr?: unknown;
+    mainCommits?: BranchCommit[];
+    branchExists?: boolean;
+  } = {},
 ) {
   const calls: string[] = [];
   const sbx: SbxClient = {
@@ -62,6 +68,11 @@ function setup(
     } as SandboxAgentDeps["pulls"],
     modelFor: vi.fn(() => "claude-opus-5-5"),
     mainGuard: { check: vi.fn(async () => (calls.push("mainGuard"), overrides.mainCommits ?? [])) },
+    branches: {
+      find: vi.fn(async (name: string) =>
+        overrides.branchExists ? { name, url: `https://github.com/edcilo/docker-sandbox-test/tree/${name}` } : undefined,
+      ),
+    },
     log: () => {},
   };
   return { deps, sbx, calls };
@@ -295,4 +306,52 @@ describe("createSandboxAgent", () => {
       expect(calls.at(-1)).toBe(`remove ${NAME}`);
     });
   });
+
+  describe("contexto en los fallos: rama y PR del agente", () => {
+    it("un timeout enlaza la rama y el PR que el agente alcanzó a dejar", async () => {
+      const { deps } = setup({
+        claude: { timedOut: true, exitCode: null },
+        branchExists: true,
+        pr: { url: "https://github.com/edcilo/docker-sandbox-test/pull/11", draft: false },
+      });
+
+      const outcome = await createSandboxAgent(deps, options).run({ task, taskFile: "t" });
+
+      expect(outcome).toMatchObject({
+        status: "failure",
+        kind: "timeout",
+        branchUrl: "https://github.com/edcilo/docker-sandbox-test/tree/agent/issue-12",
+        prUrl: "https://github.com/edcilo/docker-sandbox-test/pull/11",
+      });
+      expect(deps.branches.find).toHaveBeenCalledWith("agent/issue-12");
+    });
+
+    it("sin rama ni PR no agrega enlaces", async () => {
+      const { deps } = setup({ claude: { timedOut: true, exitCode: null }, pr: undefined });
+
+      const outcome = await createSandboxAgent(deps, options).run({ task, taskFile: "t" });
+
+      expect(outcome).not.toHaveProperty("branchUrl");
+      expect(outcome).not.toHaveProperty("prUrl");
+    });
+
+    it("un error al buscar el contexto no oculta el fallo", async () => {
+      const { deps } = setup({ claude: { timedOut: true, exitCode: null } });
+      vi.mocked(deps.branches.find).mockRejectedValue(new Error("API caída"));
+
+      await expect(createSandboxAgent(deps, options).run({ task, taskFile: "t" })).resolves.toMatchObject({
+        status: "failure",
+        kind: "timeout",
+      });
+    });
+
+    it("el camino feliz no consulta la rama", async () => {
+      const { deps } = setup();
+
+      await createSandboxAgent(deps, options).run({ task, taskFile: "t" });
+
+      expect(deps.branches.find).not.toHaveBeenCalled();
+    });
+  });
 });
+

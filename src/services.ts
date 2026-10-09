@@ -2,6 +2,7 @@ import { Octokit } from "octokit";
 import { loadConfig, requireSandboxToken, type Config } from "./config/config.js";
 import { selectModel } from "./config/models.js";
 import { createBoard, createProjectGateway } from "./github/board.js";
+import { createBranchFinder } from "./github/branches.js";
 import { createCommentGateway, runContextFromEnv } from "./github/comments.js";
 import { createIssueGateway, fetchTask } from "./github/issues.js";
 import { createLabelGateway } from "./github/labels.js";
@@ -64,6 +65,7 @@ function createRealAgent(config: Config, octokit: Octokit, log: (message: string
       pulls: createPullRequestFinder(octokit, { owner, repo }),
       modelFor: (task) => selectModel(task.labels, agent.model, log),
       mainGuard: createMainGuard(octokit, { owner, repo }, AGENT_GIT_IDENTITY.email),
+      branches: createBranchFinder(octokit, { owner, repo }),
       log,
     },
     {
