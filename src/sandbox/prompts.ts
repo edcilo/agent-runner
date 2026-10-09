@@ -33,7 +33,7 @@ Reglas (el orquestador verifica las marcadas con ✱):
 5. Commits: mensajes en inglés con Conventional Commits (feat:, fix:, docs:, test:, chore:…). La identidad de git ya está configurada; no la cambies.
 6. PR: si no hay uno abierto para \`${branch}\`, créalo con \`gh pr create --base ${base}\`; si existe, actualízalo. Título en español; cuerpo en español con: resumen de cambios, cómo se verificó (comandos y resultado), decisiones tomadas y pendientes. El cuerpo debe incluir la línea \`Closes #${n}\`.
 7. No incluyas secretos ni tokens en archivos, commits o el PR. No cambies la configuración de git ni de gh.
-8. Al terminar, responde con un resumen breve (3 a 6 líneas) de lo que hiciste y la URL del PR.`;
+8. Al terminar, responde en español con un resumen breve (3 a 6 líneas) de lo que hiciste y la URL del PR.`;
 }
 
 export function buildTaskPrompt({ taskFile, workspace }: PromptContext): string {

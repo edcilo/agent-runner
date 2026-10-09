@@ -71,7 +71,7 @@ describe("buildSystemPrompt", () => {
   });
 
   it("pide un resumen final con la URL del PR", () => {
-    expect(prompt).toMatch(/resumen breve.*URL del PR/s);
+    expect(prompt).toContain("responde en español con un resumen breve (3 a 6 líneas) de lo que hiciste y la URL del PR");
   });
 
   it("usa la rama base configurada", () => {
