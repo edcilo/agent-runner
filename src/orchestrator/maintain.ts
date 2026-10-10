@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { Config } from "../config/config.js";
 import type { SbxClient } from "../sandbox/sbx.js";
 import type { RawComment } from "../github/issues.js";
+import { tokenRotationIssue, type ExpiringToken } from "../github/token-expiry.js";
 import type { RecoverResult } from "./recover.js";
 import { planUsageLimitRetry } from "./usage-limit.js";
 
@@ -30,6 +31,16 @@ export interface MaintenanceGithub {
   /** Comenta el reintento y vuelve a poner `agent:ready` + Ready for agent. */
   retryUsageLimit(issue: number, attempt: number, max: number): Promise<void>;
   markUsageLimitExhausted(issue: number, max: number): Promise<void>;
+  findOpenIssue(title: string): Promise<{ number: number; body: string } | undefined>;
+  createIssue(title: string, body: string): Promise<number>;
+  updateIssueBody(issue: number, body: string): Promise<void>;
+}
+
+export interface TokenProbe {
+  /** Nombre del secret (nunca el valor). */
+  name: string;
+  /** Vencimiento (ms); undefined si no vence. */
+  expiresAt(): Promise<number | undefined>;
 }
 
 export interface MaintainDeps {
@@ -38,6 +49,8 @@ export interface MaintainDeps {
   fs: MaintenanceFs;
   /** Sin esta dependencia, el mantenimiento solo limpia. */
   github?: MaintenanceGithub;
+  /** Tokens cuyo vencimiento se vigila (D7). */
+  tokens?: TokenProbe[];
   now: () => number;
   log: (message: string) => void;
 }
@@ -58,6 +71,10 @@ export interface MaintenanceReport {
   usageLimitRetries: number[];
   /** Issues que agotaron los reintentos por límite de uso. */
   usageLimitExhausted: number[];
+  /** Tokens que vencen dentro del aviso (fecha en ISO). */
+  expiringTokens: { name: string; expiresAt: string; daysLeft: number }[];
+  /** Qué se hizo con el issue "Rotar tokens" (si hubo tokens por vencer y no es dry-run). */
+  tokenIssue?: "created" | "updated" | "unchanged";
   errors: string[];
 }
 
@@ -80,6 +97,7 @@ export async function maintain(deps: MaintainDeps, { dryRun }: { dryRun: boolean
     retriggered: [],
     usageLimitRetries: [],
     usageLimitExhausted: [],
+    expiringTokens: [],
     errors: [],
   };
   const cutoff = deps.now() - deps.config.agent.retentionDays * DAY_MS;
@@ -110,12 +128,14 @@ export async function maintain(deps: MaintainDeps, { dryRun }: { dryRun: boolean
   }
 
   if (deps.github) await maintainTasks(deps, deps.github, report, dryRun);
+  await checkTokens(deps, report, dryRun);
 
   deps.log(
     `${dryRun ? "[dry-run] " : ""}sandboxes: ${report.sandboxes.length} · logs: ${report.logs.length} · ` +
       `TASK.md: ${report.workDirs.length} · recuperadas: ${report.recovered.length} · ` +
       `reintentadas: ${report.retriggered.length} · límite de uso: ${report.usageLimitRetries.length} ` +
-      `(agotadas ${report.usageLimitExhausted.length}) · errores: ${report.errors.length}`,
+      `(agotadas ${report.usageLimitExhausted.length}) · tokens por vencer: ${report.expiringTokens.length} · ` +
+      `errores: ${report.errors.length}`,
   );
   return report;
 }
@@ -173,6 +193,43 @@ async function maintainTasks(
     } catch (error) {
       report.errors.push(`usage_limit #${issue}: ${(error as Error).message}`);
     }
+  }
+}
+
+/** D7: si algún token vence dentro del aviso, abre o actualiza el issue "Rotar tokens". */
+async function checkTokens(deps: MaintainDeps, report: MaintenanceReport, dryRun: boolean): Promise<void> {
+  const expiring: ExpiringToken[] = [];
+  for (const token of deps.tokens ?? []) {
+    try {
+      const expiresAt = await token.expiresAt();
+      if (expiresAt === undefined) continue;
+      const daysLeft = Math.floor((expiresAt - deps.now()) / DAY_MS);
+      if (daysLeft <= deps.config.agent.tokenWarnDays) expiring.push({ name: token.name, expiresAt, daysLeft });
+    } catch (error) {
+      report.errors.push(`token ${token.name}: ${(error as Error).message}`);
+    }
+  }
+  report.expiringTokens = expiring.map(({ name, expiresAt, daysLeft }) => ({
+    name,
+    expiresAt: new Date(expiresAt).toISOString(),
+    daysLeft,
+  }));
+  if (expiring.length === 0 || dryRun || !deps.github) return;
+
+  try {
+    const { title, body } = tokenRotationIssue(expiring, deps.config.github);
+    const existing = await deps.github.findOpenIssue(title);
+    if (!existing) {
+      await deps.github.createIssue(title, body);
+      report.tokenIssue = "created";
+    } else if (existing.body !== body) {
+      await deps.github.updateIssueBody(existing.number, body);
+      report.tokenIssue = "updated";
+    } else {
+      report.tokenIssue = "unchanged";
+    }
+  } catch (error) {
+    report.errors.push(`issue de tokens: ${(error as Error).message}`);
   }
 }
 

@@ -56,6 +56,9 @@ function withGithub(
     orchestratorComments: vi.fn(async () => []),
     retryUsageLimit: vi.fn(async () => {}),
     markUsageLimitExhausted: vi.fn(async () => {}),
+    findOpenIssue: vi.fn(async () => undefined),
+    createIssue: vi.fn(async () => 99),
+    updateIssueBody: vi.fn(async () => {}),
   };
   return deps.github;
 }
@@ -256,6 +259,78 @@ describe("maintain: reintento tras usage_limit", () => {
 
     await expect(maintain(deps, { dryRun: true })).resolves.toMatchObject({ usageLimitRetries: [30] });
     expect(github.retryUsageLimit).not.toHaveBeenCalled();
+  });
+});
+
+describe("maintain: vencimiento de tokens", () => {
+  const token = (name: string, daysLeft: number | undefined) => ({
+    name,
+    expiresAt: vi.fn(async () => (daysLeft === undefined ? undefined : NOW + daysLeft * DAY + 1000)),
+  });
+
+  it("reporta los tokens que vencen en 14 días o menos y abre el issue", async () => {
+    const { deps } = setup({ sandboxes: [] });
+    const github = withGithub(deps);
+    deps.tokens = [token("AGENT_GH_TOKEN", 10), token("AGENT_SANDBOX_GH_TOKEN", 60)];
+
+    const report = await maintain(deps, { dryRun: false });
+
+    expect(report.expiringTokens).toEqual([
+      { name: "AGENT_GH_TOKEN", expiresAt: new Date(NOW + 10 * DAY + 1000).toISOString(), daysLeft: 10 },
+    ]);
+    expect(report.tokenIssue).toBe("created");
+    expect(github.createIssue).toHaveBeenCalledWith("Rotar tokens del agente", expect.stringContaining("AGENT_GH_TOKEN"));
+  });
+
+  it("si el issue ya existe, actualiza el cuerpo solo cuando cambia", async () => {
+    const { deps } = setup({ sandboxes: [] });
+    const github = withGithub(deps);
+    deps.tokens = [token("AGENT_GH_TOKEN", 10)];
+    vi.mocked(github.findOpenIssue).mockResolvedValue({ number: 40, body: "viejo" });
+
+    await expect(maintain(deps, { dryRun: false })).resolves.toMatchObject({ tokenIssue: "updated" });
+    expect(github.updateIssueBody).toHaveBeenCalledWith(40, expect.stringContaining("| 10 |"));
+
+    const body = vi.mocked(github.updateIssueBody).mock.calls[0]![1];
+    vi.mocked(github.findOpenIssue).mockResolvedValue({ number: 40, body });
+    vi.mocked(github.updateIssueBody).mockClear();
+
+    await expect(maintain(deps, { dryRun: false })).resolves.toMatchObject({ tokenIssue: "unchanged" });
+    expect(github.updateIssueBody).not.toHaveBeenCalled();
+  });
+
+  it("respeta AGENT_TOKEN_EXPIRY_WARN_DAYS y omite tokens sin vencimiento", async () => {
+    const { deps } = setup({ sandboxes: [] });
+    deps.config = loadConfig({ GH_TOKEN: "t", AGENT_TOKEN_EXPIRY_WARN_DAYS: "5" });
+    const github = withGithub(deps);
+    deps.tokens = [token("AGENT_GH_TOKEN", 10), token("OTRO", undefined)];
+
+    const report = await maintain(deps, { dryRun: false });
+
+    expect(report.expiringTokens).toEqual([]);
+    expect(report.tokenIssue).toBeUndefined();
+    expect(github.findOpenIssue).not.toHaveBeenCalled();
+  });
+
+  it("dry-run reporta sin abrir el issue", async () => {
+    const { deps } = setup({ sandboxes: [] });
+    const github = withGithub(deps);
+    deps.tokens = [token("AGENT_GH_TOKEN", 3)];
+
+    const report = await maintain(deps, { dryRun: true });
+
+    expect(report.expiringTokens).toHaveLength(1);
+    expect(github.createIssue).not.toHaveBeenCalled();
+  });
+
+  it("un error al leer un token se reporta sin mostrar el token", async () => {
+    const { deps } = setup({ sandboxes: [] });
+    withGithub(deps);
+    deps.tokens = [{ name: "AGENT_SANDBOX_GH_TOKEN", expiresAt: vi.fn(async () => Promise.reject(new Error("Bad credentials"))) }];
+
+    const report = await maintain(deps, { dryRun: false });
+
+    expect(report.errors).toEqual(["token AGENT_SANDBOX_GH_TOKEN: Bad credentials"]);
   });
 });
 

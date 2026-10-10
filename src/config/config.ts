@@ -45,6 +45,8 @@ export interface Config {
     readyExpiryHours: number;
     /** Reintentos automáticos por issue tras un límite de uso de Claude. */
     usageLimitMaxRetries: number;
+    /** Días de anticipación para avisar del vencimiento de los tokens. */
+    tokenWarnDays: number;
     /** Solo necesario con el agente real (ver requireSandboxToken). */
     sandboxToken?: string;
   };
@@ -95,6 +97,7 @@ const envSchema = z.object({
   AGENT_RETENTION_DAYS: positiveInt("30"),
   AGENT_READY_EXPIRY_HOURS: positiveInt("24"),
   AGENT_USAGE_LIMIT_MAX_RETRIES: positiveInt("3"),
+  AGENT_TOKEN_EXPIRY_WARN_DAYS: positiveInt("14"),
   HOME: z.string().optional(),
 });
 
@@ -132,6 +135,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       retentionDays: parsed.AGENT_RETENTION_DAYS,
       readyExpiryHours: parsed.AGENT_READY_EXPIRY_HOURS,
       usageLimitMaxRetries: parsed.AGENT_USAGE_LIMIT_MAX_RETRIES,
+      tokenWarnDays: parsed.AGENT_TOKEN_EXPIRY_WARN_DAYS,
       ...(parsed.AGENT_SANDBOX_GH_TOKEN ? { sandboxToken: parsed.AGENT_SANDBOX_GH_TOKEN } : {}),
     },
   };

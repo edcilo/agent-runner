@@ -120,6 +120,7 @@ describe("loadConfig: agente real", () => {
       retentionDays: 30,
       readyExpiryHours: 24,
       usageLimitMaxRetries: 3,
+      tokenWarnDays: 14,
     });
   });
 
@@ -148,6 +149,7 @@ describe("loadConfig: agente real", () => {
       retentionDays: 30,
       readyExpiryHours: 24,
       usageLimitMaxRetries: 3,
+      tokenWarnDays: 14,
       sandboxToken: "github_pat_x",
     });
   });

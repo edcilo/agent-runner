@@ -11,6 +11,7 @@ import { createPullRequestFinder } from "./github/pulls.js";
 import { createSimulatedAgent, type AgentRunner } from "./orchestrator/agent.js";
 import { cleanupClosedTask, type CloseResult } from "./orchestrator/close.js";
 import { createMaintenanceGateway } from "./github/maintenance-gateway.js";
+import { readTokenExpiration } from "./github/token-expiry.js";
 import { createMaintenanceFs, maintain, type MaintenanceReport } from "./orchestrator/maintain.js";
 import { recoverTask, type RecoverDeps, type RecoverResult } from "./orchestrator/recover.js";
 import { runTask, type RunDeps, type RunResult } from "./orchestrator/run.js";
@@ -178,6 +179,17 @@ export async function maintainCommand({ dryRun }: { dryRun: boolean }): Promise<
           await recoverDeps.comments.createComment(issue, commentTemplates.usageLimitExhausted(recoverDeps.run, max));
         },
       },
+      tokens: [
+        { name: "AGENT_GH_TOKEN", expiresAt: () => readTokenExpiration(octokit) },
+        ...(config.agent.sandboxToken
+          ? [
+              {
+                name: "AGENT_SANDBOX_GH_TOKEN",
+                expiresAt: () => readTokenExpiration(new Octokit({ auth: config.agent.sandboxToken })),
+              },
+            ]
+          : []),
+      ],
       now: () => Date.now(),
       log: recoverDeps.log,
     },

@@ -35,3 +35,35 @@ describe("createMaintenanceGateway", () => {
     await expect(createMaintenanceGateway(octokit, repo).lastLabeledAt(7, "agent:ready")).resolves.toBeUndefined();
   });
 });
+
+describe("createMaintenanceGateway: issue de rotación", () => {
+  it("findOpenIssue busca por título exacto entre los abiertos (sin PRs)", async () => {
+    const listForRepo = vi.fn();
+    const paginate = vi.fn().mockResolvedValue([
+      { number: 3, title: "Rotar tokens del agente (viejo)", body: "a" },
+      { number: 4, title: "Rotar tokens del agente", body: "b", pull_request: {} },
+      { number: 5, title: "Rotar tokens del agente", body: null },
+    ]);
+    const octokit = { rest: { issues: { listForRepo } }, paginate } as never;
+
+    await expect(createMaintenanceGateway(octokit, repo).findOpenIssue("Rotar tokens del agente")).resolves.toEqual({
+      number: 5,
+      body: "",
+    });
+    expect(paginate).toHaveBeenCalledWith(listForRepo, { ...repo, state: "open", per_page: 100 });
+  });
+
+  it("createIssue y updateIssueBody usan la API de issues", async () => {
+    const create = vi.fn().mockResolvedValue({ data: { number: 41 } });
+    const update = vi.fn().mockResolvedValue({});
+    const octokit = { rest: { issues: { create, update } } } as never;
+    const gateway = createMaintenanceGateway(octokit, repo);
+
+    await expect(gateway.createIssue("T", "B")).resolves.toBe(41);
+    await gateway.updateIssueBody(41, "C");
+
+    expect(create).toHaveBeenCalledWith({ ...repo, title: "T", body: "B" });
+    expect(update).toHaveBeenCalledWith({ ...repo, issue_number: 41, body: "C" });
+  });
+});
+
