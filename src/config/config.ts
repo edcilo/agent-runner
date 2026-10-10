@@ -62,6 +62,14 @@ function positiveInt(fallback: string) {
   return trimmed.regex(/^[1-9]\d*$/, "debe ser un entero positivo").default(fallback).transform(Number);
 }
 
+function positiveNumber(fallback: string) {
+  return trimmed
+    .regex(/^\d+(\.\d+)?$/, "debe ser un número positivo")
+    .default(fallback)
+    .transform(Number)
+    .refine((value) => value > 0, "debe ser un número positivo");
+}
+
 const envSchema = z.object({
   GH_TOKEN: z.string({ error: "es obligatorio" }).trim().min(1, "es obligatorio"),
   AGENT_REPO: trimmed
@@ -95,7 +103,7 @@ const envSchema = z.object({
   AGENT_LOGS_DIR: trimmed.min(1).optional(),
   AGENT_BASE_BRANCH: trimmed.min(1).default("main"),
   AGENT_RETENTION_DAYS: positiveInt("30"),
-  AGENT_READY_EXPIRY_HOURS: positiveInt("24"),
+  AGENT_READY_EXPIRY_HOURS: positiveNumber("24"),
   AGENT_USAGE_LIMIT_MAX_RETRIES: positiveInt("3"),
   AGENT_TOKEN_EXPIRY_WARN_DAYS: positiveInt("14"),
   HOME: z.string().optional(),

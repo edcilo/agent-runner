@@ -1,0 +1,82 @@
+import { describe, expect, it, vi } from "vitest";
+import { loadConfig } from "../../src/config/config.js";
+import type { StatusKey } from "../../src/github/board.js";
+import type { RawIssue } from "../../src/github/issues.js";
+import { createMaintenanceActions, type MaintenanceActionDeps } from "../../src/orchestrator/maintenance-actions.js";
+
+function setup(labels: string[]) {
+  const state = { labels: [...labels], comments: [] as string[], moves: [] as StatusKey[], order: [] as string[] };
+  const deps: MaintenanceActionDeps = {
+    config: loadConfig({ GH_TOKEN: "t" }),
+    issues: {
+      getIssue: vi.fn(
+        async (): Promise<RawIssue> => ({
+          number: 5,
+          title: "x",
+          html_url: "u",
+          state: "open",
+          user: { login: "edcilo" },
+          labels: state.labels.map((name) => ({ name })),
+        }),
+      ),
+    },
+    labels: {
+      addLabels: vi.fn(async (_n: number, add: string[]) => {
+        state.labels.push(...add);
+        state.order.push(`+${add.join(",")}`);
+      }),
+      removeLabel: vi.fn(async (_n: number, label: string) => {
+        state.labels = state.labels.filter((l) => l !== label);
+        state.order.push(`-${label}`);
+      }),
+    },
+    board: {
+      moveIssue: vi.fn(async (_n: number, status: StatusKey) => {
+        state.moves.push(status);
+        state.order.push(`board:${status}`);
+      }),
+    },
+    comments: {
+      createComment: vi.fn(async (_n: number, body: string) => {
+        state.comments.push(body);
+        state.order.push("comment");
+      }),
+    },
+    run: { url: "https://run/9", runner: "mac-agent" },
+  };
+  return { actions: createMaintenanceActions(deps), state };
+}
+
+describe("createMaintenanceActions", () => {
+  it("retrigger comenta, mueve la tarjeta a Ready y vuelve a poner agent:ready al final", async () => {
+    const { actions, state } = setup(["agent:ready"]);
+
+    await actions.retrigger(5);
+
+    expect(state.order).toEqual(["comment", "board:ready", "-agent:ready", "+agent:ready"]);
+    expect(state.comments[0]).toContain("Reintento automático");
+    expect(state.labels).toEqual(["agent:ready"]);
+  });
+
+  it("retryUsageLimit comenta el intento, mueve a Ready y deja solo agent:ready", async () => {
+    const { actions, state } = setup(["agent:failed", "bug"]);
+
+    await actions.retryUsageLimit(5, 2, 3);
+
+    expect(state.comments[0]).toContain("intento 2 de 3");
+    expect(state.moves).toEqual(["ready"]);
+    expect(state.labels.sort()).toEqual(["agent:ready", "bug"]);
+    // La etiqueta, que dispara la ejecución, llega después del comentario y de la tarjeta.
+    expect(state.order.slice(0, 3)).toEqual(["comment", "board:ready", "+agent:ready"]);
+  });
+
+  it("markUsageLimitExhausted solo comenta", async () => {
+    const { actions, state } = setup(["agent:failed"]);
+
+    await actions.markUsageLimitExhausted(5, 3);
+
+    expect(state.comments[0]).toContain("3 reintentos");
+    expect(state.moves).toEqual([]);
+    expect(state.labels).toEqual(["agent:failed"]);
+  });
+});

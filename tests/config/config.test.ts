@@ -195,3 +195,15 @@ describe("requireSandboxToken", () => {
   });
 });
 
+describe("loadConfig: AGENT_READY_EXPIRY_HOURS", () => {
+  it("acepta decimales (umbral corto para pruebas)", () => {
+    expect(loadConfig({ GH_TOKEN: "t", AGENT_READY_EXPIRY_HOURS: "0.01" }).agent.readyExpiryHours).toBe(0.01);
+  });
+
+  it("rechaza cero, negativos y texto", () => {
+    for (const value of ["0", "-1", "abc", "1.2.3"]) {
+      expect(() => loadConfig({ GH_TOKEN: "t", AGENT_READY_EXPIRY_HOURS: value })).toThrow(/AGENT_READY_EXPIRY_HOURS/);
+    }
+  });
+});
+

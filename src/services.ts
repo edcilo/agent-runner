@@ -15,6 +15,7 @@ import { readTokenExpiration } from "./github/token-expiry.js";
 import { collectStatus, formatStatus, type StatusReport } from "./orchestrator/status.js";
 import { readRecentRuns } from "./sandbox/run-log.js";
 import type { TokenProbe } from "./orchestrator/maintain.js";
+import { createMaintenanceActions } from "./orchestrator/maintenance-actions.js";
 import { createMaintenanceFs, maintain, type MaintenanceReport } from "./orchestrator/maintain.js";
 import { recoverTask, type RecoverDeps, type RecoverResult } from "./orchestrator/recover.js";
 import { runTask, type RunDeps, type RunResult } from "./orchestrator/run.js";
@@ -188,26 +189,8 @@ export async function maintainCommand({ dryRun }: { dryRun: boolean }): Promise<
       github: {
         ...gateway,
         recover: (issue) => recoverTask(recoverDeps, issue),
-        async retrigger(issue) {
-          // Quitar y volver a poner la etiqueta (con el PAT) genera un evento labeled nuevo.
-          await recoverDeps.labels.removeLabel(issue, labels.ready);
-          await recoverDeps.labels.addLabels(issue, [labels.ready]);
-          await recoverDeps.comments.createComment(
-            issue,
-            commentTemplates.expiredRequeued(recoverDeps.run, config.agent.readyExpiryHours),
-          );
-        },
+        ...createMaintenanceActions(recoverDeps),
         orchestratorComments: (issue) => recoverDeps.issues.listComments(issue),
-        async retryUsageLimit(issue, attempt, max) {
-          // El comentario va antes de la etiqueta, que dispara la nueva ejecución.
-          await recoverDeps.comments.createComment(issue, commentTemplates.usageLimitRetry(recoverDeps.run, attempt, max));
-          await recoverDeps.board.moveIssue(issue, "ready");
-          const current = labelNames(await recoverDeps.issues.getIssue(issue));
-          await applyAgentState(recoverDeps.labels, issue, current, "ready", labels);
-        },
-        async markUsageLimitExhausted(issue, max) {
-          await recoverDeps.comments.createComment(issue, commentTemplates.usageLimitExhausted(recoverDeps.run, max));
-        },
       },
       tokens: tokenProbes(config, octokit),
       now: () => Date.now(),
