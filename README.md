@@ -11,6 +11,9 @@ El diseño completo está en [`docs/agent-workflow/flujo-de-trabajo.md`](docs/ag
 3. (Opcional) Elige el modelo con una etiqueta: `model:opus` (Claude Opus 5.5, por defecto) o `model:sonnet` (Claude Sonnet 5.5).
 4. Agrega la etiqueta `agent:ready`. El agente implementa la tarea y abre un PR con `Closes #<n>`.
 5. Revisa el PR y haz **Squash and merge**: el issue se cierra, la tarjeta pasa a *Done* y la rama se borra sola.
+6. Al cerrarse el issue, *Agent close* quita sus etiquetas `agent:*` y borra la rama `agent/issue-<n>` si quedó sin un PR abierto.
+
+Si algo falla, la tarjeta pasa a *Blocked* y el comentario del issue explica el **motivo**, **qué hacer** y enlaza la **rama** y el **PR** si el agente los alcanzó a dejar. Para reintentar, vuelve a poner `agent:ready`: el agente retoma la rama existente.
 
 ### Ciclo de vida
 
@@ -20,7 +23,7 @@ El diseño completo está en [`docs/agent-workflow/flujo-de-trabajo.md`](docs/ag
 | `agent:ready` | Ready for agent | Lista para el agente (la pones tú, o el orquestador al reencolar) |
 | `agent:working` | In progress | El agente está trabajando |
 | `agent:review` | In review | Terminó; revisa el PR |
-| `agent:failed` | Blocked | Falló o faltan secciones; ver el comentario en el issue |
+| `agent:failed` | Blocked | Falló, faltan secciones, el PR quedó en borrador o se interrumpió; ver el comentario en el issue |
 | `agent:changed` | — | El issue se editó durante la ejecución; se reencola al terminar |
 
 ## Orquestador `agent-runner`
@@ -34,7 +37,21 @@ CLI en TypeScript que invoca el workflow [`agent-run.yml`](.github/workflows/age
 3. Registra el **token del agente** solo para ese sandbox (`sbx secret set github --sandbox …`); el proxy de `sbx` lo inyecta y el agente no puede leerlo. La credencial de Claude (suscripción) también la inyecta `sbx`.
 4. Copia `TASK.md` a `/home/agent/task/` y ejecuta **Claude Code** sin interacción (`claude -p` con las reglas del agente, modelo, límite de turnos y timeout).
 5. El agente trabaja en `agent/issue-<n>`, verifica, hace commits como `agent-runner`, hace push y abre o actualiza el PR.
-6. El orquestador busca el PR, comenta el resultado y **elimina el sandbox** siempre.
+6. El orquestador busca el PR, verifica que el agente **no haya escrito en `main`** (capa 3), comenta el resultado, guarda el **log completo** en `~/.agent-runner/logs/` y **elimina el sandbox** siempre.
+
+### Tipos de fallo
+
+| Tipo (`kind`) | Cuándo |
+|---|---|
+| `usage_limit` | Límite de uso de Claude Max (con la hora de reinicio) |
+| `max_turns` · `prompt_too_long` | Límite de turnos o de contexto |
+| `api_error` · `execution_error` | Error de la API de Claude o de la ejecución |
+| `timeout` | El agente superó `AGENT_TIMEOUT_MINUTES` |
+| `invalid_output` · `no_pr` | Salida no interpretable o el agente terminó sin abrir un PR |
+| `draft_pr` | El agente abrió el PR en borrador: la verificación no pasó |
+| `main_push` | ⚠️ El agente escribió directamente en `main` (no se revierte nada automáticamente) |
+| `interrupted` | El job se canceló o se agotó (lo marca `recover`) |
+| `agent_error` · `orchestrator_error` | Error al preparar el sandbox o del propio orquestador |
 
 ### Requisitos
 
@@ -65,6 +82,12 @@ agent-runner run --issue <n> [--sender <login>]
 
 # Igual, pero simulando el resultado del agente (sin sandbox ni Claude)
 agent-runner run --issue <n> --simulate success|failure
+
+# Issue cerrado: quita las etiquetas agent:* y borra la rama huérfana (lo usa agent-close.yml)
+agent-runner close --issue <n>
+
+# Tras un job cancelado o agotado: elimina el sandbox y marca la tarea interrumpida (idempotente)
+agent-runner recover --issue <n>
 ```
 
 Los mensajes de progreso van a stderr (`[agent-runner] …`) y el resultado (JSON) a stdout.
@@ -91,6 +114,7 @@ Los mensajes de progreso van a stderr (`[agent-runner] …`) y el resultado (JSO
 | `AGENT_MAX_TURNS` | No | `150` |
 | `AGENT_KEEP_SANDBOX` | No | `false` (`1` conserva el sandbox para depurar) |
 | `AGENT_REPOS_DIR` | No | `~/.agent-runner/repos` |
+| `AGENT_LOGS_DIR` | No | `~/.agent-runner/logs` (logs completos, permisos `0600`) |
 | `AGENT_BASE_BRANCH` | No | `main` |
 
 Solo se lee `GH_TOKEN`, nunca `GITHUB_TOKEN`. Los errores de configuración nunca muestran el valor recibido. Sin `AGENT_SANDBOX_GH_TOKEN`, el agente real se niega a arrancar antes de tocar el issue.
@@ -121,8 +145,12 @@ src/
     board.ts             # columnas del Project (GraphQL)
     comments.ts          # plantillas de comentarios
     pulls.ts             # busca el PR abierto de agent/issue-<n>
+    branches.ts          # busca y borra la rama del agente
+    main-guard.ts        # capa 3: commits del agente en main
   orchestrator/
     run.ts               # máquina de estados de una ejecución
+    close.ts             # limpieza al cerrar un issue
+    recover.ts           # recuperación de una ejecución interrumpida
     task-file.ts         # genera TASK.md
     show.ts              # salida de `show`
     agent.ts             # interfaz del agente (+ agente simulado)
@@ -133,6 +161,8 @@ src/
     mirror.ts            # copia espejo HTTPS del repositorio
     prompts.ts           # reglas del agente y comando de Claude Code
     claude-output.ts     # interpreta la salida JSON y el consumo
+    failures.ts          # clasificación de fallos y sugerencias
+    run-log.ts           # log completo de cada ejecución
   system/command.ts      # ejecución de procesos (sin shell, timeout, stdin)
 tests/                   # mismos nombres que src/, con dobles en memoria (sin red)
 ```
@@ -160,5 +190,7 @@ tests/                   # mismos nombres que src/, con dobles en memoria (sin r
 | `agent-diagnose.yml` | `gh workflow run agent-diagnose.yml` | Entorno del runner, `sbx` y llavero (solo lectura) |
 | `agent-sandbox-test.yml` | `gh workflow run agent-sandbox-test.yml -f mode=github` | Token del agente en un sandbox: `gh`, push, PR en borrador y protecciones (con limpieza) |
 | | `… -f mode=claude` | Claude Code sin interacción en un sandbox |
-| | `… -f mode=agent -f issue=<n>` | `agent-runner run` con el agente real sobre un issue |
+| | `… -f mode=agent -f issue=<n> [-f timeout_minutes=<m>]` | `agent-runner run` con el agente real sobre un issue (con timeout opcional) |
+
+Los workflows automáticos son `agent-run.yml` (`agent:ready` → `run`, con un step `recover` si el job falla o se cancela) y `agent-close.yml` (issue cerrado → `close`). `agent-run.yml` ejecuta el orquestador con `exec` para que la cancelación del job le llegue directamente.
 
