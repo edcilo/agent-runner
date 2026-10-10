@@ -4,7 +4,7 @@ import type { PullRequestFinder } from "../github/pulls.js";
 import type { Task } from "../github/task.js";
 import type { AgentResult, AgentRunner } from "../orchestrator/agent.js";
 import type { CommandResult } from "../system/command.js";
-import { parseClaudeOutput, type AgentUsage } from "./claude-output.js";
+import { extractProgress, parseClaudeOutput, type AgentUsage } from "./claude-output.js";
 import { classifyClaudeFailure, FAILURE_HINTS } from "./failures.js";
 import type { Mirror } from "./mirror.js";
 import { AGENT_GIT_IDENTITY, agentBranch, buildClaudeCommand, type PromptContext } from "./prompts.js";
@@ -74,9 +74,20 @@ export function createSandboxAgent(deps: SandboxAgentDeps, options: SandboxAgent
 
         log(`#${task.number}: agente en ejecución (${model})`);
         const startedAt = new Date();
-        const execution = await sbx.exec(name, buildClaudeCommand(ctx, { model, maxTurns: options.maxTurns }), {
-          timeoutMs: options.timeoutMs,
+        // Los eventos se escriben a medida que llegan: si el job se cancela, el progreso queda guardado.
+        const events = await deps.runLog.openEvents(task.number, startedAt.toISOString()).catch((error: unknown) => {
+          log(`#${task.number}: no se pudo abrir el log de eventos: ${(error as Error).message}`);
+          return undefined;
         });
+        let execution: CommandResult;
+        try {
+          execution = await sbx.exec(name, buildClaudeCommand(ctx, { model, maxTurns: options.maxTurns }), {
+            timeoutMs: options.timeoutMs,
+            onStdout: (chunk) => events?.write(chunk),
+          });
+        } finally {
+          await events?.close().catch(() => undefined);
+        }
         const branch = agentBranch(task.number);
         let result = await interpret(execution, deps.pulls, branch, options.timeoutMs);
 
@@ -103,8 +114,9 @@ export function createSandboxAgent(deps: SandboxAgentDeps, options: SandboxAgent
           claude: {
             exitCode: execution.exitCode,
             timedOut: execution.timedOut,
-            stdout: execution.stdout,
             stderr: execution.stderr,
+            events: execution.stdout.split("\n").filter((line) => line.trim()).length,
+            ...(events ? { eventsFile: events.path } : {}),
           },
         });
         return result;
@@ -139,14 +151,17 @@ async function interpret(
   timeoutMs: number,
 ): Promise<AgentResult> {
   const rawLog = [execution.stderr, execution.stdout].filter(Boolean).join("\n");
+  const progress = extractProgress(execution.stdout);
 
   if (execution.timedOut) {
     const minutes = Math.round(timeoutMs / 60_000);
+    // stdout son eventos JSON (están completos en el log de eventos); el comentario muestra el progreso.
     return failure({
       kind: "timeout",
       reason: `El agente superó el tiempo límite (${minutes} min)`,
       hint: FAILURE_HINTS.timeout,
-      log: rawLog,
+      log: execution.stderr,
+      progress,
     });
   }
 
@@ -157,6 +172,7 @@ async function interpret(
       reason: `La salida de Claude no es válida (código ${execution.exitCode})`,
       hint: FAILURE_HINTS.invalid_output,
       log: rawLog,
+      progress,
     });
   }
   if (!output.ok) {
@@ -227,8 +243,13 @@ async function withContext(result: AgentResult, deps: SandboxAgentDeps, branch: 
   }
 }
 
+/** Campos de un fallo; los opcionales aceptan undefined y se omiten. */
+type FailureFields = Pick<Failure, "kind" | "reason"> & {
+  [K in Exclude<keyof Failure, "status" | "kind" | "reason">]?: Failure[K] | undefined;
+};
+
 /** Crea un fallo omitiendo los campos opcionales vacíos. */
-function failure(fields: Omit<Failure, "status">): AgentResult {
+function failure(fields: FailureFields): AgentResult {
   const entries = Object.entries(fields).filter(([, value]) => value !== undefined && value !== "");
   return { status: "failure", ...(Object.fromEntries(entries) as Omit<Failure, "status">) };
 }

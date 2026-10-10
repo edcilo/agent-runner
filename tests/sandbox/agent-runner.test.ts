@@ -45,16 +45,19 @@ function setup(
   } = {},
 ) {
   const calls: string[] = [];
+  const events = { path: "/logs/issue-12-x.events.jsonl", write: vi.fn(), close: vi.fn(async () => {}) };
   const sbx: SbxClient = {
     checkReady: vi.fn(async () => void calls.push("checkReady")),
     list: vi.fn(async () => (calls.push("list"), overrides.existing ?? ["edcilo-notes"])),
     create: vi.fn(async (name: string) => void calls.push(`create ${name}`)),
     setGitHubToken: vi.fn(async (name: string) => void calls.push(`token ${name}`)),
     copyIn: vi.fn(async (_n: string, _l: string, remote: string) => void calls.push(`copy ${remote}`)),
-    exec: vi.fn(async (_name: string, args: string[]) => {
+    exec: vi.fn(async (_name: string, args: string[], opts?: { onStdout?: (chunk: string) => void }) => {
       if (args[0] === "git") return calls.push(`git ${args.slice(1).join(" ")}`), result({});
       calls.push("claude");
-      return result({ stdout: okOutput, ...overrides.claude });
+      const out = result({ stdout: okOutput, ...overrides.claude });
+      opts?.onStdout?.(out.stdout);
+      return out;
     }),
     remove: vi.fn(async (name: string) => void calls.push(`remove ${name}`)),
   };
@@ -68,7 +71,10 @@ function setup(
     } as SandboxAgentDeps["pulls"],
     modelFor: vi.fn(() => "claude-opus-5-5"),
     mainGuard: { check: vi.fn(async () => (calls.push("mainGuard"), overrides.mainCommits ?? [])) },
-    runLog: { write: vi.fn(async () => "/logs/issue-12-x.json") },
+    runLog: {
+      write: vi.fn(async () => "/logs/issue-12-x.json"),
+      openEvents: vi.fn(async () => events),
+    },
     branches: {
       find: vi.fn(async (name: string) =>
         overrides.branchExists ? { name, url: `https://github.com/edcilo/docker-sandbox-test/tree/${name}` } : undefined,
@@ -76,7 +82,7 @@ function setup(
     },
     log: () => {},
   };
-  return { deps, sbx, calls };
+  return { deps, sbx, calls, events };
 }
 
 describe("createSandboxAgent", () => {
@@ -121,7 +127,7 @@ describe("createSandboxAgent", () => {
     expect(args[args.indexOf("--model") + 1]).toBe("claude-sonnet-5-5");
     expect(args[args.indexOf("--max-turns") + 1]).toBe("150");
     expect(args[4]).toBe(WORKSPACE);
-    expect(opts).toEqual({ timeoutMs: 45 * 60_000 });
+    expect(opts).toEqual({ timeoutMs: 45 * 60_000, onStdout: expect.any(Function) });
     expect(deps.modelFor).toHaveBeenCalledWith(task);
   });
 
@@ -367,7 +373,13 @@ describe("createSandboxAgent", () => {
           model: "claude-opus-5-5",
           sandbox: NAME,
           mirrorSha: "abc123",
-          claude: { exitCode: null, timedOut: true, stdout: "parcial", stderr: "trabajando" },
+          claude: {
+            exitCode: null,
+            timedOut: true,
+            stderr: "trabajando",
+            events: 1,
+            eventsFile: "/logs/issue-12-x.events.jsonl",
+          },
           result: expect.objectContaining({ status: "failure", kind: "timeout" }),
           startedAt: expect.any(String),
           finishedAt: expect.any(String),
@@ -389,6 +401,41 @@ describe("createSandboxAgent", () => {
     it("un error al escribir el log no afecta el resultado", async () => {
       const { deps } = setup();
       vi.mocked(deps.runLog.write).mockRejectedValue(new Error("disco lleno"));
+
+      await expect(createSandboxAgent(deps, options).run({ task, taskFile: "t" })).resolves.toMatchObject({
+        status: "success",
+      });
+    });
+  });
+
+  describe("stream-json: eventos y progreso", () => {
+    const progressStream = [
+      '{"type":"system","subtype":"init"}',
+      '{"type":"assistant","message":{"content":[{"type":"text","text":"Implementando calc.sh"}]}}',
+    ].join("\n");
+
+    it("escribe cada fragmento de stdout en el log de eventos y lo cierra", async () => {
+      const { deps, events } = setup();
+
+      await createSandboxAgent(deps, options).run({ task, taskFile: "t" });
+
+      expect(deps.runLog.openEvents).toHaveBeenCalledWith(12, expect.any(String));
+      expect(events.write).toHaveBeenCalledWith(okOutput);
+      expect(events.close).toHaveBeenCalled();
+    });
+
+    it("un timeout incluye el último progreso del agente", async () => {
+      const { deps } = setup({ claude: { timedOut: true, exitCode: null, stdout: progressStream } });
+
+      await expect(createSandboxAgent(deps, options).run({ task, taskFile: "t" })).resolves.toMatchObject({
+        kind: "timeout",
+        progress: "Implementando calc.sh",
+      });
+    });
+
+    it("si no se puede abrir el log de eventos, el agente se ejecuta igual", async () => {
+      const { deps } = setup();
+      vi.mocked(deps.runLog.openEvents).mockRejectedValue(new Error("disco lleno"));
 
       await expect(createSandboxAgent(deps, options).run({ task, taskFile: "t" })).resolves.toMatchObject({
         status: "success",

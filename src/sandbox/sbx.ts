@@ -9,7 +9,11 @@ export interface SbxClient {
   setGitHubToken(name: string, token: string): Promise<void>;
   copyIn(name: string, localPath: string, remotePath: string): Promise<void>;
   /** No lanza si el comando falla: devuelve el resultado para que lo interprete quien llama. */
-  exec(name: string, args: string[], options: { timeoutMs: number }): Promise<CommandResult>;
+  exec(
+    name: string,
+    args: string[],
+    options: { timeoutMs: number; onStdout?: (chunk: string) => void },
+  ): Promise<CommandResult>;
   remove(name: string): Promise<void>;
   list(): Promise<string[]>;
 }
@@ -56,8 +60,8 @@ export function createSbxClient(runner: CommandRunner): SbxClient {
       await sbx(["cp", localPath, `${name}:${remotePath}`]);
     },
 
-    exec(name, args, { timeoutMs }) {
-      return runner.run("sbx", ["exec", name, ...args], { timeoutMs });
+    exec(name, args, { timeoutMs, onStdout }) {
+      return runner.run("sbx", ["exec", name, ...args], onStdout ? { timeoutMs, onStdout } : { timeoutMs });
     },
 
     async remove(name) {

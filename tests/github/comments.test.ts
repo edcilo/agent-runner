@@ -190,3 +190,10 @@ describe("commentTemplates.failed: rama del agente", () => {
   });
 });
 
+describe("commentTemplates.failed: último progreso", () => {
+  it("cita el último progreso del agente si existe", () => {
+    const body = t.failed(run, { reason: "timeout", progress: "Escribiendo los tests\nde calc" });
+
+    expect(body).toContain("**Último progreso del agente**\n\n> Escribiendo los tests\n> de calc");
+  });
+});

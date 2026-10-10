@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { StringDecoder } from "node:string_decoder";
 
 export interface CommandOptions {
   cwd?: string;
@@ -9,6 +10,8 @@ export interface CommandOptions {
   timeoutMs?: number;
   /** Espera entre SIGTERM y SIGKILL al agotar el tiempo. */
   killGraceMs?: number;
+  /** Recibe stdout a medida que llega (además de acumularse en el resultado). */
+  onStdout?: (chunk: string) => void;
 }
 
 export interface CommandResult {
@@ -38,7 +41,7 @@ const MAX_STDERR_IN_MESSAGE = 800;
 
 export function createCommandRunner(): CommandRunner {
   return {
-    run(command, args, { cwd, env, input, timeoutMs, killGraceMs = DEFAULT_KILL_GRACE_MS } = {}) {
+    run(command, args, { cwd, env, input, timeoutMs, killGraceMs = DEFAULT_KILL_GRACE_MS, onStdout } = {}) {
       return new Promise((resolve, reject) => {
         // Sin shell: los argumentos llegan tal cual al proceso.
         const child = spawn(command, args, { cwd, env: { ...process.env, ...env } });
@@ -60,7 +63,12 @@ export function createCommandRunner(): CommandRunner {
           });
         };
 
-        child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk));
+        // El decoder evita partir un carácter UTF-8 entre dos fragmentos.
+        const decoder = new StringDecoder("utf8");
+        child.stdout.on("data", (chunk: Buffer) => {
+          stdout.push(chunk);
+          onStdout?.(decoder.write(chunk));
+        });
         child.stderr.on("data", (chunk: Buffer) => stderr.push(chunk));
 
         child.on("error", (error: NodeJS.ErrnoException) => {

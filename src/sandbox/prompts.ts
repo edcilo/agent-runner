@@ -65,8 +65,11 @@ export function buildClaudeCommand(
     buildSystemPrompt(ctx),
     "--model",
     model,
+    // stream-json: un evento por línea a medida que trabaja (progreso y límites de uso);
+    // la última línea es el result, igual que con json.
     "--output-format",
-    "json",
+    "stream-json",
+    "--verbose",
     "--dangerously-skip-permissions",
     "--max-turns",
     String(maxTurns),

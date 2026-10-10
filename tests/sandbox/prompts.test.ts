@@ -106,7 +106,7 @@ describe("buildClaudeCommand", () => {
 
     expect(claude[0]).toBe("claude");
     expect(claude).toEqual(
-      expect.arrayContaining(["--output-format", "json", "--dangerously-skip-permissions"]),
+      expect.arrayContaining(["--output-format", "stream-json", "--verbose", "--dangerously-skip-permissions"]),
     );
     expect(claude[claude.indexOf("-p") + 1]).toBe(buildTaskPrompt(ctx));
     expect(claude[claude.indexOf("--append-system-prompt") + 1]).toBe(buildSystemPrompt(ctx));

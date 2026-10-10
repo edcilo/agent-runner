@@ -22,6 +22,8 @@ export type AgentResult =
       prUrl?: string;
       /** Rama del agente, si alcanzó a publicarla. */
       branchUrl?: string;
+      /** Último progreso del agente (p. ej. tras un timeout). */
+      progress?: string;
     };
 
 export interface AgentRunner {

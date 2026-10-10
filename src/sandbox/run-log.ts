@@ -1,3 +1,4 @@
+import { createWriteStream } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { AgentResult } from "../orchestrator/agent.js";
@@ -14,24 +15,45 @@ export interface RunRecord {
   mirrorSha: string;
   /** Resultado final, ya clasificado (incluye el consumo). */
   result: AgentResult;
-  /** Ejecución de Claude Code completa, sin recortar. */
-  claude: { exitCode: number | null; timedOut: boolean; stdout: string; stderr: string };
+  /** Ejecución de Claude Code; los eventos completos están en `eventsFile`. */
+  claude: { exitCode: number | null; timedOut: boolean; stderr: string; events: number; eventsFile?: string };
+}
+
+export interface EventsLog {
+  path: string;
+  write(chunk: string): void;
+  close(): Promise<void>;
 }
 
 export interface RunLog {
   /** Escribe el registro y devuelve su ruta. */
   write(record: RunRecord): Promise<string>;
+  /** Abre `issue-<n>-<inicio>.events.jsonl` para escribir los eventos a medida que llegan. */
+  openEvents(issue: number, startedAt: string): Promise<EventsLog>;
 }
 
 export function createRunLog(dir: string): RunLog {
   return {
     async write(record) {
       await mkdir(dir, { recursive: true, mode: 0o700 });
-      const stamp = record.finishedAt.replace(/[:.]/g, "-");
-      const path = join(dir, `issue-${record.issue}-${stamp}.json`);
+      const path = join(dir, `issue-${record.issue}-${stamp(record.finishedAt)}.json`);
       // Contiene la salida del agente (fragmentos del repositorio): solo para el usuario.
       await writeFile(path, `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600 });
       return path;
     },
+    async openEvents(issue, startedAt) {
+      await mkdir(dir, { recursive: true, mode: 0o700 });
+      const path = join(dir, `issue-${issue}-${stamp(startedAt)}.events.jsonl`);
+      const stream = createWriteStream(path, { flags: "a", mode: 0o600 });
+      return {
+        path,
+        write: (chunk) => void stream.write(chunk),
+        close: () => new Promise((resolve) => stream.end(resolve)),
+      };
+    },
   };
+}
+
+function stamp(iso: string): string {
+  return iso.replace(/[:.]/g, "-");
 }

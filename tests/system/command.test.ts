@@ -108,3 +108,17 @@ describe("runChecked", () => {
     expect((error as CommandError).message.length).toBeLessThan(1200);
   });
 });
+
+describe("createCommandRunner: salida incremental", () => {
+  it("entrega stdout a onStdout a medida que llega, además de acumularlo", async () => {
+    const chunks: string[] = [];
+
+    const result = await runner.run("sh", ["-c", "echo uno; sleep 0.2; echo dos"], {
+      onStdout: (chunk) => chunks.push(chunk),
+    });
+
+    expect(chunks.join("")).toBe("uno\ndos\n");
+    expect(chunks.length).toBeGreaterThanOrEqual(2);
+    expect(result.stdout).toBe("uno\ndos\n");
+  });
+});

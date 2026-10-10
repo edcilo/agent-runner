@@ -13,7 +13,7 @@ const record: RunRecord = {
   sandbox: "agent-issue-8",
   mirrorSha: "2a3a368",
   result: { status: "success", prUrl: "https://github.com/x/y/pull/9" },
-  claude: { exitCode: 0, timedOut: false, stdout: '{"type":"result"}', stderr: "" },
+  claude: { exitCode: 0, timedOut: false, stderr: "", events: 8, eventsFile: "/logs/issue-8-x.events.jsonl" },
 };
 
 describe("createRunLog", () => {
@@ -39,5 +39,25 @@ describe("createRunLog", () => {
     const path = await createRunLog(dir).write(record);
 
     expect((await stat(path)).mode & 0o777).toBe(0o600);
+  });
+});
+
+describe("createRunLog.openEvents", () => {
+  let dir: string | undefined;
+  afterEach(async () => {
+    if (dir) await rm(dir, { recursive: true, force: true });
+  });
+
+  it("escribe los eventos a medida que llegan en issue-<n>-<fecha>.events.jsonl (0600)", async () => {
+    dir = await mkdtemp(join(tmpdir(), "agent-runner-logs-"));
+    const events = await createRunLog(dir).openEvents(8, "2026-10-10T05:49:24.515Z");
+
+    events.write('{"type":"system"}\n');
+    events.write('{"type":"assistant"}\n');
+    await events.close();
+
+    expect(events.path).toBe(join(dir, "issue-8-2026-10-10T05-49-24-515Z.events.jsonl"));
+    expect(await readFile(events.path, "utf8")).toBe('{"type":"system"}\n{"type":"assistant"}\n');
+    expect((await stat(events.path)).mode & 0o777).toBe(0o600);
   });
 });
