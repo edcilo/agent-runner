@@ -158,3 +158,46 @@ describe("extractProgress: longitud", () => {
   });
 });
 
+describe("extractProgress: texto y última acción", () => {
+  const ws = "/Users/me/.agent-runner/repos/demo";
+  const text = (t: string) => JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: t }] } });
+  const tool = (name: string, input: object) =>
+    JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", name, input }] } });
+  const result = JSON.stringify({ type: "user", message: { content: [{ type: "tool_result" }] } });
+
+  it("combina el último texto con la última acción posterior, con la ruta relativa al workspace", () => {
+    const events = [
+      text("Reviso el repositorio."),
+      tool("Bash", { command: "ls" }),
+      result,
+      text("Creé la rama; ahora escribo las cinco utilidades."),
+      tool("Write", { file_path: `${ws}/playground/roman.sh`, content: "#!/bin/sh" }),
+      result,
+      tool("Edit", { file_path: `${ws}/playground/roman.sh`, old_string: "a", new_string: "b" }),
+    ].join("\n");
+
+    expect(extractProgress(events, ws)).toBe(
+      "Creé la rama; ahora escribo las cinco utilidades.\n\nÚltima acción: Edit `playground/roman.sh`",
+    );
+  });
+
+  it("si el texto es lo último, no agrega acción", () => {
+    expect(extractProgress([tool("Bash", { command: "ls" }), text("Listo.")].join("\n"), ws)).toBe("Listo.");
+  });
+
+  it("sin workspace muestra la ruta completa", () => {
+    expect(extractProgress(tool("Read", { file_path: "/tmp/a.txt" }))).toBe("Usando Read: `/tmp/a.txt`");
+  });
+
+  it("prefiere la descripción al comando en Bash", () => {
+    expect(extractProgress(tool("Bash", { command: "ls -la", description: "Lista archivos" }))).toBe(
+      "Usando Bash: Lista archivos",
+    );
+  });
+
+  it("también acorta las rutas del workspace dentro de los comandos", () => {
+    expect(extractProgress(tool("Bash", { command: `cd ${ws}/playground && cat ${ws}/a.sh; ls ${ws}` }), ws)).toBe(
+      "Usando Bash: cd playground && cat a.sh; ls .",
+    );
+  });
+});

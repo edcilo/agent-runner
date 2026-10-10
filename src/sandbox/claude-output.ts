@@ -114,19 +114,40 @@ export function parseRateLimit(stdout: string): RateLimit | undefined {
 }
 
 /**
- * Último progreso del agente: el último texto que escribió o, si no hay, la herramienta que
- * estaba usando. Sirve para explicar hasta dónde llegó tras un timeout.
+ * Último progreso del agente: el último texto que escribió y, si después siguió trabajando, su
+ * última acción (herramienta y archivo o descripción). Sirve para explicar hasta dónde llegó tras
+ * un timeout. `workspace` permite mostrar las rutas relativas al repositorio.
  */
-export function extractProgress(stdout: string): string | undefined {
-  const last = events(stdout).findLast((event) => event.type === "assistant" && event.message?.content?.length);
-  const content = last?.message?.content ?? [];
-  const text = content.filter((block) => block.type === "text" && block.text?.trim()).at(-1)?.text;
-  if (text) return truncate(text.trim());
+export function extractProgress(stdout: string, workspace?: string): string | undefined {
+  const blocks = events(stdout)
+    .filter((event) => event.type === "assistant")
+    .flatMap((event) => event.message?.content ?? []);
+  const textIndex = blocks.findLastIndex((block) => block.type === "text" && block.text?.trim());
+  const toolIndex = blocks.findLastIndex((block) => block.type === "tool_use");
 
-  const tool = content.filter((block) => block.type === "tool_use").at(-1);
-  if (!tool) return undefined;
-  const detail = tool.input?.["description"] ?? tool.input?.["command"];
-  return truncate(`Usando ${tool.name ?? "una herramienta"}${typeof detail === "string" ? `: ${detail}` : ""}`);
+  const text = textIndex >= 0 ? truncate(blocks[textIndex]!.text!.trim()) : undefined;
+  const action = toolIndex > textIndex ? describeTool(blocks[toolIndex]!, workspace) : undefined;
+  if (text && action) return `${text}\n\nÚltima acción: ${action}`;
+  if (text) return text;
+  return action ? `Usando ${action.replace(/ /, ": ")}` : undefined;
+}
+
+/** "Edit `playground/roman.sh`" o "Bash Lista archivos". */
+function describeTool(
+  block: { name?: string; input?: Record<string, unknown> },
+  workspace: string | undefined,
+): string {
+  const name = block.name ?? "una herramienta";
+  const input = block.input ?? {};
+  const path = input["file_path"] ?? input["path"];
+  if (typeof path === "string") {
+    const relative = workspace && path.startsWith(`${workspace}/`) ? path.slice(workspace.length + 1) : path;
+    return truncate(`${name} \`${relative}\``);
+  }
+  const detail = input["description"] ?? input["command"];
+  if (typeof detail !== "string") return name;
+  const short = workspace ? detail.replaceAll(`${workspace}/`, "").replaceAll(workspace, ".") : detail;
+  return truncate(`${name} ${short}`);
 }
 
 const MAX_PROGRESS_CHARS = 800;

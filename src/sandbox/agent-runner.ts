@@ -89,7 +89,7 @@ export function createSandboxAgent(deps: SandboxAgentDeps, options: SandboxAgent
           await events?.close().catch(() => undefined);
         }
         const branch = agentBranch(task.number);
-        let result = await interpret(execution, deps.pulls, branch, options.timeoutMs);
+        let result = await interpret(execution, deps.pulls, branch, options.timeoutMs, ctx.workspace);
 
         // Capa 3: se verifica siempre, con cualquier desenlace. Si la verificación falla, se propaga:
         // sin poder comprobar la rama base, la tarea no se da por buena.
@@ -149,9 +149,10 @@ async function interpret(
   pulls: PullRequestFinder,
   branch: string,
   timeoutMs: number,
+  workspace: string,
 ): Promise<AgentResult> {
   const rawLog = [execution.stderr, execution.stdout].filter(Boolean).join("\n");
-  const progress = extractProgress(execution.stdout);
+  const progress = extractProgress(execution.stdout, workspace);
 
   if (execution.timedOut) {
     const minutes = Math.round(timeoutMs / 60_000);
