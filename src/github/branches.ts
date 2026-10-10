@@ -9,6 +9,8 @@ export interface BranchRef {
 export interface BranchFinder {
   /** La rama si existe en el repositorio; undefined si no. */
   find(branch: string): Promise<BranchRef | undefined>;
+  /** Borra la rama; si ya no existe, no hace nada. */
+  remove(branch: string): Promise<void>;
 }
 
 export function createBranchFinder(octokit: Octokit, { owner, repo }: RepoRef): BranchFinder {
@@ -20,6 +22,15 @@ export function createBranchFinder(octokit: Octokit, { owner, repo }: RepoRef): 
       } catch (error) {
         if ((error as { status?: number }).status === 404) return undefined;
         throw error;
+      }
+    },
+    async remove(branch) {
+      try {
+        await octokit.rest.git.deleteRef({ owner, repo, ref: `heads/${branch}` });
+      } catch (error) {
+        // 404/422: la referencia ya no existe; el resultado deseado ya se cumple.
+        const status = (error as { status?: number }).status;
+        if (status !== 404 && status !== 422) throw error;
       }
     },
   };

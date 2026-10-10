@@ -100,6 +100,8 @@ export async function closeCommand({ issue }: { issue: number }): Promise<CloseR
       config,
       issues: createIssueGateway(octokit, repo),
       labels: createLabelGateway(octokit, repo),
+      branches: createBranchFinder(octokit, repo),
+      pulls: createPullRequestFinder(octokit, repo),
       log: (message) => console.error(`[agent-runner] ${message}`),
     },
     issue,

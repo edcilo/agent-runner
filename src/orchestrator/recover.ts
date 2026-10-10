@@ -16,7 +16,7 @@ export interface RecoverDeps {
   board: Board;
   comments: CommentGateway;
   sbx: Pick<SbxClient, "list" | "remove">;
-  branches: BranchFinder;
+  branches: Pick<BranchFinder, "find">;
   pulls: PullRequestFinder;
   run: RunContext;
   log: (message: string) => void;

@@ -31,7 +31,7 @@ export interface SandboxAgentDeps {
   /** Capa 3: detecta commits del agente en la rama base. */
   mainGuard: MainGuard;
   /** Para enlazar la rama del agente en los fallos. */
-  branches: BranchFinder;
+  branches: Pick<BranchFinder, "find">;
   /** Log completo de cada ejecución (salida de Claude sin recortar). */
   runLog: RunLog;
   log(message: string): void;

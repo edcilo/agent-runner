@@ -29,3 +29,29 @@ describe("createBranchFinder", () => {
     await expect(createBranchFinder(octokit, repo).find("agent/issue-8")).rejects.toThrow("Forbidden");
   });
 });
+
+describe("createBranchFinder.remove", () => {
+  it("borra la referencia heads/<rama>", async () => {
+    const deleteRef = vi.fn().mockResolvedValue({});
+    const octokit = { rest: { repos: { getBranch: vi.fn() }, git: { deleteRef } } } as never;
+
+    await createBranchFinder(octokit, repo).remove("agent/issue-12");
+
+    expect(deleteRef).toHaveBeenCalledWith({ ...repo, ref: "heads/agent/issue-12" });
+  });
+
+  it.each([404, 422])("tolera que la rama ya no exista (%i)", async (status) => {
+    const deleteRef = vi.fn().mockRejectedValue(Object.assign(new Error("gone"), { status }));
+    const octokit = { rest: { repos: { getBranch: vi.fn() }, git: { deleteRef } } } as never;
+
+    await expect(createBranchFinder(octokit, repo).remove("agent/issue-12")).resolves.toBeUndefined();
+  });
+
+  it("propaga otros errores", async () => {
+    const deleteRef = vi.fn().mockRejectedValue(Object.assign(new Error("Forbidden"), { status: 403 }));
+    const octokit = { rest: { repos: { getBranch: vi.fn() }, git: { deleteRef } } } as never;
+
+    await expect(createBranchFinder(octokit, repo).remove("agent/issue-12")).rejects.toThrow("Forbidden");
+  });
+});
+
