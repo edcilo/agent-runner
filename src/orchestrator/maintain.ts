@@ -2,6 +2,7 @@ import { readdir, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { Config } from "../config/config.js";
 import type { SbxClient } from "../sandbox/sbx.js";
+import type { RecoverResult } from "./recover.js";
 
 export interface FsEntry {
   name: string;
@@ -16,10 +17,20 @@ export interface MaintenanceFs {
   remove(path: string): Promise<void>;
 }
 
+export interface MaintenanceGithub {
+  openIssuesWithLabel(label: string): Promise<number[]>;
+  lastLabeledAt(issue: number, label: string): Promise<number | undefined>;
+  recover(issue: number): Promise<RecoverResult>;
+  /** Quita y vuelve a poner `agent:ready` (con el PAT, dispara un run nuevo) y lo comenta. */
+  retrigger(issue: number): Promise<void>;
+}
+
 export interface MaintainDeps {
   config: Config;
   sbx: Pick<SbxClient, "list" | "remove">;
   fs: MaintenanceFs;
+  /** Sin esta dependencia, el mantenimiento solo limpia. */
+  github?: MaintenanceGithub;
   now: () => number;
   log: (message: string) => void;
 }
@@ -32,6 +43,10 @@ export interface MaintenanceReport {
   logs: string[];
   /** Carpetas de TASK.md (`issue-<n>`) con más días que la retención. */
   workDirs: string[];
+  /** Issues que estaban atascados en `agent:working` (recuperados con `recover`). */
+  recovered: number[];
+  /** Issues con `agent:ready` expirado en la cola, vueltos a disparar. */
+  retriggered: number[];
   errors: string[];
 }
 
@@ -45,7 +60,15 @@ const DAY_MS = 24 * 60 * 60 * 1000;
  * el mantenimiento ningún agente está trabajando: todo sandbox `agent-issue-*` es huérfano.
  */
 export async function maintain(deps: MaintainDeps, { dryRun }: { dryRun: boolean }): Promise<MaintenanceReport> {
-  const report: MaintenanceReport = { dryRun, sandboxes: [], logs: [], workDirs: [], errors: [] };
+  const report: MaintenanceReport = {
+    dryRun,
+    sandboxes: [],
+    logs: [],
+    workDirs: [],
+    recovered: [],
+    retriggered: [],
+    errors: [],
+  };
   const cutoff = deps.now() - deps.config.agent.retentionDays * DAY_MS;
 
   const apply = async (label: string, target: string[], name: string, action: () => Promise<void>) => {
@@ -73,11 +96,54 @@ export async function maintain(deps: MaintainDeps, { dryRun }: { dryRun: boolean
     await apply("work", report.workDirs, entry.name, () => deps.fs.remove(entry.path));
   }
 
+  if (deps.github) await maintainTasks(deps, deps.github, report, dryRun);
+
   deps.log(
     `${dryRun ? "[dry-run] " : ""}sandboxes: ${report.sandboxes.length} · logs: ${report.logs.length} · ` +
-      `TASK.md: ${report.workDirs.length} · errores: ${report.errors.length}`,
+      `TASK.md: ${report.workDirs.length} · recuperadas: ${report.recovered.length} · ` +
+      `reintentadas: ${report.retriggered.length} · errores: ${report.errors.length}`,
   );
   return report;
+}
+
+/**
+ * Tareas que quedaron colgadas: en `agent:working` sin un job en curso (ninguno corre durante el
+ * mantenimiento) → `recover`; con `agent:ready` más viejo que el umbral (el job expiró en la cola
+ * de GitHub, p. ej. con la Mac apagada) → se vuelve a disparar.
+ */
+async function maintainTasks(
+  deps: MaintainDeps,
+  github: MaintenanceGithub,
+  report: MaintenanceReport,
+  dryRun: boolean,
+): Promise<void> {
+  const { labels, agent } = deps.config;
+  const attempt = async (label: string, issue: number, action: () => Promise<boolean>, target: number[]) => {
+    try {
+      if (await action()) target.push(issue);
+    } catch (error) {
+      report.errors.push(`${label} #${issue}: ${(error as Error).message}`);
+    }
+  };
+
+  for (const issue of await github.openIssuesWithLabel(labels.working)) {
+    await attempt("recover", issue, async () => (dryRun || (await github.recover(issue)), true), report.recovered);
+  }
+
+  const expiryMs = agent.readyExpiryHours * 60 * 60 * 1000;
+  for (const issue of await github.openIssuesWithLabel(labels.ready)) {
+    await attempt(
+      "retrigger",
+      issue,
+      async () => {
+        const labeledAt = await github.lastLabeledAt(issue, labels.ready);
+        if (labeledAt === undefined || deps.now() - labeledAt <= expiryMs) return false;
+        if (!dryRun) await github.retrigger(issue);
+        return true;
+      },
+      report.retriggered,
+    );
+  }
 }
 
 export function createMaintenanceFs(): MaintenanceFs {

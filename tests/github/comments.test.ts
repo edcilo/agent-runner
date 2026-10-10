@@ -197,3 +197,14 @@ describe("commentTemplates.failed: último progreso", () => {
     expect(body).toContain("**Último progreso del agente**\n\n> Escribiendo los tests\n> de calc");
   });
 });
+
+describe("commentTemplates.expiredRequeued", () => {
+  it("explica el reintento automático por expiración en la cola", () => {
+    const body = t.expiredRequeued(run, 24);
+
+    expect(body).toContain("🔁 **Reintento automático:**");
+    expect(body).toContain("más de 24 h");
+    expect(body.startsWith(AGENT_COMMENT_MARKER)).toBe(true);
+  });
+});
+

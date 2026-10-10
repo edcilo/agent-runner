@@ -92,6 +92,14 @@ export const commentTemplates = {
     );
   },
 
+  expiredRequeued(run: RunContext, hours: number): string {
+    return compose(
+      run,
+      `🔁 **Reintento automático:** la ejecución anterior expiró en la cola de GitHub (más de ${hours} h sin ` +
+        "procesarse, por ejemplo con la Mac apagada). Se vuelve a encolar.",
+    );
+  },
+
   changesPending(run: RunContext, changes: string): string {
     return compose(
       run,

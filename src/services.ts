@@ -3,15 +3,16 @@ import { loadConfig, requireSandboxToken, type Config } from "./config/config.js
 import { selectModel } from "./config/models.js";
 import { createBoard, createProjectGateway } from "./github/board.js";
 import { createBranchFinder } from "./github/branches.js";
-import { createCommentGateway, runContextFromEnv } from "./github/comments.js";
+import { commentTemplates, createCommentGateway, runContextFromEnv } from "./github/comments.js";
 import { createIssueGateway, fetchTask } from "./github/issues.js";
 import { createLabelGateway } from "./github/labels.js";
 import { createMainGuard } from "./github/main-guard.js";
 import { createPullRequestFinder } from "./github/pulls.js";
 import { createSimulatedAgent, type AgentRunner } from "./orchestrator/agent.js";
 import { cleanupClosedTask, type CloseResult } from "./orchestrator/close.js";
+import { createMaintenanceGateway } from "./github/maintenance-gateway.js";
 import { createMaintenanceFs, maintain, type MaintenanceReport } from "./orchestrator/maintain.js";
-import { recoverTask, type RecoverResult } from "./orchestrator/recover.js";
+import { recoverTask, type RecoverDeps, type RecoverResult } from "./orchestrator/recover.js";
 import { runTask, type RunDeps, type RunResult } from "./orchestrator/run.js";
 import { renderShow } from "./orchestrator/show.js";
 import { createWorkspace } from "./orchestrator/workspace.js";
@@ -120,37 +121,54 @@ export async function closeCommand({ issue }: { issue: number }): Promise<CloseR
   );
 }
 
-export async function recoverCommand({ issue }: { issue: number }): Promise<RecoverResult> {
-  const config = loadConfig();
-  const octokit = new Octokit({ auth: config.github.token });
+function createRecoverDeps(config: Config, octokit: Octokit): RecoverDeps {
   const repo = { owner: config.github.owner, repo: config.github.repo };
   const project = { owner: config.github.projectOwner, number: config.github.projectNumber };
-  return recoverTask(
-    {
-      config,
-      issues: createIssueGateway(octokit, repo),
-      labels: createLabelGateway(octokit, repo),
-      board: createBoard(createProjectGateway(octokit, repo), project, config.statuses),
-      comments: createCommentGateway(octokit, repo),
-      sbx: createSbxClient(createCommandRunner()),
-      branches: createBranchFinder(octokit, repo),
-      pulls: createPullRequestFinder(octokit, repo),
-      run: runContextFromEnv(),
-      log: (message) => console.error(`[agent-runner] ${message}`),
-    },
-    issue,
-  );
+  return {
+    config,
+    issues: createIssueGateway(octokit, repo),
+    labels: createLabelGateway(octokit, repo),
+    board: createBoard(createProjectGateway(octokit, repo), project, config.statuses),
+    comments: createCommentGateway(octokit, repo),
+    sbx: createSbxClient(createCommandRunner()),
+    branches: createBranchFinder(octokit, repo),
+    pulls: createPullRequestFinder(octokit, repo),
+    run: runContextFromEnv(),
+    log: (message) => console.error(`[agent-runner] ${message}`),
+  };
+}
+
+export async function recoverCommand({ issue }: { issue: number }): Promise<RecoverResult> {
+  const config = loadConfig();
+  return recoverTask(createRecoverDeps(config, new Octokit({ auth: config.github.token })), issue);
 }
 
 export async function maintainCommand({ dryRun }: { dryRun: boolean }): Promise<MaintenanceReport> {
   const config = loadConfig();
+  const octokit = new Octokit({ auth: config.github.token });
+  const recoverDeps = createRecoverDeps(config, octokit);
+  const gateway = createMaintenanceGateway(octokit, config.github);
+  const { labels } = config;
   return maintain(
     {
       config,
-      sbx: createSbxClient(createCommandRunner()),
+      sbx: recoverDeps.sbx,
       fs: createMaintenanceFs(),
+      github: {
+        ...gateway,
+        recover: (issue) => recoverTask(recoverDeps, issue),
+        async retrigger(issue) {
+          // Quitar y volver a poner la etiqueta (con el PAT) genera un evento labeled nuevo.
+          await recoverDeps.labels.removeLabel(issue, labels.ready);
+          await recoverDeps.labels.addLabels(issue, [labels.ready]);
+          await recoverDeps.comments.createComment(
+            issue,
+            commentTemplates.expiredRequeued(recoverDeps.run, config.agent.readyExpiryHours),
+          );
+        },
+      },
       now: () => Date.now(),
-      log: (message) => console.error(`[agent-runner] ${message}`),
+      log: recoverDeps.log,
     },
     { dryRun },
   );
