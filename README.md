@@ -13,9 +13,18 @@ El diseño completo está en [`docs/agent-workflow/flujo-de-trabajo.md`](docs/ag
 5. Revisa el PR y haz **Squash and merge**: el issue se cierra, la tarjeta pasa a *Done* y la rama se borra sola.
 6. Al cerrarse el issue, *Agent close* quita sus etiquetas `agent:*` y borra la rama `agent/issue-<n>` si quedó sin un PR abierto.
 
-Si algo falla, la tarjeta pasa a *Blocked* y el comentario del issue explica el **motivo**, **qué hacer** y enlaza la **rama** y el **PR** si el agente los alcanzó a dejar. Para reintentar, vuelve a poner `agent:ready`: el agente retoma la rama existente.
+Si algo falla, la tarjeta pasa a *Blocked* y el comentario del issue explica el **motivo**, **qué hacer** y enlaza la **rama** y el **PR** si el agente los alcanzó a dejar. Para reintentar, vuelve a poner `agent:ready`: el agente retoma la rama existente. Tras un **límite de uso** de Claude no hace falta: el mantenimiento reintenta solo cuando se reinicia el límite (hasta 3 veces).
 
 **¿Cambió la tarea mientras el agente trabajaba?** Puedes editar el título o la descripción, o agregar un comentario con instrucciones, aunque el agente esté trabajando. Al terminar, el orquestador compara la tarea con la que recibió el agente y, si cambió, **la reencola sola**: comenta qué cambió y una segunda pasada actualiza **la misma rama y el mismo PR** sin rehacer lo que ya cumple. Excepción: tras un push del agente a `main` o un límite de uso de Claude no se reencola; el comentario avisa que los cambios quedan pendientes.
+
+**Operación sin supervisión:** cada hora, *Agent maintenance* hace lo siguiente:
+- elimina los sandboxes huérfanos y los logs y `TASK.md` de más de 30 días;
+- recupera tareas atascadas en `agent:working`;
+- vuelve a disparar las `agent:ready` cuyo job expiró en la cola de GitHub (más de 24 h, por ejemplo con la Mac apagada);
+- reintenta tras un límite de uso de Claude;
+- abre un issue **"Rotar tokens del agente"** cuando a un token le quedan 14 días o menos.
+
+Para ver el estado de todo, usa `agent-runner status`.
 
 ### Ciclo de vida
 
@@ -37,22 +46,22 @@ CLI en TypeScript que invoca el workflow [`agent-run.yml`](.github/workflows/age
 1. Sincroniza una **copia espejo** del repositorio en `~/.agent-runner/repos/<repo>` (HTTPS, idéntica a `origin/main`).
 2. Crea un **Docker Sandbox** `agent-issue-<n>` en *clone mode* (`sbx create --clone`): el agente trabaja en un clon privado; la copia espejo se monta solo lectura.
 3. Registra el **token del agente** solo para ese sandbox (`sbx secret set github --sandbox …`); el proxy de `sbx` lo inyecta y el agente no puede leerlo. La credencial de Claude (suscripción) también la inyecta `sbx`.
-4. Copia `TASK.md` a `/home/agent/task/` y ejecuta **Claude Code** sin interacción (`claude -p` con las reglas del agente, modelo, límite de turnos y timeout).
+4. Copia `TASK.md` a `/home/agent/task/` y ejecuta **Claude Code** sin interacción (`claude -p` con las reglas del agente, modelo, límite de turnos y timeout). La salida es `stream-json`: cada evento se guarda en el log **a medida que llega**.
 5. El agente trabaja en `agent/issue-<n>`, verifica, hace commits como `agent-runner`, hace push y abre o actualiza el PR.
-6. El orquestador busca el PR, verifica que el agente **no haya escrito en `main`** (capa 3), comenta el resultado, guarda el **log completo** en `~/.agent-runner/logs/` y **elimina el sandbox** siempre.
+6. El orquestador busca el PR, verifica que el agente **no haya escrito en `main`** (capa 3), comenta el resultado, guarda el **log completo** y el **log de eventos** en `~/.agent-runner/logs/` y **elimina el sandbox** siempre.
 
 ### Tipos de fallo
 
 | Tipo (`kind`) | Cuándo |
 |---|---|
-| `usage_limit` | Límite de uso de Claude Max (con la hora de reinicio) |
+| `usage_limit` | Límite de uso de Claude Max (con la hora de reinicio). El mantenimiento lo reintenta solo |
 | `max_turns` · `prompt_too_long` | Límite de turnos o de contexto |
 | `api_error` · `execution_error` | Error de la API de Claude o de la ejecución |
-| `timeout` | El agente superó `AGENT_TIMEOUT_MINUTES` |
+| `timeout` | El agente superó `AGENT_TIMEOUT_MINUTES`. El comentario muestra el **último progreso** (su último mensaje y su última acción) |
 | `invalid_output` · `no_pr` | Salida no interpretable o el agente terminó sin abrir un PR |
 | `draft_pr` | El agente abrió el PR en borrador: la verificación no pasó |
 | `main_push` | ⚠️ El agente escribió directamente en `main` (no se revierte nada automáticamente) |
-| `interrupted` | El job se canceló o se agotó (lo marca `recover`) |
+| `interrupted` | El job se canceló o se agotó, o la Mac se reinició (lo marca `recover`, en el job o en el mantenimiento) |
 | `agent_error` · `orchestrator_error` | Error al preparar el sandbox o del propio orquestador |
 
 ### Requisitos
@@ -90,6 +99,13 @@ agent-runner close --issue <n>
 
 # Tras un job cancelado o agotado: elimina el sandbox y marca la tarea interrumpida (idempotente)
 agent-runner recover --issue <n>
+
+# Mantenimiento (lo usa agent-maintenance.yml): limpieza, tareas atascadas o expiradas,
+# reintentos por límite de uso y aviso de tokens por vencer. --dry-run solo muestra qué haría
+agent-runner maintain [--dry-run]
+
+# Estado: issues por etiqueta, sandboxes, últimas ejecuciones, uso de Max y vencimiento de tokens
+agent-runner status [--json]
 ```
 
 Los mensajes de progreso van a stderr (`[agent-runner] …`) y el resultado (JSON) a stdout.
@@ -118,6 +134,10 @@ Los mensajes de progreso van a stderr (`[agent-runner] …`) y el resultado (JSO
 | `AGENT_REPOS_DIR` | No | `~/.agent-runner/repos` |
 | `AGENT_LOGS_DIR` | No | `~/.agent-runner/logs` (logs completos, permisos `0600`) |
 | `AGENT_BASE_BRANCH` | No | `main` |
+| `AGENT_RETENTION_DAYS` | No | `30` (logs y `TASK.md` más viejos se borran en el mantenimiento) |
+| `AGENT_READY_EXPIRY_HOURS` | No | `24` (acepta decimales; `agent:ready` más viejo se vuelve a disparar) |
+| `AGENT_USAGE_LIMIT_MAX_RETRIES` | No | `3` (reintentos automáticos tras un límite de uso) |
+| `AGENT_TOKEN_EXPIRY_WARN_DAYS` | No | `14` (aviso de tokens por vencer) |
 
 Solo se lee `GH_TOKEN`, nunca `GITHUB_TOKEN`. Los errores de configuración nunca muestran el valor recibido. Sin `AGENT_SANDBOX_GH_TOKEN`, el agente real se niega a arrancar antes de tocar el issue.
 
@@ -136,7 +156,7 @@ Estructura:
 
 ```
 src/
-  cli.ts                 # comandos run/show y códigos de salida
+  cli.ts                 # comandos y códigos de salida
   services.ts            # composición: arma octokit y los módulos desde la configuración
   config/config.ts       # variables de entorno, etiquetas y columnas
   config/models.ts       # etiquetas model:* → modelo
@@ -149,11 +169,18 @@ src/
     pulls.ts             # busca el PR abierto de agent/issue-<n>
     branches.ts          # busca y borra la rama del agente
     main-guard.ts        # capa 3: commits del agente en main
+    meta.ts              # metadatos invisibles en los comentarios (reintentos)
+    maintenance-gateway.ts # consultas del mantenimiento (issues por etiqueta, timeline)
+    token-expiry.ts      # vencimiento de los tokens e issue "Rotar tokens"
   orchestrator/
     run.ts               # máquina de estados de una ejecución
     changes.ts           # detecta cambios en la tarea durante la ejecución
     close.ts             # limpieza al cerrar un issue
     recover.ts           # recuperación de una ejecución interrumpida
+    maintain.ts          # mantenimiento periódico
+    maintenance-actions.ts # reintentos del mantenimiento (comentario, tablero, etiqueta)
+    usage-limit.ts       # cuándo reintentar tras un límite de uso
+    status.ts            # salida de `status`
     task-file.ts         # genera TASK.md
     show.ts              # salida de `show`
     agent.ts             # interfaz del agente (+ agente simulado)
@@ -163,10 +190,10 @@ src/
     sbx.ts               # adaptador del CLI sbx
     mirror.ts            # copia espejo HTTPS del repositorio
     prompts.ts           # reglas del agente y comando de Claude Code
-    claude-output.ts     # interpreta la salida JSON y el consumo
+    claude-output.ts     # interpreta stream-json: resultado, consumo, uso de Max y progreso
     failures.ts          # clasificación de fallos y sugerencias
-    run-log.ts           # log completo de cada ejecución
-  system/command.ts      # ejecución de procesos (sin shell, timeout, stdin)
+    run-log.ts           # log completo y log de eventos de cada ejecución
+  system/command.ts      # ejecución de procesos (sin shell, timeout, stdin, salida incremental)
 tests/                   # mismos nombres que src/, con dobles en memoria (sin red)
 ```
 
@@ -195,5 +222,12 @@ tests/                   # mismos nombres que src/, con dobles en memoria (sin r
 | | `… -f mode=claude` | Claude Code sin interacción en un sandbox |
 | | `… -f mode=agent -f issue=<n> [-f timeout_minutes=<m>]` | `agent-runner run` con el agente real sobre un issue (con timeout opcional) |
 
-Los workflows automáticos son `agent-run.yml` (`agent:ready` → `run`, con un step `recover` si el job falla o se cancela) y `agent-close.yml` (issue cerrado → `close`). `agent-run.yml` ejecuta el orquestador con `exec` para que la cancelación del job le llegue directamente.
+Los workflows automáticos son:
+- `agent-run.yml` (`agent:ready` → `run`, con un step `recover` si el job falla o se cancela);
+- `agent-close.yml` (issue cerrado → `close`);
+- `agent-maintenance.yml` (cada hora, minuto 23 → `maintain`, y `status` en el resumen del run). También se lanza a mano: `gh workflow run agent-maintenance.yml` (por defecto en `dry_run`; `-f dry_run=false` para aplicar).
+  - Corre en el mismo runner, que ejecuta un job a la vez: mientras corre, ningún agente está trabajando.
+  - GitHub puede tardar horas en activar el cron de un workflow nuevo.
+
+`agent-run.yml` ejecuta el orquestador con `exec` para que la cancelación del job le llegue directamente.
 

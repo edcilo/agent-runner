@@ -27,7 +27,7 @@ export type RecoverResult =
   | { outcome: "skipped"; reason: "not-working"; sandboxRemoved: boolean };
 
 /**
- * Tras un job cancelado o que agotó su tiempo (el orquestador murió sin limpiar):
+ * Tras un job cancelado o agotado, o un reinicio de la Mac (el orquestador murió sin limpiar):
  * elimina el sandbox de la tarea y, si el issue quedó en `agent:working`, lo pasa a
  * `agent:failed` + Blocked con un comentario. Idempotente.
  */
@@ -53,7 +53,8 @@ export async function recoverTask(deps: RecoverDeps, issueNumber: number): Promi
   await deps.comments.createComment(
     issueNumber,
     commentTemplates.failed(deps.run, {
-      reason: "La ejecución se interrumpió (job cancelado o tiempo del job agotado) antes de terminar.",
+      reason:
+        "La ejecución se interrumpió antes de terminar (job cancelado, tiempo del job agotado, o reinicio o apagado de la Mac).",
       hint: FAILURE_HINTS.interrupted,
       ...(found ? { branchUrl: found.url } : {}),
       ...(pr ? { prUrl: pr.url } : {}),

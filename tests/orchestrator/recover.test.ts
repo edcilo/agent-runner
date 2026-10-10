@@ -54,6 +54,7 @@ describe("recoverTask", () => {
     const comment = state.comments[0]!;
     expect(comment.startsWith(AGENT_COMMENT_MARKER)).toBe(true);
     expect(comment).toContain("se interrumpió");
+    expect(comment).toContain("reinicio o apagado de la Mac");
     expect(comment).toContain("**Qué hacer:**");
     expect(comment).toContain("**Rama:** https://github.com/x/y/tree/agent/issue-6");
     expect(comment).toContain("Pull request: https://github.com/x/y/pull/3");
