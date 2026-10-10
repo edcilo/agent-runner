@@ -1,11 +1,12 @@
 import type { Config } from "../config/config.js";
 import type { Board } from "../github/board.js";
 import { commentTemplates, type CommentGateway, type RunContext } from "../github/comments.js";
-import { fetchTask, labelNames, type IssueGateway } from "../github/issues.js";
+import { fetchTask, type IssueGateway } from "../github/issues.js";
 import { applyAgentState, clearFlag, type LabelGateway } from "../github/labels.js";
 import type { Task } from "../github/task.js";
 import { FAILURE_HINTS, type FailureKind } from "../sandbox/failures.js";
 import type { AgentResult, AgentRunner } from "./agent.js";
+import { describeChanges, detectTaskChanges } from "./changes.js";
 import { renderTaskFile } from "./task-file.js";
 import type { Workspace } from "./workspace.js";
 
@@ -74,7 +75,7 @@ export async function runTask(
   const result = await finish(deps, issueNumber, labels, agentResult);
   log(`#${issueNumber}: ${result.outcome}`);
 
-  return (await requeueIfChanged(deps, issueNumber)) ? { ...result, requeued: true } : result;
+  return (await requeueIfChanged(deps, task, agentResult)) ? { ...result, requeued: true } : result;
 }
 
 function validate(task: Task, config: Config, sender: string | undefined): SkipReason | undefined {
@@ -121,14 +122,35 @@ async function finish(
  * releen las etiquetas desde GitHub. Volver a poner `agent:ready` (con el PAT)
  * dispara una nueva ejecución, que espera en cola a que termine esta.
  */
-async function requeueIfChanged(deps: RunDeps, issueNumber: number): Promise<boolean> {
-  const { config } = deps;
-  let labels = labelNames(await deps.issues.getIssue(issueNumber));
-  if (!labels.includes(config.labels.changed)) return false;
+/** Fallos tras los que no se reencola aunque la tarea haya cambiado (D3). */
+const NO_REQUEUE_KINDS: readonly FailureKind[] = ["main_push", "usage_limit"];
 
-  deps.log(`#${issueNumber}: se editó durante la ejecución; se reencola`);
-  labels = await clearFlag(deps.labels, issueNumber, labels, config.labels.changed);
-  await deps.comments.createComment(issueNumber, commentTemplates.requeued(deps.run));
+/**
+ * Al terminar, relee la tarea y la compara con la que recibió el agente (Fase 4). Si cambió
+ * (o se puso `agent:changed` a mano), vuelve a poner `agent:ready` con el PAT, lo que dispara
+ * una nueva ejecución que espera en cola a que termine esta.
+ */
+async function requeueIfChanged(deps: RunDeps, initial: Task, agentResult: AgentResult): Promise<boolean> {
+  const { config, log } = deps;
+  const issueNumber = initial.number;
+  const current = await fetchTask(deps.issues, issueNumber);
+  const changes = detectTaskChanges(initial, current, config.allowlist);
+  const manual = current.labels.includes(config.labels.changed);
+  if (!changes && !manual) return false;
+
+  const detail = [changes ? describeChanges(changes) : "", manual ? "se marcó `agent:changed`" : ""]
+    .filter(Boolean)
+    .join(" · ");
+  const labels = await clearFlag(deps.labels, issueNumber, current.labels, config.labels.changed);
+
+  if (agentResult.status === "failure" && NO_REQUEUE_KINDS.includes(agentResult.kind)) {
+    log(`#${issueNumber}: la tarea cambió (${detail}), pero no se reencola tras ${agentResult.kind}`);
+    await deps.comments.createComment(issueNumber, commentTemplates.changesPending(deps.run, detail));
+    return false;
+  }
+
+  log(`#${issueNumber}: la tarea cambió durante la ejecución (${detail}); se reencola`);
+  await deps.comments.createComment(issueNumber, commentTemplates.requeued(deps.run, detail));
   await applyAgentState(deps.labels, issueNumber, labels, "ready", config.labels);
   await deps.board.moveIssue(issueNumber, "ready");
   return true;

@@ -35,7 +35,8 @@ describe("commentTemplates", () => {
     t.taken(run),
     t.succeeded(run, { prUrl: "https://github.com/x/y/pull/3" }),
     t.failed(run, { reason: "boom" }),
-    t.requeued(run),
+    t.requeued(run, "título"),
+    t.changesPending(run, "título"),
     t.invalidTask(run, ["Contexto"]),
   ];
 
@@ -97,8 +98,18 @@ describe("commentTemplates", () => {
     expect(body).toContain("````\nantes\n```\ndespués\n````");
   });
 
-  it("requeued explica que se reencola con los cambios", () => {
-    expect(t.requeued(run)).toMatch(/edit[oó].*encola/is);
+  it("requeued explica qué cambió y que se reencola", () => {
+    expect(t.requeued(run, "título · Contexto")).toContain(
+      "🔁 **La tarea cambió durante la ejecución** (título · Contexto). Se vuelve a encolar",
+    );
+  });
+
+  it("changesPending avisa que no se reencola y cómo procesar los cambios", () => {
+    const body = t.changesPending(run, "Objetivo");
+
+    expect(body).toContain("(Objetivo)");
+    expect(body).toContain("no se reencola");
+    expect(body).toContain("`agent:ready`");
   });
 
   it("invalidTask lista las secciones faltantes y cómo continuar", () => {

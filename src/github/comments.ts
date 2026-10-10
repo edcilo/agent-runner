@@ -73,10 +73,20 @@ export const commentTemplates = {
     return compose(run, body);
   },
 
-  requeued(run: RunContext): string {
+  /** `changes` describe qué cambió (p. ej. "título · Contexto · 1 comentario nuevo o editado"). */
+  requeued(run: RunContext, changes: string): string {
     return compose(
       run,
-      "🔁 **El issue se editó durante la ejecución.** Se vuelve a encolar para procesar los cambios.",
+      `🔁 **La tarea cambió durante la ejecución** (${changes}). Se vuelve a encolar para procesar los cambios ` +
+        "sobre la misma rama y el mismo PR.",
+    );
+  },
+
+  changesPending(run: RunContext, changes: string): string {
+    return compose(
+      run,
+      `📝 La tarea cambió durante la ejecución (${changes}), pero **no se reencola** por el tipo de fallo. ` +
+        "Los cambios se procesarán cuando vuelvas a poner `agent:ready`.",
     );
   },
 

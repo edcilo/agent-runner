@@ -15,6 +15,8 @@ function fakeGitHub(issue: Partial<RawIssue> = {}) {
     labels: ["agent:ready"] as string[],
     comments: [] as string[],
     moves: [] as StatusKey[],
+    body: undefined as string | undefined,
+    humanComments: [] as RawComment[],
   };
   const raw = (): RawIssue => ({
     number: 7,
@@ -24,6 +26,7 @@ function fakeGitHub(issue: Partial<RawIssue> = {}) {
     state: "open",
     user: { login: "edcilo" },
     ...issue,
+    ...(state.body === undefined ? {} : { body: state.body }),
     labels: state.labels.map((name) => ({ name })),
   });
 
@@ -31,7 +34,7 @@ function fakeGitHub(issue: Partial<RawIssue> = {}) {
     state,
     issues: {
       getIssue: vi.fn(async () => raw()),
-      listComments: vi.fn(async (): Promise<RawComment[]> => []),
+      listComments: vi.fn(async (): Promise<RawComment[]> => state.humanComments),
     },
     labels: {
       addLabels: vi.fn(async (_n: number, labels: string[]) => {
@@ -90,7 +93,8 @@ describe("runTask: validación", () => {
     const result = await runTask(deps, 7, "sender" in options ? { sender: options.sender } : {});
 
     expect(result).toEqual({ outcome: "skipped", reason });
-    expect(github.state).toEqual({ labels: ["agent:ready"], comments: [], moves: [] });
+    const { labels, comments, moves } = github.state;
+    expect({ labels, comments, moves }).toEqual({ labels: ["agent:ready"], comments: [], moves: [] });
     expect(agent.run).not.toHaveBeenCalled();
   });
 
@@ -208,8 +212,9 @@ describe("runTask: edición durante la ejecución", () => {
     expect(headlines(github.state.comments)).toEqual([
       expect.stringContaining("Tarea tomada"),
       expect.stringContaining("Tarea completada"),
-      expect.stringContaining("se editó durante la ejecución"),
+      expect.stringContaining("La tarea cambió durante la ejecución"),
     ]);
+    expect(github.state.comments[2]).toContain("se marcó `agent:changed`");
   });
 
   it("también reencola si la ejecución falló", async () => {
@@ -258,5 +263,75 @@ describe("runTask: datos del agente en los comentarios", () => {
     expect(comment).toContain("> Hecho.");
     expect(comment).toContain("**Consumo:** claude-opus-5-5 · 3 turnos");
   });
+});
+
+describe("runTask: detección automática de cambios (Fase 4)", () => {
+  it("si la descripción cambió durante la ejecución, reencola con el detalle", async () => {
+    const { deps, github } = setup();
+    deps.agent = agentReturning(async () => {
+      github.state.body = VALID_BODY.replace("### Contexto\n\nB", "### Contexto\n\nB actualizado");
+      return { status: "success" };
+    });
+
+    const result = await runTask(deps, 7);
+
+    expect(result).toEqual({ outcome: "succeeded", requeued: true });
+    expect(github.state.labels).toEqual([LABELS.ready]);
+    expect(github.state.moves).toEqual(["inProgress", "review", "ready"]);
+    expect(github.state.comments[2]).toContain("La tarea cambió durante la ejecución");
+    expect(github.state.comments[2]).toContain("(Contexto)");
+  });
+
+  it("un comentario nuevo de un usuario permitido también reencola", async () => {
+    const { deps, github } = setup();
+    deps.agent = agentReturning(async () => {
+      github.state.humanComments.push({ user: { login: "edcilo" }, body: "Agrega un test más", created_at: "t9" });
+      return { status: "success" };
+    });
+
+    await expect(runTask(deps, 7)).resolves.toMatchObject({ requeued: true });
+    expect(github.state.comments[2]).toContain("1 comentario nuevo o editado");
+  });
+
+  it("un comentario de un usuario no permitido no reencola", async () => {
+    const { deps, github } = setup();
+    deps.agent = agentReturning(async () => {
+      github.state.humanComments.push({ user: { login: "intruso" }, body: "x", created_at: "t9" });
+      return { status: "success" };
+    });
+
+    await expect(runTask(deps, 7)).resolves.toEqual({ outcome: "succeeded" });
+    expect(github.state.labels).toEqual([LABELS.review]);
+  });
+
+  it("los comentarios del orquestador no cuentan como cambios", async () => {
+    const { deps, github } = setup();
+
+    await runTask(deps, 7);
+
+    // Durante la ejecución el orquestador comentó "tomada" y "completada" (con la marca).
+    expect(github.state.comments.length).toBe(2);
+    expect(github.state.labels).toEqual([LABELS.review]);
+  });
+
+  it.each(["main_push", "usage_limit"] as const)(
+    "tras %s no reencola: avisa que hay cambios pendientes y quita agent:changed",
+    async (kind) => {
+      const { deps, github } = setup();
+      deps.agent = agentReturning(async () => {
+        github.state.body = VALID_BODY.replace("### Objetivo\n\nA", "### Objetivo\n\nA2");
+        github.state.labels.push(LABELS.changed);
+        return { status: "failure", kind, reason: "x" };
+      });
+
+      const result = await runTask(deps, 7);
+
+      expect(result).toEqual({ outcome: "failed", kind, reason: "x" });
+      expect(github.state.labels).toEqual([LABELS.failed]);
+      expect(github.state.moves).toEqual(["inProgress", "blocked"]);
+      expect(github.state.comments[2]).toContain("no se reencola");
+      expect(github.state.comments[2]).toContain("(Objetivo · se marcó `agent:changed`)");
+    },
+  );
 });
 
