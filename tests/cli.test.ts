@@ -12,6 +12,7 @@ function setup(handlers: Partial<CliHandlers> = {}) {
     close: vi.fn().mockResolvedValue({ outcome: "cleaned", removed: ["agent:review"] }),
     recover: vi.fn().mockResolvedValue({ outcome: "recovered", sandboxRemoved: true }),
     maintain: vi.fn().mockResolvedValue({ dryRun: true, sandboxes: [], logs: [], workDirs: [], errors: [] }),
+    status: vi.fn().mockResolvedValue({ text: "Issues\n  ready: #21", json: { issues: { ready: [21] } } }),
     ...handlers,
   };
   const program = createProgram({
@@ -174,6 +175,25 @@ describe("agent-runner maintain", () => {
     await parse("maintain");
 
     expect(handlers.maintain).toHaveBeenCalledWith({ dryRun: false });
+  });
+});
+
+describe("agent-runner status", () => {
+  it("imprime el resumen legible", async () => {
+    const { parse, output, exitCodes } = setup();
+
+    await parse("status");
+
+    expect(output.join("\n")).toContain("ready: #21");
+    expect(exitCodes).toEqual([0]);
+  });
+
+  it("con --json imprime el reporte estructurado", async () => {
+    const { parse, output } = setup();
+
+    await parse("status", "--json");
+
+    expect(JSON.parse(output.join("\n"))).toEqual({ issues: { ready: [21] } });
   });
 });
 

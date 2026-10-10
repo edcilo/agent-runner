@@ -12,6 +12,9 @@ import { createSimulatedAgent, type AgentRunner } from "./orchestrator/agent.js"
 import { cleanupClosedTask, type CloseResult } from "./orchestrator/close.js";
 import { createMaintenanceGateway } from "./github/maintenance-gateway.js";
 import { readTokenExpiration } from "./github/token-expiry.js";
+import { collectStatus, formatStatus, type StatusReport } from "./orchestrator/status.js";
+import { readRecentRuns } from "./sandbox/run-log.js";
+import type { TokenProbe } from "./orchestrator/maintain.js";
 import { createMaintenanceFs, maintain, type MaintenanceReport } from "./orchestrator/maintain.js";
 import { recoverTask, type RecoverDeps, type RecoverResult } from "./orchestrator/recover.js";
 import { runTask, type RunDeps, type RunResult } from "./orchestrator/run.js";
@@ -144,6 +147,33 @@ export async function recoverCommand({ issue }: { issue: number }): Promise<Reco
   return recoverTask(createRecoverDeps(config, new Octokit({ auth: config.github.token })), issue);
 }
 
+/** Tokens vigilados: solo se expone su nombre, nunca el valor. */
+function tokenProbes(config: Config, octokit: Octokit): TokenProbe[] {
+  const sandboxToken = config.agent.sandboxToken;
+  return [
+    { name: "AGENT_GH_TOKEN", expiresAt: () => readTokenExpiration(octokit) },
+    ...(sandboxToken
+      ? [{ name: "AGENT_SANDBOX_GH_TOKEN", expiresAt: () => readTokenExpiration(new Octokit({ auth: sandboxToken })) }]
+      : []),
+  ];
+}
+
+const RECENT_RUNS = 5;
+
+export async function statusCommand(): Promise<{ text: string; json: StatusReport }> {
+  const config = loadConfig();
+  const octokit = new Octokit({ auth: config.github.token });
+  const status = await collectStatus({
+    config,
+    openIssuesWithLabel: createMaintenanceGateway(octokit, config.github).openIssuesWithLabel,
+    sbx: createSbxClient(createCommandRunner()),
+    recentRuns: () => readRecentRuns(config.agent.logsDir, RECENT_RUNS),
+    tokens: tokenProbes(config, octokit),
+    now: () => Date.now(),
+  });
+  return { text: formatStatus(status), json: status };
+}
+
 export async function maintainCommand({ dryRun }: { dryRun: boolean }): Promise<MaintenanceReport> {
   const config = loadConfig();
   const octokit = new Octokit({ auth: config.github.token });
@@ -179,17 +209,7 @@ export async function maintainCommand({ dryRun }: { dryRun: boolean }): Promise<
           await recoverDeps.comments.createComment(issue, commentTemplates.usageLimitExhausted(recoverDeps.run, max));
         },
       },
-      tokens: [
-        { name: "AGENT_GH_TOKEN", expiresAt: () => readTokenExpiration(octokit) },
-        ...(config.agent.sandboxToken
-          ? [
-              {
-                name: "AGENT_SANDBOX_GH_TOKEN",
-                expiresAt: () => readTokenExpiration(new Octokit({ auth: config.agent.sandboxToken })),
-              },
-            ]
-          : []),
-      ],
+      tokens: tokenProbes(config, octokit),
       now: () => Date.now(),
       log: recoverDeps.log,
     },

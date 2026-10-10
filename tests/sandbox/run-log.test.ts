@@ -1,8 +1,8 @@
-import { mkdtemp, readFile, readdir, rm, stat } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { createRunLog, type RunRecord } from "../../src/sandbox/run-log.js";
+import { createRunLog, readRecentRuns, type RunRecord } from "../../src/sandbox/run-log.js";
 
 const record: RunRecord = {
   issue: 8,
@@ -61,3 +61,31 @@ describe("createRunLog.openEvents", () => {
     expect((await stat(events.path)).mode & 0o777).toBe(0o600);
   });
 });
+
+describe("readRecentRuns", () => {
+  let dir: string | undefined;
+  afterEach(async () => {
+    if (dir) await rm(dir, { recursive: true, force: true });
+  });
+
+  it("lee los registros JSON más recientes primero, ignorando eventos y archivos rotos", async () => {
+    dir = await mkdtemp(join(tmpdir(), "agent-runner-recent-"));
+    const log = createRunLog(dir);
+    await log.write({ ...record, issue: 1, finishedAt: "2026-10-08T10:00:00.000Z" });
+    await log.write({ ...record, issue: 2, finishedAt: "2026-10-10T10:00:00.000Z" });
+    await log.write({ ...record, issue: 3, finishedAt: "2026-10-09T10:00:00.000Z" });
+    const events = await log.openEvents(2, "2026-10-10T09:00:00.000Z");
+    events.write('{"type":"system"}\n');
+    await events.close();
+    await writeFile(join(dir, "issue-9-roto.json"), "{no es json");
+
+    const runs = await readRecentRuns(dir, 2);
+
+    expect(runs.map((run) => run.issue)).toEqual([2, 3]);
+  });
+
+  it("devuelve [] si el directorio no existe", async () => {
+    await expect(readRecentRuns("/no/existe/agent-runner", 5)).resolves.toEqual([]);
+  });
+});
+

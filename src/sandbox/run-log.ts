@@ -1,5 +1,5 @@
 import { createWriteStream } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { AgentResult } from "../orchestrator/agent.js";
 
@@ -52,6 +52,27 @@ export function createRunLog(dir: string): RunLog {
       };
     },
   };
+}
+
+/** Los `limit` registros más recientes (por `finishedAt`); ignora eventos y archivos ilegibles. */
+export async function readRecentRuns(dir: string, limit: number): Promise<RunRecord[]> {
+  const names = await readdir(dir).catch(() => [] as string[]);
+  const records = await Promise.all(
+    names
+      .filter((name) => /^issue-\d+-.+\.json$/.test(name))
+      .map(async (name) => {
+        try {
+          const record = JSON.parse(await readFile(join(dir, name), "utf8")) as RunRecord;
+          return typeof record.finishedAt === "string" && record.result ? [record] : [];
+        } catch {
+          return [];
+        }
+      }),
+  );
+  return records
+    .flat()
+    .sort((a, b) => b.finishedAt.localeCompare(a.finishedAt))
+    .slice(0, limit);
 }
 
 function stamp(iso: string): string {

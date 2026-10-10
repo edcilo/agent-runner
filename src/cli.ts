@@ -6,6 +6,7 @@ import { ConfigError } from "./config/config.js";
 import type { CloseResult } from "./orchestrator/close.js";
 import type { MaintenanceReport } from "./orchestrator/maintain.js";
 import type { RecoverResult } from "./orchestrator/recover.js";
+import type { StatusReport } from "./orchestrator/status.js";
 import type { RunResult } from "./orchestrator/run.js";
 import {
   closeCommand,
@@ -13,6 +14,7 @@ import {
   recoverCommand,
   runCommand,
   showCommand,
+  statusCommand,
   type RunCommandOptions,
 } from "./services.js";
 
@@ -22,6 +24,7 @@ export interface CliHandlers {
   close(options: { issue: number }): Promise<CloseResult>;
   recover(options: { issue: number }): Promise<RecoverResult>;
   maintain(options: { dryRun: boolean }): Promise<MaintenanceReport>;
+  status(): Promise<{ text: string; json: StatusReport }>;
 }
 
 interface ProgramOptions {
@@ -45,7 +48,7 @@ function parseIssueNumber(value: string): number {
 }
 
 export function createProgram({
-  handlers = { run: runCommand, show: showCommand, close: closeCommand, recover: recoverCommand, maintain: maintainCommand },
+  handlers = { run: runCommand, show: showCommand, close: closeCommand, recover: recoverCommand, maintain: maintainCommand, status: statusCommand },
   print = (line) => console.log(line),
   printError = (line) => console.error(line),
   setExitCode = (code) => {
@@ -123,6 +126,18 @@ export function createProgram({
     .action(
       guarded(async ({ issue }: { issue: number }) => {
         print(JSON.stringify(await handlers.recover({ issue }), null, 2));
+        return 0;
+      }),
+    );
+
+  program
+    .command("status")
+    .description("Vista rápida: issues por estado, sandboxes, últimas ejecuciones, uso de Max y tokens")
+    .option("--json", "imprime el reporte estructurado")
+    .action(
+      guarded(async ({ json }: { json?: boolean }) => {
+        const status = await handlers.status();
+        print(json ? JSON.stringify(status.json, null, 2) : status.text);
         return 0;
       }),
     );
