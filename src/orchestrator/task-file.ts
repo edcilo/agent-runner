@@ -1,6 +1,6 @@
 import type { Task, TaskSections } from "../github/task.js";
 
-const SECTION_TITLES: [keyof TaskSections, string][] = [
+export const SECTION_TITLES: [keyof TaskSections, string][] = [
   ["objective", "Objetivo"],
   ["context", "Contexto"],
   ["acceptanceCriteria", "Criterios de aceptación"],
