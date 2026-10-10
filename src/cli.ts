@@ -4,15 +4,24 @@ import { fileURLToPath } from "node:url";
 import { Command, CommanderError, InvalidArgumentError, Option } from "commander";
 import { ConfigError } from "./config/config.js";
 import type { CloseResult } from "./orchestrator/close.js";
+import type { MaintenanceReport } from "./orchestrator/maintain.js";
 import type { RecoverResult } from "./orchestrator/recover.js";
 import type { RunResult } from "./orchestrator/run.js";
-import { closeCommand, recoverCommand, runCommand, showCommand, type RunCommandOptions } from "./services.js";
+import {
+  closeCommand,
+  maintainCommand,
+  recoverCommand,
+  runCommand,
+  showCommand,
+  type RunCommandOptions,
+} from "./services.js";
 
 export interface CliHandlers {
   run(options: RunCommandOptions): Promise<RunResult>;
   show(options: { issue: number }): Promise<string>;
   close(options: { issue: number }): Promise<CloseResult>;
   recover(options: { issue: number }): Promise<RecoverResult>;
+  maintain(options: { dryRun: boolean }): Promise<MaintenanceReport>;
 }
 
 interface ProgramOptions {
@@ -36,7 +45,7 @@ function parseIssueNumber(value: string): number {
 }
 
 export function createProgram({
-  handlers = { run: runCommand, show: showCommand, close: closeCommand, recover: recoverCommand },
+  handlers = { run: runCommand, show: showCommand, close: closeCommand, recover: recoverCommand, maintain: maintainCommand },
   print = (line) => console.log(line),
   printError = (line) => console.error(line),
   setExitCode = (code) => {
@@ -114,6 +123,17 @@ export function createProgram({
     .action(
       guarded(async ({ issue }: { issue: number }) => {
         print(JSON.stringify(await handlers.recover({ issue }), null, 2));
+        return 0;
+      }),
+    );
+
+  program
+    .command("maintain")
+    .description("Mantenimiento: elimina sandboxes agent-issue-* huérfanos y logs/TASK.md viejos")
+    .option("--dry-run", "muestra qué haría, sin cambiar nada")
+    .action(
+      guarded(async ({ dryRun }: { dryRun?: boolean }) => {
+        print(JSON.stringify(await handlers.maintain({ dryRun: dryRun === true }), null, 2));
         return 0;
       }),
     );

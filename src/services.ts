@@ -10,6 +10,7 @@ import { createMainGuard } from "./github/main-guard.js";
 import { createPullRequestFinder } from "./github/pulls.js";
 import { createSimulatedAgent, type AgentRunner } from "./orchestrator/agent.js";
 import { cleanupClosedTask, type CloseResult } from "./orchestrator/close.js";
+import { createMaintenanceFs, maintain, type MaintenanceReport } from "./orchestrator/maintain.js";
 import { recoverTask, type RecoverResult } from "./orchestrator/recover.js";
 import { runTask, type RunDeps, type RunResult } from "./orchestrator/run.js";
 import { renderShow } from "./orchestrator/show.js";
@@ -138,6 +139,20 @@ export async function recoverCommand({ issue }: { issue: number }): Promise<Reco
       log: (message) => console.error(`[agent-runner] ${message}`),
     },
     issue,
+  );
+}
+
+export async function maintainCommand({ dryRun }: { dryRun: boolean }): Promise<MaintenanceReport> {
+  const config = loadConfig();
+  return maintain(
+    {
+      config,
+      sbx: createSbxClient(createCommandRunner()),
+      fs: createMaintenanceFs(),
+      now: () => Date.now(),
+      log: (message) => console.error(`[agent-runner] ${message}`),
+    },
+    { dryRun },
   );
 }
 

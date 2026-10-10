@@ -117,6 +117,7 @@ describe("loadConfig: agente real", () => {
       reposDir: "/home/me/.agent-runner/repos",
       logsDir: "/home/me/.agent-runner/logs",
       baseBranch: "main",
+      retentionDays: 30,
     });
   });
 
@@ -142,6 +143,7 @@ describe("loadConfig: agente real", () => {
       reposDir: "/data/repos",
       logsDir: "/data/logs",
       baseBranch: "develop",
+      retentionDays: 30,
       sandboxToken: "github_pat_x",
     });
   });

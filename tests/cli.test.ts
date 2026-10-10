@@ -11,6 +11,7 @@ function setup(handlers: Partial<CliHandlers> = {}) {
     show: vi.fn().mockResolvedValue("# Tarea"),
     close: vi.fn().mockResolvedValue({ outcome: "cleaned", removed: ["agent:review"] }),
     recover: vi.fn().mockResolvedValue({ outcome: "recovered", sandboxRemoved: true }),
+    maintain: vi.fn().mockResolvedValue({ dryRun: true, sandboxes: [], logs: [], workDirs: [], errors: [] }),
     ...handlers,
   };
   const program = createProgram({
@@ -153,6 +154,26 @@ describe("agent-runner recover", () => {
     expect(handlers.recover).toHaveBeenCalledWith({ issue: 6 });
     expect(output.join("\n")).toContain('"recovered"');
     expect(exitCodes).toEqual([0]);
+  });
+});
+
+describe("agent-runner maintain", () => {
+  it("pasa --dry-run e imprime el reporte", async () => {
+    const { parse, handlers, output, exitCodes } = setup();
+
+    await parse("maintain", "--dry-run");
+
+    expect(handlers.maintain).toHaveBeenCalledWith({ dryRun: true });
+    expect(output.join("\n")).toContain('"dryRun": true');
+    expect(exitCodes).toEqual([0]);
+  });
+
+  it("sin --dry-run aplica los cambios", async () => {
+    const { parse, handlers } = setup();
+
+    await parse("maintain");
+
+    expect(handlers.maintain).toHaveBeenCalledWith({ dryRun: false });
   });
 });
 
