@@ -6,6 +6,8 @@ El diseño completo está en [`docs/agent-workflow/flujo-de-trabajo.md`](docs/ag
 
 ## Cómo crear una tarea
 
+Paso a paso, con un ejemplo, consejos y qué hacer si algo falla: [**MANUAL.md**](MANUAL.md).
+
 1. Crea un issue con la plantilla **"Tarea para agente"**.
 2. Revisa que la descripción esté completa (puedes previsualizarla con `agent-runner show --issue <n>`).
 3. (Opcional) Elige el modelo con una etiqueta: `model:opus` (Claude Opus 5.5, por defecto) o `model:sonnet` (Claude Sonnet 5.5).
