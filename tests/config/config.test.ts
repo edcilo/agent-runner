@@ -119,6 +119,7 @@ describe("loadConfig: agente real", () => {
       baseBranch: "main",
       retentionDays: 30,
       readyExpiryHours: 24,
+      usageLimitMaxRetries: 3,
     });
   });
 
@@ -146,6 +147,7 @@ describe("loadConfig: agente real", () => {
       baseBranch: "develop",
       retentionDays: 30,
       readyExpiryHours: 24,
+      usageLimitMaxRetries: 3,
       sandboxToken: "github_pat_x",
     });
   });

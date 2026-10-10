@@ -1,6 +1,7 @@
 import type { Octokit } from "octokit";
 import { formatUsage, type AgentUsage } from "../sandbox/claude-output.js";
 import type { RepoRef } from "./issues.js";
+import { metaComment, type CommentMeta } from "./meta.js";
 import { AGENT_COMMENT_MARKER } from "./task.js";
 
 /** Dónde corre la ejecución; vacío fuera de GitHub Actions. */
@@ -63,8 +64,10 @@ export const commentTemplates = {
       progress,
       log,
       usage,
+      meta,
     }: {
       reason: string;
+      meta?: CommentMeta;
       hint?: string;
       prUrl?: string;
       branchUrl?: string;
@@ -80,7 +83,25 @@ export const commentTemplates = {
     if (progress) body += `\n\n**Último progreso del agente**\n\n${quote(progress)}`;
     if (log) body += `\n\n<details><summary>Log</summary>\n\n${codeBlock(tail(log))}\n\n</details>`;
     if (usage) body += `\n\n${usageLine(usage)}`;
-    return compose(run, body);
+    return compose(run, body, meta);
+  },
+
+  usageLimitRetry(run: RunContext, attempt: number, max: number): string {
+    return compose(
+      run,
+      `🔁 **Reintento automático tras el límite de uso de Claude** (intento ${attempt} de ${max}). ` +
+        "La tarjeta pasa a *Ready for agent*.",
+      { kind: "usage_limit_retry", attempt },
+    );
+  },
+
+  usageLimitExhausted(run: RunContext, max: number): string {
+    return compose(
+      run,
+      `⚠️ Se alcanzaron los ${max} reintentos automáticos tras el límite de uso de Claude. ` +
+        "Vuelve a poner `agent:ready` cuando quieras reintentar.",
+      { kind: "usage_limit_exhausted" },
+    );
   },
 
   /** `changes` describe qué cambió (p. ej. "título · Contexto · 1 comentario nuevo o editado"). */
@@ -118,8 +139,9 @@ export const commentTemplates = {
   },
 };
 
-function compose(run: RunContext, body: string): string {
-  return `${AGENT_COMMENT_MARKER}\n${body}\n\n<sub>${footer(run)}</sub>`;
+function compose(run: RunContext, body: string, meta?: CommentMeta): string {
+  const header = meta ? `${AGENT_COMMENT_MARKER}\n${metaComment(meta)}` : AGENT_COMMENT_MARKER;
+  return `${header}\n${body}\n\n<sub>${footer(run)}</sub>`;
 }
 
 function footer({ url, runner }: RunContext): string {

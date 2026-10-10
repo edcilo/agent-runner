@@ -357,3 +357,40 @@ describe("runTask: trabajo previo en TASK.md (Fase 4)", () => {
   });
 });
 
+describe("runTask: metadatos de usage_limit (Fase 5)", () => {
+  it("el comentario de fallo guarda retryAt desde rate_limit.resetsAt", async () => {
+    const { deps, github } = setup({
+      agent: agentReturning({
+        status: "failure",
+        kind: "usage_limit",
+        reason: "límite",
+        usage: {
+          models: [],
+          numTurns: 1,
+          durationMs: 1,
+          costUsd: 0,
+          inputTokens: 0,
+          outputTokens: 0,
+          cacheReadTokens: 0,
+          cacheCreationTokens: 0,
+          rateLimit: { resetsAt: 1791654600 },
+        },
+      }),
+    });
+
+    await runTask(deps, 7);
+
+    expect(github.state.comments[1]).toContain('"kind":"usage_limit","retryAt":1791654600000');
+  });
+
+  it("sin resetsAt guarda el metadato sin retryAt", async () => {
+    const { deps, github } = setup({
+      agent: agentReturning({ status: "failure", kind: "usage_limit", reason: "límite" }),
+    });
+
+    await runTask(deps, 7);
+
+    expect(github.state.comments[1]).toContain('<!-- agent-runner:meta {"kind":"usage_limit"} -->');
+  });
+});
+

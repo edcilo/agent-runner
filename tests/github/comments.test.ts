@@ -208,3 +208,28 @@ describe("commentTemplates.expiredRequeued", () => {
   });
 });
 
+describe("commentTemplates: metadatos y reintentos por límite de uso", () => {
+  it("failed incluye la línea de metadatos tras la marca", () => {
+    const body = t.failed(run, { reason: "límite", meta: { kind: "usage_limit", retryAt: 123 } });
+
+    expect(body.split("\n").slice(0, 2)).toEqual([
+      AGENT_COMMENT_MARKER,
+      '<!-- agent-runner:meta {"kind":"usage_limit","retryAt":123} -->',
+    ]);
+  });
+
+  it("usageLimitRetry indica el intento y lleva su metadato", () => {
+    const body = t.usageLimitRetry(run, 2, 3);
+
+    expect(body).toContain("intento 2 de 3");
+    expect(body).toContain('"kind":"usage_limit_retry","attempt":2');
+  });
+
+  it("usageLimitExhausted avisa y lleva su metadato", () => {
+    const body = t.usageLimitExhausted(run, 3);
+
+    expect(body).toContain("3 reintentos");
+    expect(body).toContain('"kind":"usage_limit_exhausted"');
+  });
+});
+

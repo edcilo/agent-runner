@@ -4,8 +4,8 @@ import { selectModel } from "./config/models.js";
 import { createBoard, createProjectGateway } from "./github/board.js";
 import { createBranchFinder } from "./github/branches.js";
 import { commentTemplates, createCommentGateway, runContextFromEnv } from "./github/comments.js";
-import { createIssueGateway, fetchTask } from "./github/issues.js";
-import { createLabelGateway } from "./github/labels.js";
+import { createIssueGateway, fetchTask, labelNames } from "./github/issues.js";
+import { applyAgentState, createLabelGateway } from "./github/labels.js";
 import { createMainGuard } from "./github/main-guard.js";
 import { createPullRequestFinder } from "./github/pulls.js";
 import { createSimulatedAgent, type AgentRunner } from "./orchestrator/agent.js";
@@ -165,6 +165,17 @@ export async function maintainCommand({ dryRun }: { dryRun: boolean }): Promise<
             issue,
             commentTemplates.expiredRequeued(recoverDeps.run, config.agent.readyExpiryHours),
           );
+        },
+        orchestratorComments: (issue) => recoverDeps.issues.listComments(issue),
+        async retryUsageLimit(issue, attempt, max) {
+          // El comentario va antes de la etiqueta, que dispara la nueva ejecución.
+          await recoverDeps.comments.createComment(issue, commentTemplates.usageLimitRetry(recoverDeps.run, attempt, max));
+          await recoverDeps.board.moveIssue(issue, "ready");
+          const current = labelNames(await recoverDeps.issues.getIssue(issue));
+          await applyAgentState(recoverDeps.labels, issue, current, "ready", labels);
+        },
+        async markUsageLimitExhausted(issue, max) {
+          await recoverDeps.comments.createComment(issue, commentTemplates.usageLimitExhausted(recoverDeps.run, max));
         },
       },
       now: () => Date.now(),

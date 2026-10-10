@@ -127,7 +127,13 @@ async function finish(
   await applyAgentState(deps.labels, issueNumber, labels, "failed", config.labels);
   await deps.board.moveIssue(issueNumber, "blocked");
   const { status: _status, ...failure } = result;
-  await deps.comments.createComment(issueNumber, commentTemplates.failed(deps.run, failure));
+  // Un límite de uso deja metadatos para que el mantenimiento reintente al reiniciarse (D6/D6').
+  const resetsAt = result.usage?.rateLimit?.resetsAt;
+  const meta =
+    result.kind === "usage_limit"
+      ? { meta: { kind: "usage_limit", ...(resetsAt ? { retryAt: resetsAt * 1000 } : {}) } }
+      : {};
+  await deps.comments.createComment(issueNumber, commentTemplates.failed(deps.run, { ...failure, ...meta }));
   return { outcome: "failed", kind: result.kind, reason: result.reason };
 }
 

@@ -2,7 +2,9 @@ import { readdir, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { Config } from "../config/config.js";
 import type { SbxClient } from "../sandbox/sbx.js";
+import type { RawComment } from "../github/issues.js";
 import type { RecoverResult } from "./recover.js";
+import { planUsageLimitRetry } from "./usage-limit.js";
 
 export interface FsEntry {
   name: string;
@@ -23,6 +25,11 @@ export interface MaintenanceGithub {
   recover(issue: number): Promise<RecoverResult>;
   /** Quita y vuelve a poner `agent:ready` (con el PAT, dispara un run nuevo) y lo comenta. */
   retrigger(issue: number): Promise<void>;
+  /** Comentarios del issue (el plan solo considera los del orquestador). */
+  orchestratorComments(issue: number): Promise<RawComment[]>;
+  /** Comenta el reintento y vuelve a poner `agent:ready` + Ready for agent. */
+  retryUsageLimit(issue: number, attempt: number, max: number): Promise<void>;
+  markUsageLimitExhausted(issue: number, max: number): Promise<void>;
 }
 
 export interface MaintainDeps {
@@ -47,6 +54,10 @@ export interface MaintenanceReport {
   recovered: number[];
   /** Issues con `agent:ready` expirado en la cola, vueltos a disparar. */
   retriggered: number[];
+  /** Issues reintentados tras un límite de uso. */
+  usageLimitRetries: number[];
+  /** Issues que agotaron los reintentos por límite de uso. */
+  usageLimitExhausted: number[];
   errors: string[];
 }
 
@@ -67,6 +78,8 @@ export async function maintain(deps: MaintainDeps, { dryRun }: { dryRun: boolean
     workDirs: [],
     recovered: [],
     retriggered: [],
+    usageLimitRetries: [],
+    usageLimitExhausted: [],
     errors: [],
   };
   const cutoff = deps.now() - deps.config.agent.retentionDays * DAY_MS;
@@ -101,7 +114,8 @@ export async function maintain(deps: MaintainDeps, { dryRun }: { dryRun: boolean
   deps.log(
     `${dryRun ? "[dry-run] " : ""}sandboxes: ${report.sandboxes.length} · logs: ${report.logs.length} · ` +
       `TASK.md: ${report.workDirs.length} · recuperadas: ${report.recovered.length} · ` +
-      `reintentadas: ${report.retriggered.length} · errores: ${report.errors.length}`,
+      `reintentadas: ${report.retriggered.length} · límite de uso: ${report.usageLimitRetries.length} ` +
+      `(agotadas ${report.usageLimitExhausted.length}) · errores: ${report.errors.length}`,
   );
   return report;
 }
@@ -143,6 +157,22 @@ async function maintainTasks(
       },
       report.retriggered,
     );
+  }
+
+  const max = agent.usageLimitMaxRetries;
+  for (const issue of await github.openIssuesWithLabel(labels.failed)) {
+    try {
+      const plan = planUsageLimitRetry(await github.orchestratorComments(issue), deps.now(), max);
+      if (plan.action === "retry") {
+        if (!dryRun) await github.retryUsageLimit(issue, plan.attempt, max);
+        report.usageLimitRetries.push(issue);
+      } else if (plan.action === "exhausted") {
+        if (!dryRun) await github.markUsageLimitExhausted(issue, max);
+        report.usageLimitExhausted.push(issue);
+      }
+    } catch (error) {
+      report.errors.push(`usage_limit #${issue}: ${(error as Error).message}`);
+    }
   }
 }
 

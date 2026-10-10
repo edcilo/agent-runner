@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { loadConfig } from "../../src/config/config.js";
+import { metaComment } from "../../src/github/meta.js";
 import { maintain, type MaintainDeps } from "../../src/orchestrator/maintain.js";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -35,16 +36,26 @@ function setup({
 
 function withGithub(
   deps: MaintainDeps,
-  { working = [] as number[], ready = [] as number[], labeledHoursAgo = {} as Record<number, number | undefined> } = {},
+  {
+    working = [] as number[],
+    ready = [] as number[],
+    failed = [] as number[],
+    labeledHoursAgo = {} as Record<number, number | undefined>,
+  } = {},
 ) {
   deps.github = {
-    openIssuesWithLabel: vi.fn(async (label: string) => (label === "agent:working" ? working : label === "agent:ready" ? ready : [])),
+    openIssuesWithLabel: vi.fn(async (label: string) =>
+      label === "agent:working" ? working : label === "agent:ready" ? ready : label === "agent:failed" ? failed : [],
+    ),
     lastLabeledAt: vi.fn(async (issue: number) => {
       const hours = labeledHoursAgo[issue];
       return hours === undefined ? undefined : NOW - hours * 60 * 60 * 1000;
     }),
     recover: vi.fn(async () => ({ outcome: "recovered" as const, sandboxRemoved: false })),
     retrigger: vi.fn(async () => {}),
+    orchestratorComments: vi.fn(async () => []),
+    retryUsageLimit: vi.fn(async () => {}),
+    markUsageLimitExhausted: vi.fn(async () => {}),
   };
   return deps.github;
 }
@@ -193,6 +204,58 @@ describe("maintain: tareas atascadas y expiradas", () => {
     const { deps } = setup({ sandboxes: [] });
 
     await expect(maintain(deps, { dryRun: false })).resolves.toMatchObject({ recovered: [], retriggered: [] });
+  });
+});
+
+describe("maintain: reintento tras usage_limit", () => {
+  const limitComment = (retryAt: number) => ({
+    user: { login: "edcilo" },
+    body: `<!-- agent-runner -->\n${metaComment({ kind: "usage_limit", retryAt })}\n❌`,
+    created_at: new Date(NOW - 2 * 60 * 60 * 1000).toISOString(),
+  });
+
+  it("reintenta un issue en agent:failed cuyo límite ya se reinició", async () => {
+    const { deps } = setup({ sandboxes: [] });
+    const github = withGithub(deps, { failed: [30] });
+    vi.mocked(github.orchestratorComments).mockResolvedValue([limitComment(NOW - 1000)]);
+
+    const report = await maintain(deps, { dryRun: false });
+
+    expect(report.usageLimitRetries).toEqual([30]);
+    expect(github.retryUsageLimit).toHaveBeenCalledWith(30, 1, 3);
+  });
+
+  it("no reintenta antes de retryAt", async () => {
+    const { deps } = setup({ sandboxes: [] });
+    const github = withGithub(deps, { failed: [30] });
+    vi.mocked(github.orchestratorComments).mockResolvedValue([limitComment(NOW + 60_000)]);
+
+    await expect(maintain(deps, { dryRun: false })).resolves.toMatchObject({ usageLimitRetries: [] });
+    expect(github.retryUsageLimit).not.toHaveBeenCalled();
+  });
+
+  it("al agotar los reintentos lo avisa una vez", async () => {
+    const { deps } = setup({ sandboxes: [] });
+    deps.config = loadConfig({ GH_TOKEN: "t", AGENT_USAGE_LIMIT_MAX_RETRIES: "1" });
+    const github = withGithub(deps, { failed: [30] });
+    vi.mocked(github.orchestratorComments).mockResolvedValue([
+      { user: { login: "edcilo" }, body: `<!-- agent-runner -->\n${metaComment({ kind: "usage_limit_retry", attempt: 1 })}`, created_at: new Date(NOW - 3 * 3600_000).toISOString() },
+      limitComment(NOW - 1000),
+    ]);
+
+    const report = await maintain(deps, { dryRun: false });
+
+    expect(report.usageLimitExhausted).toEqual([30]);
+    expect(github.markUsageLimitExhausted).toHaveBeenCalledWith(30, 1);
+  });
+
+  it("dry-run no reintenta", async () => {
+    const { deps } = setup({ sandboxes: [] });
+    const github = withGithub(deps, { failed: [30] });
+    vi.mocked(github.orchestratorComments).mockResolvedValue([limitComment(NOW - 1000)]);
+
+    await expect(maintain(deps, { dryRun: true })).resolves.toMatchObject({ usageLimitRetries: [30] });
+    expect(github.retryUsageLimit).not.toHaveBeenCalled();
   });
 });
 
