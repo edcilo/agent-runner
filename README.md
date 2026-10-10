@@ -15,6 +15,8 @@ El diseño completo está en [`docs/agent-workflow/flujo-de-trabajo.md`](docs/ag
 
 Si algo falla, la tarjeta pasa a *Blocked* y el comentario del issue explica el **motivo**, **qué hacer** y enlaza la **rama** y el **PR** si el agente los alcanzó a dejar. Para reintentar, vuelve a poner `agent:ready`: el agente retoma la rama existente.
 
+**¿Cambió la tarea mientras el agente trabajaba?** Puedes editar el título o la descripción, o agregar un comentario con instrucciones, aunque el agente esté trabajando. Al terminar, el orquestador compara la tarea con la que recibió el agente y, si cambió, **la reencola sola**: comenta qué cambió y una segunda pasada actualiza **la misma rama y el mismo PR** sin rehacer lo que ya cumple. Excepción: tras un push del agente a `main` o un límite de uso de Claude no se reencola; el comentario avisa que los cambios quedan pendientes.
+
 ### Ciclo de vida
 
 | Etiqueta | Columna | Significado |
@@ -24,7 +26,7 @@ Si algo falla, la tarjeta pasa a *Blocked* y el comentario del issue explica el 
 | `agent:working` | In progress | El agente está trabajando |
 | `agent:review` | In review | Terminó; revisa el PR |
 | `agent:failed` | Blocked | Falló, faltan secciones, el PR quedó en borrador o se interrumpió; ver el comentario en el issue |
-| `agent:changed` | — | El issue se editó durante la ejecución; se reencola al terminar |
+| `agent:changed` | — | (Opcional, manual) Fuerza el reencolado al terminar la ejecución actual. Los cambios en la tarea se detectan solos |
 
 ## Orquestador `agent-runner`
 
@@ -149,6 +151,7 @@ src/
     main-guard.ts        # capa 3: commits del agente en main
   orchestrator/
     run.ts               # máquina de estados de una ejecución
+    changes.ts           # detecta cambios en la tarea durante la ejecución
     close.ts             # limpieza al cerrar un issue
     recover.ts           # recuperación de una ejecución interrumpida
     task-file.ts         # genera TASK.md
