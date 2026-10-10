@@ -7,7 +7,7 @@ import type { Task } from "../github/task.js";
 import { FAILURE_HINTS, type FailureKind } from "../sandbox/failures.js";
 import type { AgentResult, AgentRunner } from "./agent.js";
 import { describeChanges, detectTaskChanges } from "./changes.js";
-import { renderTaskFile } from "./task-file.js";
+import { renderTaskFile, type PreviousWork } from "./task-file.js";
 import type { Workspace } from "./workspace.js";
 
 export interface RunDeps {
@@ -20,6 +20,8 @@ export interface RunDeps {
   workspace: Workspace;
   run: RunContext;
   log: (message: string) => void;
+  /** Rama y PR de una ejecución anterior (solo con el agente real); se agregan a TASK.md. */
+  previousWork?: (issueNumber: number) => Promise<PreviousWork>;
 }
 
 export type SkipReason = "closed" | "not-ready" | "author-not-allowed" | "sender-not-allowed";
@@ -59,7 +61,8 @@ export async function runTask(
 
   let agentResult: AgentResult;
   try {
-    const taskFile = await deps.workspace.writeTaskFile(issueNumber, renderTaskFile(task, config.allowlist));
+    const previous = await lookupPreviousWork(deps, issueNumber);
+    const taskFile = await deps.workspace.writeTaskFile(issueNumber, renderTaskFile(task, config.allowlist, previous));
     log(`#${issueNumber}: TASK.md en ${taskFile}`);
     agentResult = await runAgent(deps.agent, task, taskFile);
   } catch (error) {
@@ -76,6 +79,17 @@ export async function runTask(
   log(`#${issueNumber}: ${result.outcome}`);
 
   return (await requeueIfChanged(deps, task, agentResult)) ? { ...result, requeued: true } : result;
+}
+
+/** Un fallo al consultar el trabajo previo no bloquea la tarea: se sigue sin esa sección. */
+async function lookupPreviousWork(deps: RunDeps, issueNumber: number): Promise<PreviousWork> {
+  if (!deps.previousWork) return {};
+  try {
+    return await deps.previousWork(issueNumber);
+  } catch (error) {
+    deps.log(`#${issueNumber}: no se pudo consultar el trabajo previo: ${errorMessage(error)}`);
+    return {};
+  }
 }
 
 function validate(task: Task, config: Config, sender: string | undefined): SkipReason | undefined {

@@ -335,3 +335,25 @@ describe("runTask: detección automática de cambios (Fase 4)", () => {
   );
 });
 
+describe("runTask: trabajo previo en TASK.md (Fase 4)", () => {
+  it("si existe trabajo previo, TASK.md incluye la sección de reejecución", async () => {
+    const { deps, workspace } = setup();
+    deps.previousWork = vi.fn(async () => ({ branchUrl: "https://github.com/x/y/tree/agent/issue-7" }));
+
+    await runTask(deps, 7);
+
+    expect(deps.previousWork).toHaveBeenCalledWith(7);
+    expect(workspace.writeTaskFile).toHaveBeenCalledWith(7, expect.stringContaining("## Reejecución"));
+  });
+
+  it("si la consulta de trabajo previo falla, sigue sin la sección", async () => {
+    const { deps, workspace } = setup();
+    deps.previousWork = vi.fn(async () => {
+      throw new Error("API caída");
+    });
+
+    await expect(runTask(deps, 7)).resolves.toMatchObject({ outcome: "succeeded" });
+    expect(workspace.writeTaskFile).toHaveBeenCalledWith(7, expect.not.stringContaining("## Reejecución"));
+  });
+});
+

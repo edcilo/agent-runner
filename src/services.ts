@@ -15,7 +15,7 @@ import { runTask, type RunDeps, type RunResult } from "./orchestrator/run.js";
 import { renderShow } from "./orchestrator/show.js";
 import { createWorkspace } from "./orchestrator/workspace.js";
 import { createSandboxAgent } from "./sandbox/agent-runner.js";
-import { AGENT_GIT_IDENTITY } from "./sandbox/prompts.js";
+import { AGENT_GIT_IDENTITY, agentBranch } from "./sandbox/prompts.js";
 import { createMirrorDeps, syncMirror } from "./sandbox/mirror.js";
 import { createRunLog } from "./sandbox/run-log.js";
 import { createSbxClient } from "./sandbox/sbx.js";
@@ -52,6 +52,17 @@ export function createRunDeps(
     workspace: createWorkspace(config.workDir),
     run: runContextFromEnv(env),
     log,
+    ...(simulate ? {} : { previousWork: createPreviousWorkLookup(octokit, repo) }),
+  };
+}
+
+function createPreviousWorkLookup(octokit: Octokit, repo: { owner: string; repo: string }) {
+  const branches = createBranchFinder(octokit, repo);
+  const pulls = createPullRequestFinder(octokit, repo);
+  return async (issueNumber: number) => {
+    const branch = agentBranch(issueNumber);
+    const [found, pr] = await Promise.all([branches.find(branch), pulls.findOpen(branch)]);
+    return { ...(found ? { branchUrl: found.url } : {}), ...(pr ? { prUrl: pr.url } : {}) };
   };
 }
 

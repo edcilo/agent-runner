@@ -54,3 +54,31 @@ describe("renderTaskFile", () => {
     expect(renderTaskFile({ ...task, comments: [] }, ["edcilo"])).not.toContain("## Comentarios");
   });
 });
+
+describe("renderTaskFile: reejecución", () => {
+  it("sin trabajo previo no agrega la sección", () => {
+    expect(renderTaskFile(task, ["edcilo"])).not.toContain("## Reejecución");
+    expect(renderTaskFile(task, ["edcilo"], {})).not.toContain("## Reejecución");
+  });
+
+  it("con rama y PR agrega la sección al final, con ambos enlaces e instrucciones", () => {
+    const content = renderTaskFile(task, ["edcilo"], {
+      branchUrl: "https://github.com/x/y/tree/agent/issue-12",
+      prUrl: "https://github.com/x/y/pull/13",
+    });
+
+    expect(content).toMatch(/## Comentarios[\s\S]*## Reejecución/);
+    expect(content).toContain("- Rama: https://github.com/x/y/tree/agent/issue-12");
+    expect(content).toContain("- Pull request: https://github.com/x/y/pull/13");
+    expect(content).toContain("no rehagas lo que ya cumple");
+    expect(content).toContain("actualiza su descripción");
+  });
+
+  it("con solo la rama, omite la línea del PR", () => {
+    const content = renderTaskFile(task, ["edcilo"], { branchUrl: "https://github.com/x/y/tree/agent/issue-12" });
+
+    expect(content).toContain("## Reejecución");
+    expect(content).not.toContain("Pull request:");
+  });
+});
+
