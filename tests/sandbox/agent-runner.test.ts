@@ -2,12 +2,17 @@ import { describe, expect, it, vi } from "vitest";
 import type { BranchCommit } from "../../src/github/main-guard.js";
 import type { Task } from "../../src/github/task.js";
 import { createSandboxAgent, type SandboxAgentDeps, type SandboxAgentOptions } from "../../src/sandbox/agent-runner.js";
+import { buildReleaseCommand, buildResetCommand, DISK_FULL_EXIT, type SandboxMeta } from "../../src/sandbox/lifecycle.js";
 import type { SbxClient } from "../../src/sandbox/sbx.js";
 import type { CommandResult } from "../../src/system/command.js";
 
 const task = { number: 12, labels: [] } as unknown as Task;
 const WORKSPACE = "/repos/docker-sandbox-test";
 const NAME = "agent-docker-sandbox-test";
+const NOW = Date.parse("2026-10-15T12:00:00Z");
+const DAY = 24 * 60 * 60 * 1000;
+const RESET_SCRIPT = buildResetCommand(WORKSPACE, "main")[2];
+const RELEASE_SCRIPT = buildReleaseCommand()[2];
 
 const okOutput = JSON.stringify({
   type: "result",
@@ -29,6 +34,7 @@ const options: SandboxAgentOptions = {
   timeoutMs: 45 * 60_000,
   keepSandbox: false,
   sandboxName: NAME,
+  maxAgeDays: 7,
   sandboxToken: "github_pat_agente",
 };
 
@@ -43,6 +49,8 @@ function setup(
     pr?: unknown;
     mainCommits?: BranchCommit[];
     branchExists?: boolean;
+    meta?: SandboxMeta;
+    reset?: Partial<CommandResult>;
   } = {},
 ) {
   const calls: string[] = [];
@@ -55,12 +63,17 @@ function setup(
     copyIn: vi.fn(async (_n: string, _l: string, remote: string) => void calls.push(`copy ${remote}`)),
     exec: vi.fn(async (_name: string, args: string[], opts?: { onStdout?: (chunk: string) => void }) => {
       if (args[0] === "git") return calls.push(`git ${args.slice(1).join(" ")}`), result({});
+      if (args[2] === RESET_SCRIPT) return calls.push("reset"), result(overrides.reset ?? {});
+      if (args[2] === RELEASE_SCRIPT) return calls.push("release"), result({});
       calls.push("claude");
       const out = result({ stdout: okOutput, ...overrides.claude });
       opts?.onStdout?.(out.stdout);
       return out;
     }),
     remove: vi.fn(async (name: string) => void calls.push(`remove ${name}`)),
+    stop: vi.fn(async (name: string) => void calls.push(`stop ${name}`)),
+    removeSecret: vi.fn(async (name: string) => void calls.push(`secret-rm ${name}`)),
+    listDetailed: vi.fn(async () => []),
   };
   const deps: SandboxAgentDeps = {
     sbx,
@@ -81,13 +94,19 @@ function setup(
         overrides.branchExists ? { name, url: `https://github.com/edcilo/docker-sandbox-test/tree/${name}` } : undefined,
       ),
     },
+    sandboxState: {
+      read: vi.fn(async () => overrides.meta),
+      write: vi.fn(async () => {}),
+      remove: vi.fn(async () => {}),
+    },
+    now: () => NOW,
     log: () => {},
   };
   return { deps, sbx, calls, events };
 }
 
 describe("createSandboxAgent", () => {
-  it("camino feliz: prepara, ejecuta Claude, encuentra el PR y elimina el sandbox", async () => {
+  it("camino feliz: crea el sandbox, ejecuta Claude, encuentra el PR y lo detiene sin borrarlo", async () => {
     const { deps, sbx, calls } = setup();
 
     const outcome = await createSandboxAgent(deps, options).run({ task, taskFile: "/work/issue-12/TASK.md" });
@@ -103,9 +122,13 @@ describe("createSandboxAgent", () => {
       "copy /home/agent/task/TASK.md",
       "claude",
       "mainGuard",
-      `remove ${NAME}`,
+      "release",
+      `secret-rm ${NAME}`,
+      `stop ${NAME}`,
     ]);
-    expect(sbx.create).toHaveBeenCalledWith(NAME, WORKSPACE);
+    expect(sbx.create).toHaveBeenCalledWith(NAME, WORKSPACE, undefined);
+    expect(deps.sandboxState.write).toHaveBeenCalledWith({ createdAt: new Date(NOW).toISOString() });
+    expect(sbx.remove).not.toHaveBeenCalled();
     expect(sbx.setGitHubToken).toHaveBeenCalledWith(NAME, "github_pat_agente");
     expect(sbx.copyIn).toHaveBeenCalledWith(NAME, "/work/issue-12/TASK.md", "/home/agent/task/TASK.md");
     expect(outcome).toEqual({
@@ -140,12 +163,73 @@ describe("createSandboxAgent", () => {
     expect(deps.pulls.findOpen).toHaveBeenCalledWith("agent/issue-12");
   });
 
-  it("elimina un sandbox huérfano con el mismo nombre antes de crear", async () => {
-    const { deps, calls } = setup({ existing: [NAME] });
+  describe("reutilización del sandbox", () => {
+    const fresh = { createdAt: new Date(NOW - DAY).toISOString() };
 
-    await createSandboxAgent(deps, options).run({ task, taskFile: "t" });
+    it("reutiliza un sandbox reciente: no lo crea y lo reinicia antes de copiar la tarea", async () => {
+      const { deps, sbx, calls } = setup({ existing: [NAME], meta: fresh });
 
-    expect(calls.slice(2, 5)).toEqual(["list", `remove ${NAME}`, `create ${NAME}`]);
+      await createSandboxAgent(deps, options).run({ task, taskFile: "t" });
+
+      expect(sbx.create).not.toHaveBeenCalled();
+      expect(sbx.remove).not.toHaveBeenCalled();
+      expect(calls.slice(2, 8)).toEqual([
+        "list",
+        `token ${NAME}`,
+        "git config --global user.name agent-runner",
+        "git config --global user.email agent-runner@users.noreply.github.com",
+        "reset",
+        "copy /home/agent/task/TASK.md",
+      ]);
+      const [, args] = vi.mocked(sbx.exec).mock.calls.find(([, a]) => a[2] === RESET_SCRIPT)!;
+      expect(args).toEqual(buildResetCommand(WORKSPACE, "main"));
+    });
+
+    it("recrea un sandbox viejo", async () => {
+      const { deps, calls } = setup({ existing: [NAME], meta: { createdAt: new Date(NOW - 9 * DAY).toISOString() } });
+
+      await createSandboxAgent(deps, options).run({ task, taskFile: "t" });
+
+      expect(calls.slice(2, 5)).toEqual(["list", `remove ${NAME}`, `create ${NAME}`]);
+      expect(calls).not.toContain("reset");
+    });
+
+    it("recrea un sandbox sin metadatos", async () => {
+      const { deps, calls } = setup({ existing: [NAME] });
+
+      await createSandboxAgent(deps, options).run({ task, taskFile: "t" });
+
+      expect(calls.slice(2, 5)).toEqual(["list", `remove ${NAME}`, `create ${NAME}`]);
+    });
+
+    it("recrea el sandbox si cambió la plantilla, y la guarda en los metadatos", async () => {
+      const { deps, sbx, calls } = setup({ existing: [NAME], meta: fresh });
+
+      await createSandboxAgent(deps, { ...options, template: "agent-node" }).run({ task, taskFile: "t" });
+
+      expect(calls.slice(2, 5)).toEqual(["list", `remove ${NAME}`, `create ${NAME}`]);
+      expect(sbx.create).toHaveBeenCalledWith(NAME, WORKSPACE, "agent-node");
+      expect(deps.sandboxState.write).toHaveBeenCalledWith({ createdAt: new Date(NOW).toISOString(), template: "agent-node" });
+    });
+
+    it.each([
+      ["el reinicio falla", { exitCode: 1, stderr: "fatal: couldn't find remote ref" }],
+      ["el disco está casi lleno", { exitCode: DISK_FULL_EXIT, stderr: "disco al 91%" }],
+    ])("si %s, lo recrea y vuelve a prepararlo", async (_caso, reset) => {
+      const { deps, calls } = setup({ existing: [NAME], meta: fresh, reset });
+
+      await createSandboxAgent(deps, options).run({ task, taskFile: "t" });
+
+      expect(calls.slice(6, 12)).toEqual([
+        "reset",
+        `remove ${NAME}`,
+        `create ${NAME}`,
+        `token ${NAME}`,
+        "git config --global user.name agent-runner",
+        "git config --global user.email agent-runner@users.noreply.github.com",
+      ]);
+      expect(calls).toContain("claude");
+    });
   });
 
   it("un PR en borrador es un fallo de verificación, con el enlace al PR", async () => {
@@ -184,7 +268,7 @@ describe("createSandboxAgent", () => {
       reason: expect.stringContaining("45 min"),
       hint: expect.stringContaining("agent.timeoutMinutes"),
     });
-    expect(calls.at(-1)).toBe(`remove ${NAME}`);
+    expect(calls.at(-1)).toBe(`stop ${NAME}`);
   });
 
   it("falla si la salida de Claude no es válida, con stderr en el log", async () => {
@@ -232,12 +316,12 @@ describe("createSandboxAgent", () => {
     });
   });
 
-  it("elimina el sandbox aunque falle la preparación, y propaga el error", async () => {
+  it("detiene el sandbox y borra el token aunque falle la preparación, y propaga el error", async () => {
     const { deps, sbx, calls } = setup();
     vi.mocked(sbx.setGitHubToken).mockRejectedValue(new Error("secret falló"));
 
     await expect(createSandboxAgent(deps, options).run({ task, taskFile: "t" })).rejects.toThrow("secret falló");
-    expect(calls.at(-1)).toBe(`remove ${NAME}`);
+    expect(calls.slice(-2)).toEqual([`secret-rm ${NAME}`, `stop ${NAME}`]);
   });
 
   it("falla antes de crear nada si sbx no está listo", async () => {
@@ -254,12 +338,13 @@ describe("createSandboxAgent", () => {
 
     await createSandboxAgent(deps, { ...options, keepSandbox: true }).run({ task, taskFile: "t" });
 
+    expect(sbx.stop).not.toHaveBeenCalled();
     expect(sbx.remove).not.toHaveBeenCalled();
   });
 
-  it("un error al eliminar el sandbox no oculta el resultado", async () => {
+  it("un error al detener el sandbox no oculta el resultado", async () => {
     const { deps, sbx } = setup();
-    vi.mocked(sbx.remove).mockRejectedValue(new Error("daemon caído"));
+    vi.mocked(sbx.stop).mockRejectedValue(new Error("daemon caído"));
 
     await expect(createSandboxAgent(deps, options).run({ task, taskFile: "t" })).resolves.toMatchObject({
       status: "success",
@@ -306,12 +391,12 @@ describe("createSandboxAgent", () => {
       });
     });
 
-    it("si no se puede verificar main, falla y elimina el sandbox", async () => {
+    it("si no se puede verificar main, falla y detiene el sandbox", async () => {
       const { deps, calls } = setup();
       vi.mocked(deps.mainGuard.check).mockRejectedValue(new Error("API caída"));
 
       await expect(createSandboxAgent(deps, options).run({ task, taskFile: "t" })).rejects.toThrow(/API caída/);
-      expect(calls.at(-1)).toBe(`remove ${NAME}`);
+      expect(calls.at(-1)).toBe(`stop ${NAME}`);
     });
   });
 

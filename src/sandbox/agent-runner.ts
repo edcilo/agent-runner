@@ -6,6 +6,7 @@ import type { AgentResult, AgentRunner } from "../orchestrator/agent.js";
 import type { CommandResult } from "../system/command.js";
 import { extractProgress, parseClaudeOutput, type AgentUsage } from "./claude-output.js";
 import { classifyClaudeFailure, FAILURE_HINTS } from "./failures.js";
+import { buildReleaseCommand, buildResetCommand, recreateReason, type SandboxState } from "./lifecycle.js";
 import type { Mirror } from "./mirror.js";
 import { AGENT_GIT_IDENTITY, agentBranch, buildClaudeCommand, type PromptContext } from "./prompts.js";
 import type { RunLog, RunRecord } from "./run-log.js";
@@ -19,8 +20,12 @@ export interface SandboxAgentOptions {
   timeoutMs: number;
   /** Conserva el sandbox al terminar, para depurar. */
   keepSandbox: boolean;
-  /** Sandbox del repositorio (`agent-<slug>`). */
+  /** Sandbox del repositorio (`agent-<slug>`); se reutiliza entre tareas. */
   sandboxName: string;
+  /** Días tras los que el sandbox se recrea en lugar de reutilizarse. */
+  maxAgeDays: number;
+  /** Plantilla propia de sbx (`sandbox.template`); sin ella, la imagen estándar. */
+  template?: string | undefined;
   /** Token fine-grained del agente; se inyecta por el proxy de sbx, limitado al sandbox. */
   sandboxToken: string;
 }
@@ -36,11 +41,15 @@ export interface SandboxAgentDeps {
   branches: Pick<BranchFinder, "find">;
   /** Log completo de cada ejecución (salida de Claude sin recortar). */
   runLog: RunLog;
+  /** Metadatos del sandbox del repositorio (fecha de creación y plantilla). */
+  sandboxState: SandboxState;
+  now(): number;
   log(message: string): void;
 }
 
 /** Ruta de TASK.md dentro del sandbox: fuera del repositorio, para que no acabe en un commit. */
 const REMOTE_TASK_FILE = "/home/agent/task/TASK.md";
+const RESET_TIMEOUT_MS = 5 * 60_000;
 
 /** Agente real: Claude Code en un Docker Sandbox (clone mode) que entrega un PR. */
 export function createSandboxAgent(deps: SandboxAgentDeps, options: SandboxAgentOptions): AgentRunner {
@@ -53,10 +62,6 @@ export function createSandboxAgent(deps: SandboxAgentDeps, options: SandboxAgent
       log(`#${task.number}: copia espejo en ${mirror.headSha.slice(0, 7)}`);
 
       const name = options.sandboxName;
-      if ((await sbx.list()).includes(name)) {
-        log(`#${task.number}: se elimina un sandbox huérfano (${name})`);
-        await sbx.remove(name);
-      }
 
       const ctx: PromptContext = {
         owner: options.owner,
@@ -69,9 +74,7 @@ export function createSandboxAgent(deps: SandboxAgentDeps, options: SandboxAgent
       const model = deps.modelFor(task);
 
       try {
-        await sbx.create(name, mirror.path);
-        await sbx.setGitHubToken(name, options.sandboxToken);
-        await configureGitIdentity(sbx, name);
+        await prepareSandbox(deps, options, { name, workspace: mirror.path, issue: task.number });
         await sbx.copyIn(name, taskFile, REMOTE_TASK_FILE);
 
         log(`#${task.number}: agente en ejecución (${model})`);
@@ -124,16 +127,70 @@ export function createSandboxAgent(deps: SandboxAgentDeps, options: SandboxAgent
         return result;
       } finally {
         if (options.keepSandbox) {
-          log(`#${task.number}: sandbox conservado (${name})`);
+          log(`#${task.number}: sandbox conservado en ejecución (${name})`);
         } else {
-          // Un fallo al limpiar no debe ocultar el resultado; el huérfano se elimina en la próxima ejecución.
-          await sbx.remove(name).catch((error: unknown) =>
-            log(`#${task.number}: no se pudo eliminar ${name}: ${(error as Error).message}`),
-          );
+          await releaseSandbox(sbx, name, (message) => log(`#${task.number}: ${message}`));
         }
       }
     },
   };
+}
+
+/**
+ * Deja listo el sandbox del repositorio: lo reutiliza (reiniciado) si es reciente y con la misma
+ * plantilla; si no, o si el reinicio falla, lo crea de nuevo. Siempre registra el token y la identidad.
+ */
+async function prepareSandbox(
+  deps: SandboxAgentDeps,
+  options: SandboxAgentOptions,
+  { name, workspace, issue }: { name: string; workspace: string; issue: number },
+): Promise<void> {
+  const { sbx, sandboxState, log } = deps;
+  const create = async () => {
+    await sbx.create(name, workspace, options.template);
+    await sandboxState.write({
+      createdAt: new Date(deps.now()).toISOString(),
+      ...(options.template ? { template: options.template } : {}),
+    });
+    await sbx.setGitHubToken(name, options.sandboxToken);
+    await configureGitIdentity(sbx, name);
+  };
+
+  if (!(await sbx.list()).includes(name)) {
+    await create();
+    return;
+  }
+  const reason = recreateReason(await sandboxState.read(), {
+    now: deps.now(),
+    maxAgeDays: options.maxAgeDays,
+    template: options.template,
+  });
+  if (reason) {
+    log(`#${issue}: se recrea ${name}: ${reason}`);
+    await sbx.remove(name);
+    await create();
+    return;
+  }
+
+  // El token va antes del reinicio: `git fetch` de origin (GitHub) lo necesita.
+  await sbx.setGitHubToken(name, options.sandboxToken);
+  await configureGitIdentity(sbx, name);
+  const reset = await sbx.exec(name, buildResetCommand(workspace, options.base), { timeoutMs: RESET_TIMEOUT_MS });
+  if (reset.exitCode !== 0) {
+    log(`#${issue}: se recrea ${name}: el reinicio falló (${reset.exitCode}): ${reset.stderr.trim().slice(0, 300)}`);
+    await sbx.remove(name);
+    await create();
+    return;
+  }
+  log(`#${issue}: se reutiliza ${name}`);
+}
+
+/** Al terminar: sin contenedores, sin token y detenido (conserva archivos e imágenes). */
+async function releaseSandbox(sbx: SbxClient, name: string, log: (message: string) => void): Promise<void> {
+  // Un fallo al liberar no debe ocultar el resultado; el mantenimiento lo vuelve a intentar.
+  await sbx.exec(name, buildReleaseCommand(), { timeoutMs: 60_000 }).catch(() => undefined);
+  await sbx.removeSecret(name);
+  await sbx.stop(name).catch((error: unknown) => log(`no se pudo detener ${name}: ${(error as Error).message}`));
 }
 
 async function configureGitIdentity(sbx: SbxClient, name: string): Promise<void> {

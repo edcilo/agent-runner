@@ -33,6 +33,10 @@ export interface MacConfig {
     sandboxName: string;
     /** Copia espejo del repositorio que se monta en el sandbox. */
     mirrorDir: string;
+    /** Metadatos del sandbox (fecha de creación y plantilla). */
+    sandboxStateFile: string;
+    /** Días tras los que el sandbox se recrea en lugar de reutilizarse. */
+    sandboxMaxAgeDays: number;
     logsDir: string;
     /** Días que se conservan logs y TASK.md (mantenimiento). */
     retentionDays: number;
@@ -101,6 +105,7 @@ const envSchema = z.object({
     .default("false")
     .transform((value) => value === "1" || value.toLowerCase() === "true"),
   AGENT_RETENTION_DAYS: positiveInt("30"),
+  AGENT_SANDBOX_MAX_AGE_DAYS: positiveInt("7"),
   AGENT_READY_EXPIRY_HOURS: positiveNumber("24"),
   AGENT_USAGE_LIMIT_MAX_RETRIES: positiveInt("3"),
   AGENT_TOKEN_EXPIRY_WARN_DAYS: positiveInt("14"),
@@ -127,6 +132,8 @@ export function loadMacConfig(env: Record<string, string | undefined> = process.
       keepSandbox: parsed.AGENT_KEEP_SANDBOX,
       sandboxName: repoSandboxName(owner, repo),
       mirrorDir: paths.mirror,
+      sandboxStateFile: paths.sandboxState,
+      sandboxMaxAgeDays: parsed.AGENT_SANDBOX_MAX_AGE_DAYS,
       logsDir: paths.logs,
       retentionDays: parsed.AGENT_RETENTION_DAYS,
       readyExpiryHours: parsed.AGENT_READY_EXPIRY_HOURS,

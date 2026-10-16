@@ -46,11 +46,13 @@ CLI en TypeScript que invoca el workflow [`agent-run.yml`](.github/workflows/age
 ### Cómo trabaja el agente
 
 1. Sincroniza una **copia espejo** del repositorio en `~/.agent-runner/<owner>/<repo>/repo` (HTTPS, idéntica a `origin/main`).
-2. Crea el **Docker Sandbox** del repositorio, `agent-<repo>`, en *clone mode* (`sbx create --clone`): el agente trabaja en un clon privado; la copia espejo se monta solo lectura.
+2. Prepara el **Docker Sandbox** del repositorio, `agent-<repo>`, en *clone mode* (`sbx create --clone`): el agente trabaja en un clon privado; la copia espejo se monta solo lectura. El sandbox **se reutiliza** entre tareas, y conserva lo ignorado por git (`node_modules`) y las imágenes de su Docker:
+   - si ya existe, se **reinicia**: rama base idéntica a `origin`, sin cambios, ramas, hooks ni contenedores de la tarea anterior, y sin el historial ni la memoria de Claude;
+   - se **recrea** si no tiene metadatos, pasa de `AGENT_SANDBOX_MAX_AGE_DAYS`, cambió `sandbox.template`, el reinicio falla o su disco pasa del 85 %.
 3. Registra el **token del agente** solo para ese sandbox (`sbx secret set github --sandbox …`); el proxy de `sbx` lo inyecta y el agente no puede leerlo. La credencial de Claude (suscripción) también la inyecta `sbx`.
 4. Copia `TASK.md` a `/home/agent/task/` y ejecuta **Claude Code** sin interacción (`claude -p` con las reglas del agente, modelo, límite de turnos y timeout). La salida es `stream-json`: cada evento se guarda en el log **a medida que llega**.
 5. El agente trabaja en `agent/issue-<n>`, verifica, hace commits como `agent-runner`, hace push y abre o actualiza el PR.
-6. El orquestador busca el PR, verifica que el agente **no haya escrito en `main`** (capa 3), comenta el resultado, guarda el **log completo** y el **log de eventos** en `~/.agent-runner/<owner>/<repo>/logs/` y **elimina el sandbox** siempre.
+6. El orquestador busca el PR, verifica que el agente **no haya escrito en `main`** (capa 3), comenta el resultado, guarda el **log completo** y el **log de eventos** en `~/.agent-runner/<owner>/<repo>/logs/` y **libera el sandbox** siempre: elimina los contenedores, borra el token y lo detiene (`sbx stop`), conservando su disco.
 
 ### Tipos de fallo
 
@@ -108,6 +110,13 @@ agent-runner maintain [--dry-run]
 
 # Estado: issues por etiqueta, sandboxes, últimas ejecuciones, uso de Max y vencimiento de tokens
 agent-runner status [--json]
+
+# Sandbox reutilizable: lo elimina (la próxima tarea lo crea de nuevo). Se niega si hay una
+# tarea en agent:working, salvo con --force
+agent-runner sandbox reset [--repo owner/name] [--force]
+
+# Sandboxes del agente con su repositorio y antigüedad (no necesita token)
+agent-runner sandbox ls
 ```
 
 Los mensajes de progreso van a stderr (`[agent-runner] …`) y el resultado (JSON) a stdout.
@@ -144,6 +153,7 @@ Versionada con el código. El orquestador la lee **siempre desde la rama por def
 | `AGENT_MAX_TURNS` | No | `150` |
 | `AGENT_KEEP_SANDBOX` | No | `false` (`1` conserva el sandbox para depurar) |
 | `AGENT_RETENTION_DAYS` | No | `30` (logs y `TASK.md` más viejos se borran en el mantenimiento) |
+| `AGENT_SANDBOX_MAX_AGE_DAYS` | No | `7` (días tras los que el sandbox reutilizable se recrea) |
 | `AGENT_READY_EXPIRY_HOURS` | No | `24` (acepta decimales; `agent:ready` más viejo se vuelve a disparar) |
 | `AGENT_USAGE_LIMIT_MAX_RETRIES` | No | `3` (reintentos automáticos tras un límite de uso) |
 | `AGENT_TOKEN_EXPIRY_WARN_DAYS` | No | `14` (aviso de tokens por vencer) |

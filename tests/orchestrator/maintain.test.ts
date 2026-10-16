@@ -17,6 +17,7 @@ function setup({
   sandboxes = [OWN, "edcilo-notes", "agent-otro-repo", "agent-issue-7"],
   logs = [] as { name: string; ageDays: number }[],
   work = [] as { name: string; ageDays: number; dir?: boolean }[],
+  meta = undefined as { createdAt: string } | undefined,
 } = {}) {
   const removedPaths: string[] = [];
   const entries: Record<string, { name: string; path: string; mtimeMs: number; isDirectory: boolean }[]> = {
@@ -30,7 +31,13 @@ function setup({
   };
   const deps: MaintainDeps = {
     config: maintainConfig(),
-    sbx: { list: vi.fn(async () => sandboxes), remove: vi.fn(async () => {}) },
+    sbx: {
+      list: vi.fn(async () => sandboxes),
+      remove: vi.fn(async () => {}),
+      stop: vi.fn(async () => {}),
+      removeSecret: vi.fn(async () => {}),
+    },
+    sandboxState: { read: vi.fn(async () => meta), write: vi.fn(async () => {}), remove: vi.fn(async () => {}) },
     fs: {
       list: vi.fn(async (dir: string) => entries[dir] ?? []),
       remove: vi.fn(async (path: string) => void removedPaths.push(path)),
@@ -71,7 +78,7 @@ function withGithub(
 }
 
 describe("maintain: limpieza", () => {
-  it("elimina solo el sandbox de este repositorio, no los de otros repos", async () => {
+  it("elimina el sandbox de este repositorio sin metadatos, y no toca los de otros repos", async () => {
     const { deps } = setup();
 
     const report = await maintain(deps, { dryRun: false });
@@ -79,6 +86,38 @@ describe("maintain: limpieza", () => {
     expect(report.sandboxes).toEqual([OWN]);
     expect(deps.sbx.remove).toHaveBeenCalledTimes(1);
     expect(deps.sbx.remove).toHaveBeenCalledWith(OWN);
+    expect(deps.sandboxState.remove).toHaveBeenCalled();
+  });
+
+  it("elimina el sandbox si pasó de AGENT_SANDBOX_MAX_AGE_DAYS", async () => {
+    const { deps } = setup({ meta: { createdAt: new Date(NOW - 8 * DAY).toISOString() } });
+
+    const report = await maintain(deps, { dryRun: false });
+
+    expect(report.sandboxes).toEqual([OWN]);
+    expect(deps.sbx.remove).toHaveBeenCalledWith(OWN);
+  });
+
+  it("un sandbox reciente se conserva: solo se detiene y se le quita el token", async () => {
+    const { deps } = setup({ meta: { createdAt: new Date(NOW - 2 * DAY).toISOString() } });
+
+    const report = await maintain(deps, { dryRun: false });
+
+    expect(report.sandboxes).toEqual([]);
+    expect(report.stoppedSandboxes).toEqual([OWN]);
+    expect(deps.sbx.remove).not.toHaveBeenCalled();
+    expect(deps.sbx.removeSecret).toHaveBeenCalledWith(OWN);
+    expect(deps.sbx.stop).toHaveBeenCalledWith(OWN);
+  });
+
+  it("sin sandbox del repositorio no hace nada con sandboxes", async () => {
+    const { deps } = setup({ sandboxes: ["agent-otro-repo"] });
+
+    const report = await maintain(deps, { dryRun: false });
+
+    expect(report.sandboxes).toEqual([]);
+    expect(report.stoppedSandboxes).toEqual([]);
+    expect(deps.sbx.stop).not.toHaveBeenCalled();
   });
 
   it("borra logs del agente con más de 30 días", async () => {

@@ -13,6 +13,8 @@ function setup(handlers: Partial<CliHandlers> = {}) {
     recover: vi.fn().mockResolvedValue({ outcome: "recovered", sandboxRemoved: true }),
     maintain: vi.fn().mockResolvedValue({ dryRun: true, sandboxes: [], logs: [], workDirs: [], errors: [] }),
     status: vi.fn().mockResolvedValue({ text: "Issues\n  ready: #21", json: { issues: { ready: [21] } } }),
+    sandboxReset: vi.fn().mockResolvedValue({ sandbox: "agent-x", removed: true }),
+    sandboxLs: vi.fn().mockResolvedValue("SANDBOX  ESTADO\nagent-x  stopped"),
     ...handlers,
   };
   const program = createProgram({
@@ -205,5 +207,44 @@ describe("exitCodeFor", () => {
     [{ outcome: "invalid", missing: ["Contexto"] }, 1],
   ] as [RunResult, number][])("%j → %i", (result, code) => {
     expect(exitCodeFor(result)).toBe(code);
+  });
+});
+
+describe("agent-runner sandbox", () => {
+  it("reset pasa --repo y --force al handler e imprime el resultado", async () => {
+    const { parse, handlers, output, exitCodes } = setup();
+
+    await parse("sandbox", "reset", "--repo", "edcilo/otro", "--force");
+
+    expect(handlers.sandboxReset).toHaveBeenCalledWith({ repo: "edcilo/otro", force: true });
+    expect(output.join("\n")).toContain('"removed": true');
+    expect(exitCodes).toEqual([0]);
+  });
+
+  it("reset sin opciones no fuerza ni cambia de repositorio", async () => {
+    const { parse, handlers } = setup();
+
+    await parse("sandbox", "reset");
+
+    expect(handlers.sandboxReset).toHaveBeenCalledWith({ force: false });
+  });
+
+  it("ls imprime la tabla", async () => {
+    const { parse, output } = setup();
+
+    await parse("sandbox", "ls");
+
+    expect(output.join("\n")).toContain("agent-x  stopped");
+  });
+
+  it("un error de reset sale con 2", async () => {
+    const { parse, output, exitCodes } = setup({
+      sandboxReset: vi.fn().mockRejectedValue(new Error("Hay tareas en curso")),
+    });
+
+    await parse("sandbox", "reset");
+
+    expect(exitCodes).toEqual([2]);
+    expect(output.join("\n")).toContain("Hay tareas en curso");
   });
 });

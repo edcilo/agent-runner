@@ -13,6 +13,8 @@ import {
   maintainCommand,
   recoverCommand,
   runCommand,
+  sandboxLsCommand,
+  sandboxResetCommand,
   showCommand,
   statusCommand,
   type RunCommandOptions,
@@ -25,6 +27,8 @@ export interface CliHandlers {
   recover(options: { issue: number }): Promise<RecoverResult>;
   maintain(options: { dryRun: boolean }): Promise<MaintenanceReport>;
   status(): Promise<{ text: string; json: StatusReport }>;
+  sandboxReset(options: { repo?: string; force: boolean }): Promise<{ sandbox: string; removed: boolean }>;
+  sandboxLs(): Promise<string>;
 }
 
 interface ProgramOptions {
@@ -48,7 +52,16 @@ function parseIssueNumber(value: string): number {
 }
 
 export function createProgram({
-  handlers = { run: runCommand, show: showCommand, close: closeCommand, recover: recoverCommand, maintain: maintainCommand, status: statusCommand },
+  handlers = {
+    run: runCommand,
+    show: showCommand,
+    close: closeCommand,
+    recover: recoverCommand,
+    maintain: maintainCommand,
+    status: statusCommand,
+    sandboxReset: sandboxResetCommand,
+    sandboxLs: () => sandboxLsCommand(),
+  },
   print = (line) => console.log(line),
   printError = (line) => console.error(line),
   setExitCode = (code) => {
@@ -144,11 +157,36 @@ export function createProgram({
 
   program
     .command("maintain")
-    .description("Mantenimiento: elimina el sandbox huérfano del repositorio y logs/TASK.md viejos")
+    .description("Mantenimiento: detiene o recrea el sandbox del repositorio y borra logs/TASK.md viejos")
     .option("--dry-run", "muestra qué haría, sin cambiar nada")
     .action(
       guarded(async ({ dryRun }: { dryRun?: boolean }) => {
         print(JSON.stringify(await handlers.maintain({ dryRun: dryRun === true }), null, 2));
+        return 0;
+      }),
+    );
+
+  const sandbox = program.command("sandbox").description("Administra el sandbox reutilizable de cada repositorio");
+
+  sandbox
+    .command("reset")
+    .description("Elimina el sandbox del repositorio; la próxima tarea lo crea de nuevo")
+    .option("--repo <owner/name>", "repositorio (por defecto, AGENT_REPO)")
+    .option("--force", "elimina aunque haya una tarea en agent:working")
+    .action(
+      guarded(async ({ repo, force }: { repo?: string; force?: boolean }) => {
+        const result = await handlers.sandboxReset({ ...(repo === undefined ? {} : { repo }), force: force === true });
+        print(JSON.stringify(result, null, 2));
+        return 0;
+      }),
+    );
+
+  sandbox
+    .command("ls")
+    .description("Muestra los sandboxes del agente con su repositorio y antigüedad")
+    .action(
+      guarded(async () => {
+        print(await handlers.sandboxLs());
         return 0;
       }),
     );

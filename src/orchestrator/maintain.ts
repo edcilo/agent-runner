@@ -1,6 +1,7 @@
 import { readdir, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { Config } from "../config/config.js";
+import { recreateReason, type SandboxState } from "../sandbox/lifecycle.js";
 import type { SbxClient } from "../sandbox/sbx.js";
 import type { RawComment } from "../github/issues.js";
 import { tokenRotationIssue, type ExpiringToken } from "../github/token-expiry.js";
@@ -45,7 +46,8 @@ export interface TokenProbe {
 
 export interface MaintainDeps {
   config: Config;
-  sbx: Pick<SbxClient, "list" | "remove">;
+  sbx: Pick<SbxClient, "list" | "remove" | "stop" | "removeSecret">;
+  sandboxState: SandboxState;
   fs: MaintenanceFs;
   /** Sin esta dependencia, el mantenimiento solo limpia. */
   github?: MaintenanceGithub;
@@ -57,8 +59,10 @@ export interface MaintainDeps {
 
 export interface MaintenanceReport {
   dryRun: boolean;
-  /** Sandbox del repositorio eliminado (o que se eliminaría). */
+  /** Sandbox del repositorio eliminado (o que se eliminaría) por viejo o sin metadatos. */
   sandboxes: string[];
+  /** Sandbox del repositorio que se conserva: detenido y sin token. */
+  stoppedSandboxes: string[];
   /** Logs del agente con más días que la retención. */
   logs: string[];
   /** Carpetas de TASK.md (`issue-<n>`) con más días que la retención. */
@@ -84,13 +88,15 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
  * Mantenimiento periódico (Fase 5). El runner ejecuta un job a la vez, así que mientras corre
- * el mantenimiento ningún agente de este repositorio está trabajando: su sandbox es huérfano. Los
- * sandboxes de otros repositorios no se tocan.
+ * el mantenimiento ningún agente de este repositorio está trabajando. Su sandbox se conserva para
+ * reutilizarlo (detenido y sin token) salvo que esté viejo o sin metadatos, y entonces se elimina.
+ * Los sandboxes de otros repositorios no se tocan.
  */
 export async function maintain(deps: MaintainDeps, { dryRun }: { dryRun: boolean }): Promise<MaintenanceReport> {
   const report: MaintenanceReport = {
     dryRun,
     sandboxes: [],
+    stoppedSandboxes: [],
     logs: [],
     workDirs: [],
     recovered: [],
@@ -112,8 +118,24 @@ export async function maintain(deps: MaintainDeps, { dryRun }: { dryRun: boolean
   };
 
   const own = deps.config.agent.sandboxName;
-  for (const name of (await deps.sbx.list()).filter((sandbox) => sandbox === own)) {
-    await apply("sandbox", report.sandboxes, name, () => deps.sbx.remove(name));
+  if ((await deps.sbx.list()).includes(own)) {
+    const reason = recreateReason(await deps.sandboxState.read(), {
+      now: deps.now(),
+      maxAgeDays: deps.config.agent.sandboxMaxAgeDays,
+      template: deps.config.sandbox.template,
+    });
+    if (reason) {
+      deps.log(`sandbox ${own}: se elimina (${reason})`);
+      await apply("sandbox", report.sandboxes, own, async () => {
+        await deps.sbx.remove(own);
+        await deps.sandboxState.remove();
+      });
+    } else {
+      await apply("sandbox", report.stoppedSandboxes, own, async () => {
+        await deps.sbx.removeSecret(own);
+        await deps.sbx.stop(own);
+      });
+    }
   }
 
   const oldEntries = async (dir: string, pattern: RegExp, directories: boolean) =>

@@ -41,6 +41,7 @@ describe("repoPaths", () => {
       mirror: "/home/me/.agent-runner/edcilo/docker-sandbox-test/repo",
       work: "/home/me/.agent-runner/edcilo/docker-sandbox-test/work",
       logs: "/home/me/.agent-runner/edcilo/docker-sandbox-test/logs",
+      sandboxState: "/home/me/.agent-runner/edcilo/docker-sandbox-test/sandbox.json",
     });
   });
 });

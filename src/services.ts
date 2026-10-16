@@ -1,5 +1,8 @@
 import { Octokit } from "octokit";
-import { combineConfig, loadMacConfig, requireSandboxToken, type Config } from "./config/config.js";
+import { readdir } from "node:fs/promises";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { combineConfig, LABELS, loadMacConfig, requireSandboxToken, type Config } from "./config/config.js";
 import { loadRepoConfig } from "./config/repo-config.js";
 import { selectModel } from "./config/models.js";
 import { createBoard, createProjectGateway } from "./github/board.js";
@@ -24,6 +27,9 @@ import { runTask, type RunDeps, type RunResult } from "./orchestrator/run.js";
 import { renderShow } from "./orchestrator/show.js";
 import { createWorkspace } from "./orchestrator/workspace.js";
 import { createSandboxAgent } from "./sandbox/agent-runner.js";
+import { createSandboxState } from "./sandbox/lifecycle.js";
+import { formatSandboxList, listSandboxes, resetSandbox } from "./orchestrator/sandbox-admin.js";
+import { repoPaths, repoSandboxName } from "./config/paths.js";
 import { AGENT_GIT_IDENTITY, agentBranch } from "./sandbox/prompts.js";
 import { createMirrorDeps, syncMirror } from "./sandbox/mirror.js";
 import { createRunLog } from "./sandbox/run-log.js";
@@ -97,6 +103,8 @@ function createRealAgent(config: Config, octokit: Octokit, log: (message: string
       mainGuard: createMainGuard(octokit, { owner, repo }, AGENT_GIT_IDENTITY.email),
       branches: createBranchFinder(octokit, { owner, repo }),
       runLog: createRunLog(agent.logsDir),
+      sandboxState: createSandboxState(agent.sandboxStateFile),
+      now: () => Date.now(),
       log,
     },
     {
@@ -107,6 +115,8 @@ function createRealAgent(config: Config, octokit: Octokit, log: (message: string
       timeoutMs: agent.timeoutMs,
       keepSandbox: agent.keepSandbox,
       sandboxName: agent.sandboxName,
+      maxAgeDays: agent.sandboxMaxAgeDays,
+      template: config.sandbox.template,
       sandboxToken: requireSandboxToken(config),
     },
   );
@@ -194,7 +204,8 @@ export async function maintainCommand({ dryRun }: { dryRun: boolean }): Promise<
   return maintain(
     {
       config,
-      sbx: recoverDeps.sbx,
+      sbx: createSbxClient(createCommandRunner()),
+      sandboxState: createSandboxState(config.agent.sandboxStateFile),
       fs: createMaintenanceFs(),
       github: {
         ...gateway,
@@ -215,4 +226,45 @@ export async function showCommand({ issue }: { issue: number }): Promise<string>
   const octokit = new Octokit({ auth: config.github.token });
   const task = await fetchTask(createIssueGateway(octokit, config.github), issue);
   return renderShow(task, config.allowlist);
+}
+
+/** `sandbox reset`: con `repo`, actúa sobre ese repositorio en lugar de AGENT_REPO. */
+export async function sandboxResetCommand({ repo, force }: { repo?: string; force: boolean }) {
+  const mac = loadMacConfig(repo ? { ...process.env, AGENT_REPO: repo } : process.env);
+  const octokit = new Octokit({ auth: mac.github.token });
+  return resetSandbox(
+    {
+      sandboxName: mac.agent.sandboxName,
+      sbx: createSbxClient(createCommandRunner()),
+      sandboxState: createSandboxState(mac.agent.sandboxStateFile),
+      workingIssues: () => createMaintenanceGateway(octokit, mac.github).openIssuesWithLabel(LABELS.working),
+      log: (message) => console.error(`[agent-runner] ${message}`),
+    },
+    { force },
+  );
+}
+
+/** `sandbox ls`: no necesita token ni repositorio; lee los metadatos de `AGENT_HOME`. */
+export async function sandboxLsCommand(env: Record<string, string | undefined> = process.env): Promise<string> {
+  const home = env.AGENT_HOME ?? join(env.HOME ?? homedir(), ".agent-runner");
+  const rows = await listSandboxes({
+    sbx: createSbxClient(createCommandRunner()),
+    states: async () => {
+      const states = [];
+      for (const owner of await subdirs(home)) {
+        for (const repo of await subdirs(join(home, owner))) {
+          const meta = await createSandboxState(repoPaths(home, owner, repo).sandboxState).read();
+          states.push({ repo: `${owner}/${repo}`, sandbox: repoSandboxName(owner, repo), meta });
+        }
+      }
+      return states;
+    },
+    now: () => Date.now(),
+  });
+  return formatSandboxList(rows);
+}
+
+async function subdirs(dir: string): Promise<string[]> {
+  const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+  return entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name);
 }

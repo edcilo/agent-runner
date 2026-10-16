@@ -41,6 +41,16 @@ describe("createSbxClient", () => {
     expect(runner.calls[0]?.options?.timeoutMs).toBeGreaterThan(0);
   });
 
+  it("create con una plantilla propia la usa sin descargarla (pull never)", async () => {
+    const runner = fakeRunner();
+
+    await createSbxClient(runner).create("agent-x", "/repos/x", "agent-node");
+
+    expect(runner.calls.map(commandLine)).toEqual([
+      "sbx create --clone --name agent-x -t agent-node --pull never claude /repos/x",
+    ]);
+  });
+
   it("create rechaza nombres inválidos sin llamar a sbx", async () => {
     const runner = fakeRunner();
 
@@ -118,6 +128,39 @@ describe("createSbxClient", () => {
 
       await expect(createSbxClient(runner).remove("agent-issue-7")).rejects.toThrow(/daemon unavailable/);
     });
+  });
+
+  it("stop detiene el sandbox conservando su estado", async () => {
+    const runner = fakeRunner();
+
+    await createSbxClient(runner).stop("agent-x");
+
+    expect(runner.calls.map(commandLine)).toEqual(["sbx stop agent-x"]);
+  });
+
+  it("removeSecret borra el token del sandbox, descarta su salida y no falla si no existe", async () => {
+    const runner = fakeRunner(
+      when(["secret", "rm"], { exitCode: 1, stdout: "github******...******jqmE", stderr: "no secret" }),
+    );
+
+    await expect(createSbxClient(runner).removeSecret("agent-x")).resolves.toBeUndefined();
+    expect(runner.calls.map(commandLine)).toEqual(["sbx secret rm github --sandbox agent-x -f"]);
+  });
+
+  it("listDetailed devuelve nombre y estado", async () => {
+    const runner = fakeRunner(
+      when(["ls"], {
+        stdout:
+          "SANDBOX        AGENT    STATUS    PORTS                        WORKSPACE\n" +
+          "agent-x        claude   running   127.0.0.1:49178->9418/tcp4   /repos/x\n" +
+          "edcilo-notes   claude   stopped                                /notes\n",
+      }),
+    );
+
+    await expect(createSbxClient(runner).listDetailed()).resolves.toEqual([
+      { name: "agent-x", status: "running" },
+      { name: "edcilo-notes", status: "stopped" },
+    ]);
   });
 
   it("list devuelve los nombres de los sandboxes", async () => {

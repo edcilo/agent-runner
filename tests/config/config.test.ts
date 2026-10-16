@@ -82,6 +82,8 @@ describe("loadMacConfig", () => {
       keepSandbox: false,
       sandboxName: "agent-docker-sandbox-test",
       mirrorDir: "/home/me/.agent-runner/edcilo/docker-sandbox-test/repo",
+      sandboxStateFile: "/home/me/.agent-runner/edcilo/docker-sandbox-test/sandbox.json",
+      sandboxMaxAgeDays: 7,
       logsDir: "/home/me/.agent-runner/edcilo/docker-sandbox-test/logs",
       retentionDays: 30,
       readyExpiryHours: 24,
@@ -121,6 +123,11 @@ describe("loadMacConfig", () => {
     });
 
     expect(JSON.stringify(config)).not.toMatch(/intruso|"otra"/);
+  });
+
+  it("AGENT_SANDBOX_MAX_AGE_DAYS cambia la antigüedad máxima del sandbox", () => {
+    expect(loadMacConfig({ ...baseEnv, AGENT_SANDBOX_MAX_AGE_DAYS: "3" }).agent.sandboxMaxAgeDays).toBe(3);
+    expect(() => loadMacConfig({ ...baseEnv, AGENT_SANDBOX_MAX_AGE_DAYS: "0" })).toThrow(/AGENT_SANDBOX_MAX_AGE_DAYS/);
   });
 
   it.each([

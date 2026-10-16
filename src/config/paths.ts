@@ -20,5 +20,11 @@ export function repoSandboxName(owner: string, repo: string): string {
 /** Todo lo de un repositorio en la Mac vive en `<home>/<owner>/<repo>`. */
 export function repoPaths(home: string, owner: string, repo: string) {
   const root = join(home, owner, repo);
-  return { root, mirror: join(root, "repo"), work: join(root, "work"), logs: join(root, "logs") };
+  return {
+    root,
+    mirror: join(root, "repo"),
+    work: join(root, "work"),
+    logs: join(root, "logs"),
+    sandboxState: join(root, "sandbox.json"),
+  };
 }
