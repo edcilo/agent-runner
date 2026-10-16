@@ -6,7 +6,7 @@ import type { RawIssue } from "../../src/github/issues.js";
 import { AGENT_COMMENT_MARKER } from "../../src/github/task.js";
 import { recoverTask, type RecoverDeps } from "../../src/orchestrator/recover.js";
 
-function setup(labels: string[], { sandboxes = ["agent-issue-6"], branch = false, pr = false } = {}) {
+function setup(labels: string[], { sandboxes = ["agent-docker-sandbox-test"], branch = false, pr = false } = {}) {
   const state = { labels: [...labels], comments: [] as string[], moves: [] as StatusKey[], removed: [] as string[] };
   const issue = (): RawIssue => ({
     number: 6,
@@ -48,7 +48,7 @@ describe("recoverTask", () => {
     const result = await recoverTask(deps, 6);
 
     expect(result).toEqual({ outcome: "recovered", sandboxRemoved: true });
-    expect(state.removed).toEqual(["agent-issue-6"]);
+    expect(state.removed).toEqual(["agent-docker-sandbox-test"]);
     expect(state.labels).toEqual(["bug", LABELS.failed]);
     expect(state.moves).toEqual(["blocked"]);
     expect(state.comments).toHaveLength(1);

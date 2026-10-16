@@ -36,7 +36,7 @@ function setup() {
     openIssuesWithLabel: vi.fn(async (label: string) =>
       ({ "agent:ready": [21], "agent:working": [], "agent:review": [15, 16], "agent:failed": [30] })[label] ?? [],
     ),
-    sbx: { list: vi.fn(async () => ["agent-issue-21", "edcilo-notes"]) },
+    sbx: { list: vi.fn(async () => ["agent-docker-sandbox-test", "agent-otro-repo", "edcilo-notes"]) },
     recentRuns: vi.fn(async () => [
       run(30, "2026-10-10T17:00:00.000Z", { status: "failure", kind: "usage_limit", reason: "límite", usage: usage() }),
       run(15, "2026-10-10T12:54:37.081Z", {
@@ -59,7 +59,7 @@ describe("collectStatus", () => {
     const status = await collectStatus(setup());
 
     expect(status.issues).toEqual({ ready: [21], working: [], review: [15, 16], failed: [30] });
-    expect(status.sandboxes).toEqual(["agent-issue-21"]);
+    expect(status.sandboxes).toEqual(["agent-docker-sandbox-test"]);
     expect(status.recentRuns[0]).toEqual({
       issue: 30,
       finishedAt: "2026-10-10T17:00:00.000Z",
@@ -106,7 +106,7 @@ describe("formatStatus", () => {
     expect(text).toContain("ready: #21");
     expect(text).toContain("review: #15, #16");
     expect(text).toContain("working: —");
-    expect(text).toContain("Sandboxes: agent-issue-21");
+    expect(text).toContain("Sandboxes: agent-docker-sandbox-test");
     expect(text).toContain("#30  usage_limit  2026-10-10 17:00Z  2m 05s  $1.23");
     expect(text).toContain("#15  success");
     expect(text).toContain("Max: 5 h 42% · 7 días 7%");

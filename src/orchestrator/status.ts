@@ -34,7 +34,6 @@ export interface StatusReport {
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-const AGENT_SANDBOX = /^agent-issue-\d+$/;
 
 /** Vista rápida del sistema (D8). Cada sección es independiente: un error no oculta el resto. */
 export async function collectStatus(deps: StatusDeps): Promise<StatusReport> {
@@ -60,7 +59,7 @@ export async function collectStatus(deps: StatusDeps): Promise<StatusReport> {
   });
 
   await section("sandboxes", async () => {
-    report.sandboxes = (await deps.sbx.list()).filter((name) => AGENT_SANDBOX.test(name));
+    report.sandboxes = (await deps.sbx.list()).filter((name) => name === deps.config.agent.sandboxName);
   });
 
   await section("ejecuciones", async () => {

@@ -1,5 +1,5 @@
 import { access, mkdir } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { runChecked, type CommandRunner } from "../system/command.js";
 
 export interface MirrorDeps {
@@ -9,7 +9,8 @@ export interface MirrorDeps {
 }
 
 export interface MirrorOptions {
-  reposDir: string;
+  /** Carpeta de la copia espejo. */
+  path: string;
   owner: string;
   repo: string;
   /** Token con lectura del repositorio; se pasa a git solo por el entorno. */
@@ -57,15 +58,14 @@ export function createMirrorDeps(runner: CommandRunner): MirrorDeps {
  * que `origin` sea el repositorio esperado por HTTPS y descarta cualquier cambio local.
  */
 export async function syncMirror(deps: MirrorDeps, options: MirrorOptions): Promise<Mirror> {
-  const { reposDir, owner, repo, token, branch = "main" } = options;
-  const path = join(reposDir, repo);
+  const { path, owner, repo, token, branch = "main" } = options;
   const url = `https://github.com/${owner}/${repo}.git`;
   const network = { env: { GH_TOKEN: token, GIT_TERMINAL_PROMPT: "0" }, timeoutMs: GIT_TIMEOUT_MS };
   const git = (args: string[], extra: object = {}) =>
     runChecked(deps.runner, "git", ["-C", path, ...args], { timeoutMs: GIT_TIMEOUT_MS, ...extra });
 
   if (!(await deps.exists(join(path, ".git")))) {
-    await deps.mkdirp(reposDir);
+    await deps.mkdirp(dirname(path));
     await runChecked(deps.runner, "git", [...CREDENTIAL_ARGS, "clone", "--quiet", url, path], network);
   }
 

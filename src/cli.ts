@@ -144,7 +144,7 @@ export function createProgram({
 
   program
     .command("maintain")
-    .description("Mantenimiento: elimina sandboxes agent-issue-* huérfanos y logs/TASK.md viejos")
+    .description("Mantenimiento: elimina el sandbox huérfano del repositorio y logs/TASK.md viejos")
     .option("--dry-run", "muestra qué haría, sin cambiar nada")
     .action(
       guarded(async ({ dryRun }: { dryRun?: boolean }) => {

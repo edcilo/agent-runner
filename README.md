@@ -45,12 +45,12 @@ CLI en TypeScript que invoca el workflow [`agent-run.yml`](.github/workflows/age
 
 ### Cómo trabaja el agente
 
-1. Sincroniza una **copia espejo** del repositorio en `~/.agent-runner/repos/<repo>` (HTTPS, idéntica a `origin/main`).
-2. Crea un **Docker Sandbox** `agent-issue-<n>` en *clone mode* (`sbx create --clone`): el agente trabaja en un clon privado; la copia espejo se monta solo lectura.
+1. Sincroniza una **copia espejo** del repositorio en `~/.agent-runner/<owner>/<repo>/repo` (HTTPS, idéntica a `origin/main`).
+2. Crea el **Docker Sandbox** del repositorio, `agent-<repo>`, en *clone mode* (`sbx create --clone`): el agente trabaja en un clon privado; la copia espejo se monta solo lectura.
 3. Registra el **token del agente** solo para ese sandbox (`sbx secret set github --sandbox …`); el proxy de `sbx` lo inyecta y el agente no puede leerlo. La credencial de Claude (suscripción) también la inyecta `sbx`.
 4. Copia `TASK.md` a `/home/agent/task/` y ejecuta **Claude Code** sin interacción (`claude -p` con las reglas del agente, modelo, límite de turnos y timeout). La salida es `stream-json`: cada evento se guarda en el log **a medida que llega**.
 5. El agente trabaja en `agent/issue-<n>`, verifica, hace commits como `agent-runner`, hace push y abre o actualiza el PR.
-6. El orquestador busca el PR, verifica que el agente **no haya escrito en `main`** (capa 3), comenta el resultado, guarda el **log completo** y el **log de eventos** en `~/.agent-runner/logs/` y **elimina el sandbox** siempre.
+6. El orquestador busca el PR, verifica que el agente **no haya escrito en `main`** (capa 3), comenta el resultado, guarda el **log completo** y el **log de eventos** en `~/.agent-runner/<owner>/<repo>/logs/` y **elimina el sandbox** siempre.
 
 ### Tipos de fallo
 
@@ -139,12 +139,10 @@ Versionada con el código. El orquestador la lee **siempre desde la rama por def
 |---|---|---|
 | `GH_TOKEN` | Sí | — |
 | `AGENT_REPO` | Sí | — (`owner/name`; en los workflows, `github.repository`) |
-| `AGENT_WORK_DIR` | No | `.agent-work` (en el runner: `~/.agent-runner/work`) |
+| `AGENT_HOME` | No | `~/.agent-runner`. Por repositorio: `<owner>/<repo>/repo` (copia espejo), `work` (`TASK.md`) y `logs` (logs completos, permisos `0600`) |
 | `AGENT_SANDBOX_GH_TOKEN` | Con el agente real | — |
 | `AGENT_MAX_TURNS` | No | `150` |
 | `AGENT_KEEP_SANDBOX` | No | `false` (`1` conserva el sandbox para depurar) |
-| `AGENT_REPOS_DIR` | No | `~/.agent-runner/repos` |
-| `AGENT_LOGS_DIR` | No | `~/.agent-runner/logs` (logs completos, permisos `0600`) |
 | `AGENT_RETENTION_DAYS` | No | `30` (logs y `TASK.md` más viejos se borran en el mantenimiento) |
 | `AGENT_READY_EXPIRY_HOURS` | No | `24` (acepta decimales; `agent:ready` más viejo se vuelve a disparar) |
 | `AGENT_USAGE_LIMIT_MAX_RETRIES` | No | `3` (reintentos automáticos tras un límite de uso) |

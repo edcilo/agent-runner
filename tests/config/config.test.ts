@@ -9,7 +9,6 @@ describe("loadMacConfig", () => {
     const config = loadMacConfig(baseEnv);
 
     expect(config.github).toEqual({ token: "ghp_test", owner: "edcilo", repo: "docker-sandbox-test" });
-    expect(config.workDir).toBe(".agent-work");
   });
 
   it("falla si falta GH_TOKEN", () => {
@@ -37,8 +36,35 @@ describe("loadMacConfig", () => {
     expect(() => loadMacConfig({ ...baseEnv, AGENT_REPO: "a/b/c" })).toThrow(/AGENT_REPO/);
   });
 
-  it("permite cambiar el directorio de trabajo", () => {
-    expect(loadMacConfig({ ...baseEnv, AGENT_WORK_DIR: "/tmp/agent" }).workDir).toBe("/tmp/agent");
+  it("agrupa las rutas del repositorio en ~/.agent-runner/<owner>/<repo>", () => {
+    const config = loadMacConfig({ ...baseEnv, HOME: "/home/me" });
+    const root = "/home/me/.agent-runner/edcilo/docker-sandbox-test";
+
+    expect(config.workDir).toBe(`${root}/work`);
+    expect(config.agent.mirrorDir).toBe(`${root}/repo`);
+    expect(config.agent.logsDir).toBe(`${root}/logs`);
+  });
+
+  it("AGENT_HOME cambia el directorio base", () => {
+    const config = loadMacConfig({ ...baseEnv, AGENT_HOME: "/data/agent" });
+
+    expect(config.workDir).toBe("/data/agent/edcilo/docker-sandbox-test/work");
+  });
+
+  it("ignora las rutas sueltas anteriores (AGENT_WORK_DIR, AGENT_REPOS_DIR, AGENT_LOGS_DIR)", () => {
+    const config = loadMacConfig({
+      ...baseEnv,
+      HOME: "/home/me",
+      AGENT_WORK_DIR: "/viejo/work",
+      AGENT_REPOS_DIR: "/viejo/repos",
+      AGENT_LOGS_DIR: "/viejo/logs",
+    });
+
+    expect(JSON.stringify(config)).not.toContain("/viejo");
+  });
+
+  it("el sandbox se nombra por repositorio", () => {
+    expect(loadMacConfig({ ...baseEnv, AGENT_REPO: "edcilo/My_Repo" }).agent.sandboxName).toBe("agent-my-repo");
   });
 
   it("no incluye el token en los mensajes de error", () => {
@@ -54,8 +80,9 @@ describe("loadMacConfig", () => {
     expect(loadMacConfig({ ...baseEnv, HOME: "/home/me" }).agent).toEqual({
       maxTurns: 150,
       keepSandbox: false,
-      reposDir: "/home/me/.agent-runner/repos",
-      logsDir: "/home/me/.agent-runner/logs",
+      sandboxName: "agent-docker-sandbox-test",
+      mirrorDir: "/home/me/.agent-runner/edcilo/docker-sandbox-test/repo",
+      logsDir: "/home/me/.agent-runner/edcilo/docker-sandbox-test/logs",
       retentionDays: 30,
       readyExpiryHours: 24,
       usageLimitMaxRetries: 3,
@@ -70,15 +97,11 @@ describe("loadMacConfig", () => {
       AGENT_SANDBOX_GH_TOKEN: "github_pat_x",
       AGENT_MAX_TURNS: "40",
       AGENT_KEEP_SANDBOX: "true",
-      AGENT_REPOS_DIR: "/data/repos",
-      AGENT_LOGS_DIR: "/data/logs",
     });
 
-    expect(config.agent).toEqual({
+    expect(config.agent).toMatchObject({
       maxTurns: 40,
       keepSandbox: true,
-      reposDir: "/data/repos",
-      logsDir: "/data/logs",
       retentionDays: 30,
       readyExpiryHours: 24,
       usageLimitMaxRetries: 3,
@@ -171,7 +194,8 @@ sandbox:
       baseBranch: "develop",
       protectedPaths: [".github/", "src/"],
       maxTurns: 150,
-      reposDir: "/home/me/.agent-runner/repos",
+      mirrorDir: "/home/me/.agent-runner/edcilo/docker-sandbox-test/repo",
+      sandboxName: "agent-docker-sandbox-test",
     });
   });
 

@@ -1,6 +1,7 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
+import { repoPaths, repoSandboxName } from "./paths.js";
 import type { RepoConfig, SandboxSettings } from "./repo-config.js";
 
 export const LABELS = {
@@ -23,11 +24,15 @@ export const STATUSES = {
 /** Variables de entorno de la Mac: tokens, rutas y operación. */
 export interface MacConfig {
   github: { token: string; owner: string; repo: string };
+  /** Carpetas de TASK.md por issue. */
   workDir: string;
   agent: {
     maxTurns: number;
     keepSandbox: boolean;
-    reposDir: string;
+    /** Sandbox del repositorio (`agent-<slug>`). */
+    sandboxName: string;
+    /** Copia espejo del repositorio que se monta en el sandbox. */
+    mirrorDir: string;
     logsDir: string;
     /** Días que se conservan logs y TASK.md (mantenimiento). */
     retentionDays: number;
@@ -87,15 +92,14 @@ const envSchema = z.object({
     .string({ error: "es obligatorio (owner/name)" })
     .trim()
     .regex(/^[\w.-]+\/[\w.-]+$/, "debe tener el formato owner/name"),
-  AGENT_WORK_DIR: trimmed.min(1).default(".agent-work"),
+  /** Base de los datos por repositorio: `<AGENT_HOME>/<owner>/<repo>/{repo,work,logs}`. */
+  AGENT_HOME: trimmed.min(1).optional(),
   AGENT_SANDBOX_GH_TOKEN: trimmed.min(1).optional(),
   AGENT_MAX_TURNS: positiveInt("150"),
   AGENT_KEEP_SANDBOX: trimmed
     .regex(/^(1|0|true|false)$/i, "debe ser 1, 0, true o false")
     .default("false")
     .transform((value) => value === "1" || value.toLowerCase() === "true"),
-  AGENT_REPOS_DIR: trimmed.min(1).optional(),
-  AGENT_LOGS_DIR: trimmed.min(1).optional(),
   AGENT_RETENTION_DAYS: positiveInt("30"),
   AGENT_READY_EXPIRY_HOURS: positiveNumber("24"),
   AGENT_USAGE_LIMIT_MAX_RETRIES: positiveInt("3"),
@@ -113,16 +117,17 @@ export function loadMacConfig(env: Record<string, string | undefined> = process.
 
   const parsed = result.data;
   const [owner, repo] = parsed.AGENT_REPO.split("/") as [string, string];
-  const home = parsed.HOME ?? homedir();
+  const paths = repoPaths(parsed.AGENT_HOME ?? join(parsed.HOME ?? homedir(), ".agent-runner"), owner, repo);
 
   return {
     github: { token: parsed.GH_TOKEN, owner, repo },
-    workDir: parsed.AGENT_WORK_DIR,
+    workDir: paths.work,
     agent: {
       maxTurns: parsed.AGENT_MAX_TURNS,
       keepSandbox: parsed.AGENT_KEEP_SANDBOX,
-      reposDir: parsed.AGENT_REPOS_DIR ?? join(home, ".agent-runner", "repos"),
-      logsDir: parsed.AGENT_LOGS_DIR ?? join(home, ".agent-runner", "logs"),
+      sandboxName: repoSandboxName(owner, repo),
+      mirrorDir: paths.mirror,
+      logsDir: paths.logs,
       retentionDays: parsed.AGENT_RETENTION_DAYS,
       readyExpiryHours: parsed.AGENT_READY_EXPIRY_HOURS,
       usageLimitMaxRetries: parsed.AGENT_USAGE_LIMIT_MAX_RETRIES,

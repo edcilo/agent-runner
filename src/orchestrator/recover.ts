@@ -7,7 +7,7 @@ import { applyAgentState, type LabelGateway } from "../github/labels.js";
 import type { PullRequestFinder } from "../github/pulls.js";
 import { FAILURE_HINTS } from "../sandbox/failures.js";
 import { agentBranch } from "../sandbox/prompts.js";
-import { agentSandboxName, type SbxClient } from "../sandbox/sbx.js";
+import type { SbxClient } from "../sandbox/sbx.js";
 
 export interface RecoverDeps {
   config: Config;
@@ -64,7 +64,7 @@ export async function recoverTask(deps: RecoverDeps, issueNumber: number): Promi
 }
 
 async function removeSandbox(deps: RecoverDeps, issueNumber: number): Promise<boolean> {
-  const name = agentSandboxName(issueNumber);
+  const name = deps.config.agent.sandboxName;
   try {
     if (!(await deps.sbx.list()).includes(name)) return false;
     await deps.sbx.remove(name);

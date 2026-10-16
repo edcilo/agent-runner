@@ -2,10 +2,10 @@ import { describe, expect, it, vi } from "vitest";
 import { syncMirror, type MirrorDeps } from "../../src/sandbox/mirror.js";
 import { commandLine, fakeRunner, when } from "../helpers/fake-runner.js";
 
-const PATH = "/home/me/.agent-runner/repos/docker-sandbox-test";
+const PATH = "/home/me/.agent-runner/edcilo/docker-sandbox-test/repo";
 const URL = "https://github.com/edcilo/docker-sandbox-test.git";
 const options = {
-  reposDir: "/home/me/.agent-runner/repos",
+  path: PATH,
   owner: "edcilo",
   repo: "docker-sandbox-test",
   token: "ghp_orquestador",
@@ -47,7 +47,7 @@ describe("syncMirror", () => {
 
     await syncMirror(deps, options);
 
-    expect(deps.mkdirp).toHaveBeenCalledWith("/home/me/.agent-runner/repos");
+    expect(deps.mkdirp).toHaveBeenCalledWith("/home/me/.agent-runner/edcilo/docker-sandbox-test");
     expect(commandLine(runner.calls[0]!)).toBe(`git clone --quiet ${URL} ${PATH}`);
     expect(runner.calls.map(commandLine)).toContain(`git -C ${PATH} fetch --quiet --prune origin`);
   });

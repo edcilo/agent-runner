@@ -7,7 +7,7 @@ import type { CommandResult } from "../../src/system/command.js";
 
 const task = { number: 12, labels: [] } as unknown as Task;
 const WORKSPACE = "/repos/docker-sandbox-test";
-const NAME = "agent-issue-12";
+const NAME = "agent-docker-sandbox-test";
 
 const okOutput = JSON.stringify({
   type: "result",
@@ -28,6 +28,7 @@ const options: SandboxAgentOptions = {
   maxTurns: 150,
   timeoutMs: 45 * 60_000,
   keepSandbox: false,
+  sandboxName: NAME,
   sandboxToken: "github_pat_agente",
 };
 

@@ -5,9 +5,16 @@ import { maintain, type MaintainDeps } from "../../src/orchestrator/maintain.js"
 
 const DAY = 24 * 60 * 60 * 1000;
 const NOW = Date.parse("2026-10-10T12:00:00Z");
+const OWN = "agent-docker-sandbox-test";
+
+/** Config de prueba con logs en /logs y TASK.md en /work. */
+function maintainConfig(env: Record<string, string> = {}) {
+  const config = testConfig(env);
+  return { ...config, workDir: "/work", agent: { ...config.agent, logsDir: "/logs" } };
+}
 
 function setup({
-  sandboxes = ["agent-issue-7", "edcilo-notes", "agent-issue-x", "agent-issue-12"],
+  sandboxes = [OWN, "edcilo-notes", "agent-otro-repo", "agent-issue-7"],
   logs = [] as { name: string; ageDays: number }[],
   work = [] as { name: string; ageDays: number; dir?: boolean }[],
 } = {}) {
@@ -22,7 +29,7 @@ function setup({
     })),
   };
   const deps: MaintainDeps = {
-    config: testConfig({ AGENT_LOGS_DIR: "/logs", AGENT_WORK_DIR: "/work" }),
+    config: maintainConfig(),
     sbx: { list: vi.fn(async () => sandboxes), remove: vi.fn(async () => {}) },
     fs: {
       list: vi.fn(async (dir: string) => entries[dir] ?? []),
@@ -64,15 +71,14 @@ function withGithub(
 }
 
 describe("maintain: limpieza", () => {
-  it("elimina solo los sandboxes agent-issue-<n>", async () => {
+  it("elimina solo el sandbox de este repositorio, no los de otros repos", async () => {
     const { deps } = setup();
 
     const report = await maintain(deps, { dryRun: false });
 
-    expect(report.sandboxes).toEqual(["agent-issue-7", "agent-issue-12"]);
-    expect(deps.sbx.remove).toHaveBeenCalledTimes(2);
-    expect(deps.sbx.remove).toHaveBeenCalledWith("agent-issue-7");
-    expect(deps.sbx.remove).not.toHaveBeenCalledWith("edcilo-notes");
+    expect(report.sandboxes).toEqual([OWN]);
+    expect(deps.sbx.remove).toHaveBeenCalledTimes(1);
+    expect(deps.sbx.remove).toHaveBeenCalledWith(OWN);
   });
 
   it("borra logs del agente con más de 30 días", async () => {
@@ -115,7 +121,7 @@ describe("maintain: limpieza", () => {
 
   it("respeta AGENT_RETENTION_DAYS", async () => {
     const { deps } = setup({ logs: [{ name: "issue-1-x.json", ageDays: 8 }] });
-    deps.config = testConfig({ AGENT_LOGS_DIR: "/logs", AGENT_WORK_DIR: "/work", AGENT_RETENTION_DAYS: "7" });
+    deps.config = maintainConfig({ AGENT_RETENTION_DAYS: "7" });
 
     await expect(maintain(deps, { dryRun: false })).resolves.toMatchObject({ logs: ["issue-1-x.json"] });
   });
@@ -130,7 +136,7 @@ describe("maintain: limpieza", () => {
 
     expect(report).toMatchObject({
       dryRun: true,
-      sandboxes: ["agent-issue-7", "agent-issue-12"],
+      sandboxes: [OWN],
       logs: ["issue-8-old.json"],
       workDirs: ["issue-4"],
     });
@@ -144,8 +150,8 @@ describe("maintain: limpieza", () => {
 
     const report = await maintain(deps, { dryRun: false });
 
-    expect(report.sandboxes).toEqual(["agent-issue-12"]);
-    expect(report.errors).toEqual(["sandbox agent-issue-7: daemon caído"]);
+    expect(report.sandboxes).toEqual([]);
+    expect(report.errors).toEqual([`sandbox ${OWN}: daemon caído`]);
     expect(report.logs).toEqual(["issue-8-old.json"]);
   });
 });

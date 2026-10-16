@@ -91,7 +91,7 @@ function createRealAgent(config: Config, octokit: Octokit, log: (message: string
     {
       sbx: createSbxClient(runner),
       syncMirror: () =>
-        syncMirror(createMirrorDeps(runner), { reposDir: agent.reposDir, owner, repo, token, branch: agent.baseBranch }),
+        syncMirror(createMirrorDeps(runner), { path: agent.mirrorDir, owner, repo, token, branch: agent.baseBranch }),
       pulls: createPullRequestFinder(octokit, { owner, repo }),
       modelFor: (task) => selectModel(task.labels, agent.model, log),
       mainGuard: createMainGuard(octokit, { owner, repo }, AGENT_GIT_IDENTITY.email),
@@ -106,6 +106,7 @@ function createRealAgent(config: Config, octokit: Octokit, log: (message: string
       maxTurns: agent.maxTurns,
       timeoutMs: agent.timeoutMs,
       keepSandbox: agent.keepSandbox,
+      sandboxName: agent.sandboxName,
       sandboxToken: requireSandboxToken(config),
     },
   );

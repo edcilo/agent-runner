@@ -57,7 +57,7 @@ export interface MaintainDeps {
 
 export interface MaintenanceReport {
   dryRun: boolean;
-  /** Sandboxes `agent-issue-<n>` eliminados (o que se eliminarían). */
+  /** Sandbox del repositorio eliminado (o que se eliminaría). */
   sandboxes: string[];
   /** Logs del agente con más días que la retención. */
   logs: string[];
@@ -78,14 +78,14 @@ export interface MaintenanceReport {
   errors: string[];
 }
 
-const AGENT_SANDBOX = /^agent-issue-\d+$/;
 const AGENT_LOG = /^issue-\d+-.+\.(json|events\.jsonl)$/;
 const WORK_DIR = /^issue-\d+$/;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
  * Mantenimiento periódico (Fase 5). El runner ejecuta un job a la vez, así que mientras corre
- * el mantenimiento ningún agente está trabajando: todo sandbox `agent-issue-*` es huérfano.
+ * el mantenimiento ningún agente de este repositorio está trabajando: su sandbox es huérfano. Los
+ * sandboxes de otros repositorios no se tocan.
  */
 export async function maintain(deps: MaintainDeps, { dryRun }: { dryRun: boolean }): Promise<MaintenanceReport> {
   const report: MaintenanceReport = {
@@ -111,7 +111,8 @@ export async function maintain(deps: MaintainDeps, { dryRun }: { dryRun: boolean
     }
   };
 
-  for (const name of (await deps.sbx.list()).filter((sandbox) => AGENT_SANDBOX.test(sandbox))) {
+  const own = deps.config.agent.sandboxName;
+  for (const name of (await deps.sbx.list()).filter((sandbox) => sandbox === own)) {
     await apply("sandbox", report.sandboxes, name, () => deps.sbx.remove(name));
   }
 
