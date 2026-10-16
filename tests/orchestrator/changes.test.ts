@@ -38,6 +38,12 @@ describe("detectTaskChanges", () => {
     expect(detectTaskChanges(base, after, allow)?.sections).toEqual(["Contexto", "Restricciones"]);
   });
 
+  it("un cambio de la rama destino cuenta como edición", () => {
+    const after = { ...base, sections: { ...base.sections, targetBranch: "develop" } };
+
+    expect(detectTaskChanges(base, after, allow)?.sections).toEqual(["Rama destino"]);
+  });
+
   it("cuenta comentarios nuevos y editados de usuarios permitidos", () => {
     const after = {
       ...base,

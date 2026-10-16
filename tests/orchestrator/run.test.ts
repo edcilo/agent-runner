@@ -62,8 +62,14 @@ function agentReturning(result: AgentResult | (() => Promise<AgentResult>)): Age
   return { run: vi.fn(typeof result === "function" ? result : async () => result) };
 }
 
-function setup(options: { issue?: Partial<RawIssue>; agent?: AgentRunner; sender?: string } = {}) {
+function setup(
+  options: { issue?: Partial<RawIssue>; agent?: AgentRunner; sender?: string; branches?: string[] } = {},
+) {
   const github = fakeGitHub(options.issue);
+  const existing = options.branches ?? ["main", "develop"];
+  const branches = {
+    find: vi.fn(async (name: string) => (existing.includes(name) ? { name, url: `https://github.com/x/y/tree/${name}` } : undefined)),
+  };
   const workspace = { writeTaskFile: vi.fn(async () => "/work/issue-7/TASK.md") };
   const agent = options.agent ?? agentReturning({ status: "success" });
   const deps: RunDeps = {
@@ -74,10 +80,11 @@ function setup(options: { issue?: Partial<RawIssue>; agent?: AgentRunner; sender
     comments: github.comments,
     agent,
     workspace,
+    branches,
     run: { url: "https://run/1", runner: "mac-agent" },
     log: () => {},
   };
-  return { deps, github, workspace, agent };
+  return { deps, github, workspace, agent, branches };
 }
 
 /** Primera línea significativa de cada comentario (sin la marca). */
@@ -120,6 +127,58 @@ describe("runTask: validación", () => {
     expect(github.state.moves).toEqual(["blocked"]);
     expect(github.state.comments[0]).toContain("- Contexto\n- Criterios de aceptación\n- Cómo verificar");
     expect(agent.run).not.toHaveBeenCalled();
+  });
+});
+
+describe("runTask: rama destino por tarea", () => {
+  const withTarget = (value: string) => ({ issue: { body: `${VALID_BODY}\n\n### Rama destino\n\n${value}` } });
+
+  it("sin rama destino usa pullRequest.base y no consulta GitHub", async () => {
+    const { deps, agent, branches } = setup();
+
+    await runTask(deps, 7);
+
+    expect(agent.run).toHaveBeenCalledWith(expect.objectContaining({ base: "main" }));
+    expect(branches.find).not.toHaveBeenCalled();
+  });
+
+  it("con una rama destino existente, el agente trabaja sobre ella", async () => {
+    const { deps, agent, branches } = setup(withTarget("develop"));
+
+    await expect(runTask(deps, 7)).resolves.toMatchObject({ outcome: "succeeded" });
+    expect(branches.find).toHaveBeenCalledWith("develop");
+    expect(agent.run).toHaveBeenCalledWith(expect.objectContaining({ base: "develop" }));
+  });
+
+  it("si la rama destino no existe, la tarea queda Blocked sin ejecutar al agente", async () => {
+    const { deps, github, agent } = setup(withTarget("release/9"));
+
+    const result = await runTask(deps, 7);
+
+    expect(result).toEqual({ outcome: "invalid", targetBranch: "release/9", problem: "not-found" });
+    expect(github.state.labels).toEqual([LABELS.failed]);
+    expect(github.state.moves).toEqual(["blocked"]);
+    expect(github.state.comments[0]).toContain("`release/9`");
+    expect(agent.run).not.toHaveBeenCalled();
+  });
+
+  it("un nombre de rama inválido se rechaza sin consultar GitHub", async () => {
+    const { deps, agent, branches } = setup(withTarget("a..b"));
+
+    await expect(runTask(deps, 7)).resolves.toEqual({ outcome: "invalid", targetBranch: "a..b", problem: "invalid-name" });
+    expect(branches.find).not.toHaveBeenCalled();
+    expect(agent.run).not.toHaveBeenCalled();
+  });
+
+  it("cambiar la rama destino durante la ejecución reencola la tarea", async () => {
+    const { deps, github } = setup(withTarget("develop"));
+    deps.agent = agentReturning(async () => {
+      github.state.body = `${VALID_BODY}\n\n### Rama destino\n\nmain`;
+      return { status: "success" };
+    });
+
+    await expect(runTask(deps, 7)).resolves.toMatchObject({ requeued: true });
+    expect(github.state.comments.at(-1)).toContain("Rama destino");
   });
 });
 

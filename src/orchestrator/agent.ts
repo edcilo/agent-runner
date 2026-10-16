@@ -6,6 +6,8 @@ export interface AgentInput {
   task: Task;
   /** Ruta absoluta del TASK.md generado para el agente. */
   taskFile: string;
+  /** Rama destino de esta tarea; sin ella, la del repositorio (`pullRequest.base`). */
+  base?: string;
 }
 
 export type AgentResult =

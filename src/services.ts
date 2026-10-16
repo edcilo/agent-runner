@@ -72,6 +72,7 @@ export function createRunDeps(
     comments: createCommentGateway(octokit, repo),
     agent: simulate ? createSimulatedAgent(simulate) : createRealAgent(config, octokit, log),
     workspace: createWorkspace(config.workDir),
+    branches: createBranchFinder(octokit, repo),
     run: runContextFromEnv(env),
     log,
     ...(simulate ? {} : { previousWork: createPreviousWorkLookup(octokit, repo) }),
@@ -96,8 +97,8 @@ function createRealAgent(config: Config, octokit: Octokit, log: (message: string
   return createSandboxAgent(
     {
       sbx: createSbxClient(runner),
-      syncMirror: () =>
-        syncMirror(createMirrorDeps(runner), { path: agent.mirrorDir, owner, repo, token, branch: agent.baseBranch }),
+      syncMirror: (branch) =>
+        syncMirror(createMirrorDeps(runner), { path: agent.mirrorDir, owner, repo, token, branch }),
       pulls: createPullRequestFinder(octokit, { owner, repo }),
       modelFor: (task) => selectModel(task.labels, agent.model, log),
       mainGuard: createMainGuard(octokit, { owner, repo }, AGENT_GIT_IDENTITY.email),

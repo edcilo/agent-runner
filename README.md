@@ -36,7 +36,7 @@ Para ver el estado de todo, usa `agent-runner status`.
 | `agent:ready` | Ready for agent | Lista para el agente (la pones tú, o el orquestador al reencolar) |
 | `agent:working` | In progress | El agente está trabajando |
 | `agent:review` | In review | Terminó; revisa el PR |
-| `agent:failed` | Blocked | Falló, faltan secciones, el PR quedó en borrador o se interrumpió; ver el comentario en el issue |
+| `agent:failed` | Blocked | Falló, faltan secciones, la rama destino no existe, el PR quedó en borrador o se interrumpió; ver el comentario en el issue |
 | `agent:changed` | — | (Opcional, manual) Fuerza el reencolado al terminar la ejecución actual. Los cambios en la tarea se detectan solos |
 
 ## Orquestador `agent-runner`
@@ -45,14 +45,14 @@ CLI en TypeScript que invoca el workflow [`agent-run.yml`](.github/workflows/age
 
 ### Cómo trabaja el agente
 
-1. Sincroniza una **copia espejo** del repositorio en `~/.agent-runner/<owner>/<repo>/repo` (HTTPS, idéntica a `origin/main`).
+1. Sincroniza una **copia espejo** del repositorio en `~/.agent-runner/<owner>/<repo>/repo` (HTTPS, idéntica a `origin/<rama destino>`). La rama destino es el campo **Rama destino** de la tarea o, si está vacío, `pullRequest.base`; si la tarea indica una rama que no existe, queda *Blocked* sin ejecutar al agente.
 2. Prepara el **Docker Sandbox** del repositorio, `agent-<repo>`, en *clone mode* (`sbx create --clone`): el agente trabaja en un clon privado; la copia espejo se monta solo lectura. El sandbox **se reutiliza** entre tareas, y conserva lo ignorado por git (`node_modules`) y las imágenes de su Docker:
    - si ya existe, se **reinicia**: rama base idéntica a `origin`, sin cambios, ramas, hooks ni contenedores de la tarea anterior, y sin el historial ni la memoria de Claude;
    - se **recrea** si no tiene metadatos, pasa de `AGENT_SANDBOX_MAX_AGE_DAYS`, cambió `sandbox.template`, el reinicio falla o su disco pasa del 85 %.
 3. Registra el **token del agente** solo para ese sandbox (`sbx secret set github --sandbox …`); el proxy de `sbx` lo inyecta y el agente no puede leerlo. La credencial de Claude (suscripción) también la inyecta `sbx`.
 4. Copia `TASK.md` a `/home/agent/task/` y ejecuta **Claude Code** sin interacción (`claude -p` con las reglas del agente, modelo, límite de turnos y timeout). La salida es `stream-json`: cada evento se guarda en el log **a medida que llega**.
-5. El agente trabaja en `agent/issue-<n>`, verifica, hace commits como `agent-runner`, hace push y abre o actualiza el PR.
-6. El orquestador busca el PR, verifica que el agente **no haya escrito en la rama base ni en ninguna de `protectedBranches`** (capa 3: compara con el SHA que cada una tenía justo antes de ejecutar al agente), comenta el resultado, guarda el **log completo** y el **log de eventos** en `~/.agent-runner/<owner>/<repo>/logs/` y **libera el sandbox** siempre: elimina los contenedores, borra el token y lo detiene (`sbx stop`), conservando su disco.
+5. El agente trabaja en `agent/issue-<n>`, verifica, hace commits como `agent-runner`, hace push y abre o actualiza el PR hacia la rama destino. En una reejecución en la que cambió la rama destino, rebasa su rama y cambia la base del PR (`gh pr edit --base`).
+6. El orquestador busca el PR, comprueba que apunte a la rama destino, verifica que el agente **no haya escrito en la rama base ni en ninguna de `protectedBranches`** (capa 3: compara con el SHA que cada una tenía justo antes de ejecutar al agente), comenta el resultado, guarda el **log completo** y el **log de eventos** en `~/.agent-runner/<owner>/<repo>/logs/` y **libera el sandbox** siempre: elimina los contenedores, borra el token y lo detiene (`sbx stop`), conservando su disco.
 
 ### Tipos de fallo
 
@@ -64,6 +64,7 @@ CLI en TypeScript que invoca el workflow [`agent-run.yml`](.github/workflows/age
 | `timeout` | El agente superó `agent.timeoutMinutes`. El comentario muestra el **último progreso** (su último mensaje y su última acción) |
 | `invalid_output` · `no_pr` | Salida no interpretable o el agente terminó sin abrir un PR |
 | `draft_pr` | El agente abrió el PR en borrador: la verificación no pasó |
+| `wrong_base` | El PR apunta a otra rama que la rama destino de la tarea |
 | `main_push` | ⚠️ El agente escribió directamente en la rama base o en una rama protegida (no se revierte nada automáticamente) |
 | `interrupted` | El job se canceló o se agotó, o la Mac se reinició (lo marca `recover`, en el job o en el mantenimiento) |
 | `agent_error` · `orchestrator_error` | Error al preparar el sandbox o del propio orquestador |
@@ -135,7 +136,7 @@ Versionada con el código. El orquestador la lee **siempre desde la rama por def
 |---|---|---|
 | `allowlist` | Sí | — (usuarios que pueden crear tareas y poner `agent:ready`) |
 | `project` | Sí | — (número del Project del dueño del repositorio) |
-| `pullRequest.base` | No | `main` (rama destino de los PR y base de la rama del agente) |
+| `pullRequest.base` | No | `main` (rama destino de los PR y base de la rama del agente; una tarea puede indicar otra con el campo **Rama destino**) |
 | `protectedBranches` | No | `[pullRequest.base]` |
 | `agent.model` | No | `claude-opus-5-5` (una etiqueta `model:*` del issue tiene prioridad) |
 | `agent.timeoutMinutes` | No | `45` |

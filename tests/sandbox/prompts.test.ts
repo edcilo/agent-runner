@@ -80,6 +80,14 @@ describe("buildSystemPrompt", () => {
     expect(buildSystemPrompt({ ...ctx, base: "develop" })).toContain("gh pr create --base develop");
   });
 
+  it("en una reejecución, mueve la rama y el PR a la base actual de la tarea", () => {
+    const rules = buildSystemPrompt({ ...ctx, base: "develop" });
+
+    expect(rules).toContain("rebase");
+    expect(rules).toContain("--force-with-lease");
+    expect(rules).toContain("gh pr edit --base develop");
+  });
+
   it("prohíbe hacer push a todas las ramas protegidas, sin repetir la base", () => {
     const rules = buildSystemPrompt({ ...ctx, base: "develop", protectedBranches: ["main", "develop"] });
 

@@ -7,6 +7,7 @@ export const SECTION_TITLES: [keyof TaskSections, string][] = [
   ["files", "Archivos o módulos implicados"],
   ["constraints", "Restricciones"],
   ["verification", "Cómo verificar"],
+  ["targetBranch", "Rama destino"],
 ];
 
 /** Rama y PR que el agente dejó en una ejecución anterior de la misma tarea. */

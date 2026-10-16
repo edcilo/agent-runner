@@ -137,7 +137,19 @@ export const commentTemplates = {
         "Completa la descripción y vuelve a poner la etiqueta `agent:ready`.",
     );
   },
+
+  invalidBranch(run: RunContext, branch: string, problem: TargetBranchProblem): string {
+    const what = problem === "not-found" ? "no existe en el repositorio" : "no es un nombre de rama válido";
+    return compose(
+      run,
+      `⚠️ **La tarea no se puede ejecutar:** la **Rama destino** \`${branch}\` ${what}.\n\n` +
+        "Corrige el campo (o déjalo vacío para usar la rama configurada) y vuelve a poner la etiqueta `agent:ready`.",
+    );
+  },
 };
+
+/** Por qué no se puede usar la rama destino de una tarea. */
+export type TargetBranchProblem = "not-found" | "invalid-name";
 
 function compose(run: RunContext, body: string, meta?: CommentMeta): string {
   const header = meta ? `${AGENT_COMMENT_MARKER}\n${metaComment(meta)}` : AGENT_COMMENT_MARKER;

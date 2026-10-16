@@ -47,6 +47,7 @@ El agente **solo sabe lo que escribas aquí** y lo que haya en el código del re
 | **Archivos o módulos implicados** | No | Rutas o módulos que probablemente haya que tocar. Le ahorran tiempo de exploración. |
 | **Restricciones** | No | Lo que **no** debe hacer: dependencias nuevas, carpetas fuera de alcance, etc. |
 | **Cómo verificar** | Sí | Comandos que comprueban el resultado (tests, scripts). El agente los ejecuta antes de abrir el PR. |
+| **Rama destino** | No | Rama a la que irá el PR, si no es la configurada (`pullRequest.base`). Debe existir. Cambiarla mientras el agente trabaja reencola la tarea, y en la reejecución el agente mueve su rama y el PR a la nueva base. |
 
 **Consejos para una buena tarea**
 - **Criterios con ejemplos concretos de entrada y salida:** "`slug.sh "Hola Mundo"` imprime `hola-mundo`" es mejor que "convierte bien el texto".
@@ -144,6 +145,8 @@ El comentario de fallo siempre trae el **motivo** y **qué hacer**. Los casos m�
 | Motivo | Qué hacer |
 |---|---|
 | **Faltan secciones** | Completa las secciones indicadas y vuelve a poner `agent:ready`. |
+| **Rama destino inexistente o inválida** | Corrige el campo **Rama destino** (o déjalo vacío) y vuelve a poner `agent:ready`. |
+| **El PR apunta a otra rama** (`wrong_base`) | Cambia la base del PR (`gh pr edit <n> --base <rama>`) o vuelve a poner `agent:ready` para que el agente lo corrija. |
 | **PR en borrador** (la verificación no pasó) | Revisa el PR. Corrige o aclara la tarea y vuelve a poner `agent:ready` (retoma la rama). |
 | **Tiempo agotado** (`timeout`) | El comentario muestra el **último progreso**. Divide la tarea (o aumenta `agent.timeoutMinutes` en `.github/agent-runner.yml`) y vuelve a poner `agent:ready`. |
 | **Límite de uso de Claude** | **Nada:** el mantenimiento la reintenta sola cuando se reinicia el límite (hasta 3 veces). |

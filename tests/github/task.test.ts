@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { AGENT_COMMENT_MARKER, parseIssueBody } from "../../src/github/task.js";
+import { AGENT_COMMENT_MARKER, isValidBranchName, parseIssueBody } from "../../src/github/task.js";
 
 const issue1Body = readFileSync(new URL("../fixtures/issue-1-body.md", import.meta.url), "utf8");
 
@@ -51,6 +51,15 @@ describe("parseIssueBody", () => {
     expect(sections.constraints).toBeUndefined();
   });
 
+  it("lee la rama destino opcional, sin espacios ni comillas invertidas", () => {
+    const body = (value: string) => `### Objetivo\n\nA\n\n### Rama destino\n\n${value}\n`;
+
+    expect(parseIssueBody(body("develop")).sections.targetBranch).toBe("develop");
+    expect(parseIssueBody(body("  `release/1.2`  ")).sections.targetBranch).toBe("release/1.2");
+    expect(parseIssueBody(body("_No response_")).sections.targetBranch).toBeUndefined();
+    expect(parseIssueBody(body("_No response_")).missing).not.toContain("Rama destino");
+  });
+
   it("conserva encabezados ### desconocidos como parte del contenido", () => {
     const body = "### Contexto\n\nAntecedentes\n\n### Nota interna\n\nDetalle\n\n### Objetivo\n\nA";
 
@@ -77,6 +86,19 @@ describe("parseIssueBody", () => {
     expect(parseIssueBody(null).missing).toHaveLength(4);
     expect(parseIssueBody("").missing).toHaveLength(4);
   });
+});
+
+describe("isValidBranchName", () => {
+  it.each(["main", "develop", "release/1.2", "feature/x_y-z", "v2.0"])("acepta %s", (name) => {
+    expect(isValidBranchName(name)).toBe(true);
+  });
+
+  it.each(["", "-x", "/x", "x/", "a..b", "a b", "x.lock", "a//b", "rama;rm", "dos\nlíneas", "a@{b", "x".repeat(256)])(
+    "rechaza %j",
+    (name) => {
+      expect(isValidBranchName(name)).toBe(false);
+    },
+  );
 });
 
 describe("AGENT_COMMENT_MARKER", () => {

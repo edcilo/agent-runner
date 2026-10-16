@@ -38,6 +38,7 @@ describe("commentTemplates", () => {
     t.requeued(run, "título"),
     t.changesPending(run, "título"),
     t.invalidTask(run, ["Contexto"]),
+    t.invalidBranch(run, "develop", "not-found"),
   ];
 
   it("todas empiezan con la marca del orquestador", () => {
@@ -117,6 +118,21 @@ describe("commentTemplates", () => {
 
     expect(body).toContain("- Contexto\n- Cómo verificar");
     expect(body).toContain("`agent:ready`");
+  });
+});
+
+describe("invalidBranch", () => {
+  it("explica que la rama destino no existe y cómo continuar", () => {
+    const body = t.invalidBranch(run, "develop", "not-found");
+
+    expect(body).toContain("`develop`");
+    expect(body).toMatch(/no existe/);
+    expect(body).toContain("Rama destino");
+    expect(body).toContain("`agent:ready`");
+  });
+
+  it("distingue un nombre de rama inválido", () => {
+    expect(t.invalidBranch(run, "a..b", "invalid-name")).toMatch(/no es un nombre de rama válido/);
   });
 });
 

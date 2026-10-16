@@ -4,6 +4,8 @@ import type { RepoRef } from "./issues.js";
 export interface OpenPullRequest {
   url: string;
   draft: boolean;
+  /** Rama a la que apunta el PR. */
+  base: string;
 }
 
 export interface PullRequestFinder {
@@ -22,7 +24,7 @@ export function createPullRequestFinder(octokit: Octokit, { owner, repo }: RepoR
         per_page: 5,
       });
       const pr = data[0];
-      return pr ? { url: pr.html_url, draft: pr.draft === true } : undefined;
+      return pr ? { url: pr.html_url, draft: pr.draft === true, base: pr.base.ref } : undefined;
     },
   };
 }

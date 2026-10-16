@@ -11,12 +11,12 @@ function octokitWith(data: unknown[]) {
 describe("createPullRequestFinder", () => {
   it("busca PRs abiertos cuyo head es la rama del agente", async () => {
     const { octokit, list } = octokitWith([
-      { html_url: "https://github.com/edcilo/docker-sandbox-test/pull/9", draft: false },
+      { html_url: "https://github.com/edcilo/docker-sandbox-test/pull/9", draft: false, base: { ref: "develop" } },
     ]);
 
     const pr = await createPullRequestFinder(octokit, repo).findOpen("agent/issue-12");
 
-    expect(pr).toEqual({ url: "https://github.com/edcilo/docker-sandbox-test/pull/9", draft: false });
+    expect(pr).toEqual({ url: "https://github.com/edcilo/docker-sandbox-test/pull/9", draft: false, base: "develop" });
     expect(list).toHaveBeenCalledWith({
       ...repo,
       state: "open",
@@ -26,11 +26,12 @@ describe("createPullRequestFinder", () => {
   });
 
   it("indica si el PR es borrador", async () => {
-    const { octokit } = octokitWith([{ html_url: "u", draft: true }]);
+    const { octokit } = octokitWith([{ html_url: "u", draft: true, base: { ref: "main" } }]);
 
     await expect(createPullRequestFinder(octokit, repo).findOpen("agent/issue-12")).resolves.toEqual({
       url: "u",
       draft: true,
+      base: "main",
     });
   });
 

@@ -15,6 +15,7 @@ import type { SbxClient } from "./sbx.js";
 export interface SandboxAgentOptions {
   owner: string;
   repo: string;
+  /** Rama destino del repositorio (`pullRequest.base`); una tarea puede indicar otra. */
   base: string;
   maxTurns: number;
   timeoutMs: number;
@@ -34,7 +35,8 @@ export interface SandboxAgentOptions {
 
 export interface SandboxAgentDeps {
   sbx: SbxClient;
-  syncMirror(): Promise<Mirror>;
+  /** Sincroniza la copia espejo con `origin/<branch>`. */
+  syncMirror(branch: string): Promise<Mirror>;
   pulls: PullRequestFinder;
   modelFor(task: Task): string;
   /** Capa 3: detecta commits del agente en la rama base. */
@@ -58,9 +60,9 @@ export function createSandboxAgent(deps: SandboxAgentDeps, options: SandboxAgent
   const { sbx, log } = deps;
 
   return {
-    async run({ task, taskFile }) {
+    async run({ task, taskFile, base = options.base }) {
       await sbx.checkReady();
-      const mirror = await deps.syncMirror();
+      const mirror = await deps.syncMirror(base);
       log(`#${task.number}: copia espejo en ${mirror.headSha.slice(0, 7)}`);
 
       const name = options.sandboxName;
@@ -69,7 +71,7 @@ export function createSandboxAgent(deps: SandboxAgentDeps, options: SandboxAgent
         owner: options.owner,
         repo: options.repo,
         issueNumber: task.number,
-        base: options.base,
+        base,
         protectedBranches: options.protectedBranches,
         workspace: mirror.path,
         taskFile: REMOTE_TASK_FILE,
@@ -77,10 +79,10 @@ export function createSandboxAgent(deps: SandboxAgentDeps, options: SandboxAgent
       const model = deps.modelFor(task);
 
       try {
-        await prepareSandbox(deps, options, { name, workspace: mirror.path, issue: task.number });
+        await prepareSandbox(deps, options, { name, workspace: mirror.path, issue: task.number, base });
         await sbx.copyIn(name, taskFile, REMOTE_TASK_FILE);
         // Capa 3: SHA de cada rama vigilada justo antes del agente. Sin él no se puede verificar.
-        const watched = [...new Set([options.base, ...options.protectedBranches])];
+        const watched = [...new Set([base, ...options.protectedBranches])];
         const before = await deps.mainGuard.snapshot(watched);
 
         log(`#${task.number}: agente en ejecución (${model})`);
@@ -100,7 +102,7 @@ export function createSandboxAgent(deps: SandboxAgentDeps, options: SandboxAgent
           await events?.close().catch(() => undefined);
         }
         const branch = agentBranch(task.number);
-        let result = await interpret(execution, deps.pulls, branch, options.timeoutMs, ctx.workspace);
+        let result = await interpret(execution, deps.pulls, { branch, base }, options.timeoutMs, ctx.workspace);
 
         // Capa 3: se verifica siempre, con cualquier desenlace. Si la verificación falla, se propaga:
         // sin poder comprobar la rama base, la tarea no se da por buena.
@@ -154,7 +156,7 @@ export function createSandboxAgent(deps: SandboxAgentDeps, options: SandboxAgent
 async function prepareSandbox(
   deps: SandboxAgentDeps,
   options: SandboxAgentOptions,
-  { name, workspace, issue }: { name: string; workspace: string; issue: number },
+  { name, workspace, issue, base }: { name: string; workspace: string; issue: number; base: string },
 ): Promise<void> {
   const { sbx, sandboxState, log } = deps;
   const create = async () => {
@@ -186,7 +188,7 @@ async function prepareSandbox(
   // El token va antes del reinicio: `git fetch` de origin (GitHub) lo necesita.
   await sbx.setGitHubToken(name, options.sandboxToken);
   await configureGitIdentity(sbx, name);
-  const reset = await sbx.exec(name, buildResetCommand(workspace, options.base), { timeoutMs: RESET_TIMEOUT_MS });
+  const reset = await sbx.exec(name, buildResetCommand(workspace, base), { timeoutMs: RESET_TIMEOUT_MS });
   if (reset.exitCode !== 0) {
     log(`#${issue}: se recrea ${name}: el reinicio falló (${reset.exitCode}): ${reset.stderr.trim().slice(0, 300)}`);
     await sbx.remove(name);
@@ -217,7 +219,7 @@ async function configureGitIdentity(sbx: SbxClient, name: string): Promise<void>
 async function interpret(
   execution: CommandResult,
   pulls: PullRequestFinder,
-  branch: string,
+  { branch, base }: { branch: string; base: string },
   timeoutMs: number,
   workspace: string,
 ): Promise<AgentResult> {
@@ -258,6 +260,16 @@ async function interpret(
       hint: FAILURE_HINTS.no_pr,
       log: output.result,
       usage: output.usage,
+    });
+  }
+  if (pr.base !== base) {
+    return failure({
+      kind: "wrong_base",
+      reason: `El PR apunta a \`${pr.base}\`, pero la rama destino de la tarea es \`${base}\`.`,
+      hint: FAILURE_HINTS.wrong_base,
+      log: output.result,
+      usage: output.usage,
+      prUrl: pr.url,
     });
   }
   if (pr.draft) {

@@ -82,7 +82,9 @@ function setup(
     syncMirror: vi.fn(async () => (calls.push("mirror"), { path: WORKSPACE, headSha: "abc123" })),
     pulls: {
       findOpen: vi.fn(async () =>
-        "pr" in overrides ? overrides.pr : { url: "https://github.com/edcilo/docker-sandbox-test/pull/9", draft: false },
+        "pr" in overrides
+          ? overrides.pr
+          : { url: "https://github.com/edcilo/docker-sandbox-test/pull/9", draft: false, base: "main" },
       ),
     } as SandboxAgentDeps["pulls"],
     modelFor: vi.fn(() => "claude-opus-5-5"),
@@ -116,6 +118,56 @@ function setup(
   };
   return { deps, sbx, calls, events };
 }
+
+describe("createSandboxAgent: rama destino por tarea", () => {
+  const input = { task, taskFile: "/work/issue-12/TASK.md", base: "develop" };
+
+  it("sincroniza, reinicia, vigila y le indica al agente la rama destino de la tarea", async () => {
+    const { deps, sbx, calls } = setup({
+      existing: [NAME],
+      meta: { createdAt: new Date(NOW - DAY).toISOString() },
+      pr: { url: "u", draft: false, base: "develop" },
+    });
+    const resetDevelop = buildResetCommand(WORKSPACE, "develop");
+    vi.mocked(sbx.exec).mockImplementation(async (_name, args) => {
+      if (args[0] === "git") return result({});
+      if (args[2] === resetDevelop[2]) return calls.push(`reset ${args.at(-1)}`), result({});
+      if (args[2] === RELEASE_SCRIPT) return result({});
+      calls.push("claude");
+      return result({ stdout: okOutput });
+    });
+
+    const outcome = await createSandboxAgent(deps, { ...options, protectedBranches: ["main"] }).run(input);
+
+    expect(outcome).toMatchObject({ status: "success" });
+    expect(deps.syncMirror).toHaveBeenCalledWith("develop");
+    expect(calls).toContain("reset develop");
+    expect(calls).toContain("snapshot develop,main");
+    const claude = vi.mocked(sbx.exec).mock.calls.find(([, args]) => args.includes("--append-system-prompt"))!;
+    expect(claude[1].join(" ")).toContain("gh pr create --base develop");
+  });
+
+  it("sin rama de la tarea usa la del repositorio", async () => {
+    const { deps } = setup();
+
+    await createSandboxAgent(deps, options).run({ task, taskFile: "/work/issue-12/TASK.md" });
+
+    expect(deps.syncMirror).toHaveBeenCalledWith("main");
+  });
+
+  it("falla si el PR quedó apuntando a otra rama", async () => {
+    const { deps } = setup({ pr: { url: "https://github.com/x/y/pull/5", draft: false, base: "main" } });
+
+    const outcome = await createSandboxAgent(deps, options).run(input);
+
+    expect(outcome).toMatchObject({
+      status: "failure",
+      kind: "wrong_base",
+      prUrl: "https://github.com/x/y/pull/5",
+    });
+    expect(outcome.status === "failure" && outcome.reason).toMatch(/`main`.*`develop`/);
+  });
+});
 
 describe("createSandboxAgent", () => {
   it("camino feliz: crea el sandbox, ejecuta Claude, encuentra el PR y lo detiene sin borrarlo", async () => {
@@ -246,7 +298,7 @@ describe("createSandboxAgent", () => {
   });
 
   it("un PR en borrador es un fallo de verificación, con el enlace al PR", async () => {
-    const { deps } = setup({ pr: { url: "https://github.com/x/y/pull/5", draft: true } });
+    const { deps } = setup({ pr: { url: "https://github.com/x/y/pull/5", draft: true, base: "main" } });
 
     await expect(createSandboxAgent(deps, options).run({ task, taskFile: "t" })).resolves.toMatchObject({
       status: "failure",
@@ -464,7 +516,7 @@ describe("createSandboxAgent", () => {
       const { deps } = setup({
         claude: { timedOut: true, exitCode: null },
         branchExists: true,
-        pr: { url: "https://github.com/edcilo/docker-sandbox-test/pull/11", draft: false },
+        pr: { url: "https://github.com/edcilo/docker-sandbox-test/pull/11", draft: false, base: "main" },
       });
 
       const outcome = await createSandboxAgent(deps, options).run({ task, taskFile: "t" });

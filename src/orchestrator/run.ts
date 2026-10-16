@@ -1,9 +1,15 @@
 import type { Config } from "../config/config.js";
 import type { Board } from "../github/board.js";
-import { commentTemplates, type CommentGateway, type RunContext } from "../github/comments.js";
+import {
+  commentTemplates,
+  type CommentGateway,
+  type RunContext,
+  type TargetBranchProblem,
+} from "../github/comments.js";
+import type { BranchFinder } from "../github/branches.js";
 import { fetchTask, type IssueGateway } from "../github/issues.js";
 import { applyAgentState, clearFlag, type LabelGateway } from "../github/labels.js";
-import type { Task } from "../github/task.js";
+import { isValidBranchName, type Task } from "../github/task.js";
 import { FAILURE_HINTS, type FailureKind } from "../sandbox/failures.js";
 import type { AgentResult, AgentRunner } from "./agent.js";
 import { describeChanges, detectTaskChanges } from "./changes.js";
@@ -18,6 +24,8 @@ export interface RunDeps {
   comments: CommentGateway;
   agent: AgentRunner;
   workspace: Workspace;
+  /** Para comprobar que existe la rama destino de la tarea. */
+  branches: Pick<BranchFinder, "find">;
   run: RunContext;
   log: (message: string) => void;
   /** Rama y PR de una ejecución anterior (solo con el agente real); se agregan a TASK.md. */
@@ -29,6 +37,7 @@ export type SkipReason = "closed" | "not-ready" | "author-not-allowed" | "sender
 export type RunResult =
   | { outcome: "skipped"; reason: SkipReason }
   | { outcome: "invalid"; missing: string[] }
+  | { outcome: "invalid"; targetBranch: string; problem: TargetBranchProblem }
   | { outcome: "succeeded"; prUrl?: string; requeued?: true }
   | { outcome: "failed"; kind: FailureKind; reason: string; requeued?: true };
 
@@ -54,7 +63,20 @@ export async function runTask(
     return { outcome: "invalid", missing: task.missingSections };
   }
 
-  log(`#${issueNumber}: tomada`);
+  const target = task.sections.targetBranch;
+  if (target !== undefined) {
+    const problem = await checkTargetBranch(deps, target);
+    if (problem) {
+      log(`#${issueNumber}: rama destino \`${target}\` no usable (${problem})`);
+      await applyAgentState(deps.labels, issueNumber, task.labels, "failed", config.labels);
+      await deps.board.moveIssue(issueNumber, "blocked");
+      await deps.comments.createComment(issueNumber, commentTemplates.invalidBranch(deps.run, target, problem));
+      return { outcome: "invalid", targetBranch: target, problem };
+    }
+  }
+  const base = target ?? config.agent.baseBranch;
+
+  log(`#${issueNumber}: tomada (rama destino ${base})`);
   const labels = await applyAgentState(deps.labels, issueNumber, task.labels, "working", config.labels);
   await deps.board.moveIssue(issueNumber, "inProgress");
   await deps.comments.createComment(issueNumber, commentTemplates.taken(deps.run));
@@ -64,7 +86,7 @@ export async function runTask(
     const previous = await lookupPreviousWork(deps, issueNumber);
     const taskFile = await deps.workspace.writeTaskFile(issueNumber, renderTaskFile(task, config.allowlist, previous));
     log(`#${issueNumber}: TASK.md en ${taskFile}`);
-    agentResult = await runAgent(deps.agent, task, taskFile);
+    agentResult = await runAgent(deps.agent, task, taskFile, base);
   } catch (error) {
     // Error del propio orquestador: se intenta no dejar la tarea atascada en In progress.
     const reason = errorMessage(error);
@@ -100,9 +122,14 @@ function validate(task: Task, config: Config, sender: string | undefined): SkipR
   return undefined;
 }
 
-async function runAgent(agent: AgentRunner, task: Task, taskFile: string): Promise<AgentResult> {
+async function checkTargetBranch(deps: RunDeps, branch: string): Promise<TargetBranchProblem | undefined> {
+  if (!isValidBranchName(branch)) return "invalid-name";
+  return (await deps.branches.find(branch)) ? undefined : "not-found";
+}
+
+async function runAgent(agent: AgentRunner, task: Task, taskFile: string, base: string): Promise<AgentResult> {
   try {
-    return await agent.run({ task, taskFile });
+    return await agent.run({ task, taskFile, base });
   } catch (error) {
     return { status: "failure", kind: "agent_error", reason: errorMessage(error), hint: FAILURE_HINTS.agent_error };
   }
