@@ -138,6 +138,10 @@ export const commentTemplates = {
     );
   },
 
+  merged(run: RunContext, { base, prUrl }: { base: string; prUrl: string }): string {
+    return compose(run, `✅ **Mergeado en \`${base}\`** (${prUrl}). Se cierra la tarea.`);
+  },
+
   invalidBranch(run: RunContext, branch: string, problem: TargetBranchProblem): string {
     const what = problem === "not-found" ? "no existe en el repositorio" : "no es un nombre de rama válido";
     return compose(

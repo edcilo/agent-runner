@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { Command, CommanderError, InvalidArgumentError, Option } from "commander";
 import { ConfigError } from "./config/config.js";
 import type { CloseResult } from "./orchestrator/close.js";
+import type { MergedResult } from "./orchestrator/merged.js";
 import type { MaintenanceReport } from "./orchestrator/maintain.js";
 import type { RecoverResult } from "./orchestrator/recover.js";
 import type { StatusReport } from "./orchestrator/status.js";
@@ -11,6 +12,7 @@ import type { RunResult } from "./orchestrator/run.js";
 import {
   closeCommand,
   maintainCommand,
+  mergedCommand,
   recoverCommand,
   runCommand,
   sandboxLsCommand,
@@ -24,6 +26,7 @@ export interface CliHandlers {
   run(options: RunCommandOptions): Promise<RunResult>;
   show(options: { issue: number }): Promise<string>;
   close(options: { issue: number }): Promise<CloseResult>;
+  merged(options: { pr: number }): Promise<MergedResult>;
   recover(options: { issue: number }): Promise<RecoverResult>;
   maintain(options: { dryRun: boolean }): Promise<MaintenanceReport>;
   status(): Promise<{ text: string; json: StatusReport }>;
@@ -56,6 +59,7 @@ export function createProgram({
     run: runCommand,
     show: showCommand,
     close: closeCommand,
+    merged: mergedCommand,
     recover: recoverCommand,
     maintain: maintainCommand,
     status: statusCommand,
@@ -128,6 +132,17 @@ export function createProgram({
     .action(
       guarded(async ({ issue }: { issue: number }) => {
         print(JSON.stringify(await handlers.close({ issue }), null, 2));
+        return 0;
+      }),
+    );
+
+  program
+    .command("merged")
+    .description("Cierra el issue de un PR del agente mergeado en cualquier rama (lo invoca agent-merged.yml)")
+    .requiredOption("--pr <number>", "número del PR", parseIssueNumber)
+    .action(
+      guarded(async ({ pr }: { pr: number }) => {
+        print(JSON.stringify(await handlers.merged({ pr }), null, 2));
         return 0;
       }),
     );

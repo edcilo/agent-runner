@@ -28,3 +28,36 @@ export function createPullRequestFinder(octokit: Octokit, { owner, repo }: RepoR
     },
   };
 }
+
+/** Datos de un PR cerrado que usa `merged`. */
+export interface MergedPullRequest {
+  number: number;
+  url: string;
+  merged: boolean;
+  /** Rama en la que se mergeó. */
+  base: string;
+  /** Rama de origen del PR. */
+  head: string;
+  /** `owner/repo` de la rama de origen; undefined si el fork se borró. */
+  headRepo: string | undefined;
+}
+
+export interface PullRequestReader {
+  get(number: number): Promise<MergedPullRequest>;
+}
+
+export function createPullRequestReader(octokit: Octokit, { owner, repo }: RepoRef): PullRequestReader {
+  return {
+    async get(number) {
+      const { data } = await octokit.rest.pulls.get({ owner, repo, pull_number: number });
+      return {
+        number: data.number,
+        url: data.html_url,
+        merged: data.merged === true,
+        base: data.base.ref,
+        head: data.head.ref,
+        headRepo: data.head.repo?.full_name ?? undefined,
+      };
+    },
+  };
+}

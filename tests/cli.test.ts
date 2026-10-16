@@ -15,6 +15,7 @@ function setup(handlers: Partial<CliHandlers> = {}) {
     status: vi.fn().mockResolvedValue({ text: "Issues\n  ready: #21", json: { issues: { ready: [21] } } }),
     sandboxReset: vi.fn().mockResolvedValue({ sandbox: "agent-x", removed: true }),
     sandboxLs: vi.fn().mockResolvedValue("SANDBOX  ESTADO\nagent-x  stopped"),
+    merged: vi.fn().mockResolvedValue({ outcome: "closed", issue: 12, base: "develop" }),
     ...handlers,
   };
   const program = createProgram({
@@ -127,6 +128,24 @@ describe("agent-runner show", () => {
     expect(handlers.show).toHaveBeenCalledWith({ issue: 12 });
     expect(output).toContain("# Tarea");
     expect(exitCodes).toEqual([0]);
+  });
+});
+
+describe("agent-runner merged", () => {
+  it("llama al handler con el PR e imprime el resultado", async () => {
+    const { parse, handlers, output, exitCodes } = setup();
+
+    await parse("merged", "--pr", "20");
+
+    expect(handlers.merged).toHaveBeenCalledWith({ pr: 20 });
+    expect(output.join("\n")).toContain('"closed"');
+    expect(exitCodes).toEqual([0]);
+  });
+
+  it("rechaza --pr inválido", async () => {
+    const { parse } = setup();
+
+    await expect(parse("merged", "--pr", "x")).rejects.toThrow(/entero positivo/);
   });
 });
 

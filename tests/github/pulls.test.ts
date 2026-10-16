@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createPullRequestFinder } from "../../src/github/pulls.js";
+import { createPullRequestFinder, createPullRequestReader } from "../../src/github/pulls.js";
 
 const repo = { owner: "edcilo", repo: "docker-sandbox-test" };
 
@@ -39,5 +39,39 @@ describe("createPullRequestFinder", () => {
     const { octokit } = octokitWith([]);
 
     await expect(createPullRequestFinder(octokit, repo).findOpen("agent/issue-12")).resolves.toBeUndefined();
+  });
+});
+
+describe("createPullRequestReader", () => {
+  it("lee si el PR se mergeó, su base, su rama y el repositorio de la rama", async () => {
+    const get = vi.fn().mockResolvedValue({
+      data: {
+        number: 20,
+        html_url: "https://github.com/edcilo/docker-sandbox-test/pull/20",
+        merged: true,
+        base: { ref: "develop" },
+        head: { ref: "agent/issue-12", repo: { full_name: "edcilo/docker-sandbox-test" } },
+      },
+    });
+    const octokit = { rest: { pulls: { get } } } as never;
+
+    await expect(createPullRequestReader(octokit, repo).get(20)).resolves.toEqual({
+      number: 20,
+      url: "https://github.com/edcilo/docker-sandbox-test/pull/20",
+      merged: true,
+      base: "develop",
+      head: "agent/issue-12",
+      headRepo: "edcilo/docker-sandbox-test",
+    });
+    expect(get).toHaveBeenCalledWith({ ...repo, pull_number: 20 });
+  });
+
+  it("un fork borrado no tiene repositorio", async () => {
+    const get = vi.fn().mockResolvedValue({
+      data: { number: 3, html_url: "u", merged: false, base: { ref: "main" }, head: { ref: "x", repo: null } },
+    });
+    const octokit = { rest: { pulls: { get } } } as never;
+
+    expect((await createPullRequestReader(octokit, repo).get(3)).headRepo).toBeUndefined();
   });
 });

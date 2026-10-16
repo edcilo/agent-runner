@@ -8,12 +8,13 @@ import { selectModel } from "./config/models.js";
 import { createBoard, createProjectGateway } from "./github/board.js";
 import { createBranchFinder } from "./github/branches.js";
 import { commentTemplates, createCommentGateway, runContextFromEnv } from "./github/comments.js";
-import { createIssueGateway, fetchTask, labelNames } from "./github/issues.js";
+import { createIssueCloser, createIssueGateway, fetchTask, labelNames } from "./github/issues.js";
 import { applyAgentState, createLabelGateway } from "./github/labels.js";
 import { createMainGuard } from "./github/main-guard.js";
-import { createPullRequestFinder } from "./github/pulls.js";
+import { createPullRequestFinder, createPullRequestReader } from "./github/pulls.js";
 import { createSimulatedAgent, type AgentRunner } from "./orchestrator/agent.js";
 import { cleanupClosedTask, type CloseResult } from "./orchestrator/close.js";
+import { closeMergedTask, type MergedResult } from "./orchestrator/merged.js";
 import { createMaintenanceGateway } from "./github/maintenance-gateway.js";
 import { createRepoFiles } from "./github/repo-files.js";
 import { readTokenExpiration } from "./github/token-expiry.js";
@@ -145,6 +146,26 @@ export async function closeCommand({ issue }: { issue: number }): Promise<CloseR
       log: (message) => console.error(`[agent-runner] ${message}`),
     },
     issue,
+  );
+}
+
+/** Solo necesita el token y el repositorio: no lee `.github/agent-runner.yml`. */
+export async function mergedCommand({ pr }: { pr: number }): Promise<MergedResult> {
+  const { github } = loadMacConfig(process.env);
+  const octokit = new Octokit({ auth: github.token });
+  const repo = { owner: github.owner, repo: github.repo };
+  const issues = createIssueGateway(octokit, repo);
+  return closeMergedTask(
+    {
+      repo: `${github.owner}/${github.repo}`,
+      pulls: createPullRequestReader(octokit, repo),
+      issues,
+      closeIssue: createIssueCloser(octokit, repo).close,
+      comments: createCommentGateway(octokit, repo),
+      run: runContextFromEnv(process.env),
+      log: (message) => console.error(`[agent-runner] ${message}`),
+    },
+    pr,
   );
 }
 

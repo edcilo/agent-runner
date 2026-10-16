@@ -102,6 +102,10 @@ agent-runner run --issue <n> --simulate success|failure
 # Issue cerrado: quita las etiquetas agent:* y borra la rama huérfana (lo usa agent-close.yml)
 agent-runner close --issue <n>
 
+# PR del agente mergeado en cualquier rama: cierra su issue con "Mergeado en `<rama>`"
+# (lo usará agent-merged.yml). Idempotente: si el issue ya está cerrado, no hace nada
+agent-runner merged --pr <n>
+
 # Tras un job cancelado o agotado: elimina el sandbox y marca la tarea interrumpida (idempotente)
 agent-runner recover --issue <n>
 

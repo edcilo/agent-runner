@@ -39,6 +39,7 @@ describe("commentTemplates", () => {
     t.changesPending(run, "título"),
     t.invalidTask(run, ["Contexto"]),
     t.invalidBranch(run, "develop", "not-found"),
+    t.merged(run, { base: "develop", prUrl: "https://github.com/x/y/pull/20" }),
   ];
 
   it("todas empiezan con la marca del orquestador", () => {

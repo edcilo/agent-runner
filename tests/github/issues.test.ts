@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  createIssueCloser,
   createIssueGateway,
   fetchTask,
   type IssueGateway,
@@ -91,6 +92,23 @@ describe("createIssueGateway", () => {
       repo: "docker-sandbox-test",
       issue_number: 12,
       per_page: 100,
+    });
+  });
+});
+
+describe("createIssueCloser", () => {
+  it("cierra el issue como completado", async () => {
+    const update = vi.fn().mockResolvedValue({});
+    const octokit = { rest: { issues: { update } } } as never;
+
+    await createIssueCloser(octokit, { owner: "edcilo", repo: "docker-sandbox-test" }).close(12);
+
+    expect(update).toHaveBeenCalledWith({
+      owner: "edcilo",
+      repo: "docker-sandbox-test",
+      issue_number: 12,
+      state: "closed",
+      state_reason: "completed",
     });
   });
 });

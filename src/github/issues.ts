@@ -80,3 +80,16 @@ export async function fetchTask(gateway: IssueGateway, number: number): Promise<
       })),
   };
 }
+
+export interface IssueCloser {
+  /** Cierra el issue como completado. */
+  close(number: number): Promise<void>;
+}
+
+export function createIssueCloser(octokit: Octokit, { owner, repo }: RepoRef): IssueCloser {
+  return {
+    async close(number) {
+      await octokit.rest.issues.update({ owner, repo, issue_number: number, state: "closed", state_reason: "completed" });
+    },
+  };
+}
