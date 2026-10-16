@@ -13,6 +13,7 @@ const ctx: PromptContext = {
   repo: "docker-sandbox-test",
   issueNumber: 12,
   base: "main",
+  protectedBranches: ["main"],
   workspace: "/Users/edcilo/.agent-runner/repos/docker-sandbox-test",
   taskFile: "/home/agent/task/TASK.md",
 };
@@ -76,6 +77,13 @@ describe("buildSystemPrompt", () => {
 
   it("usa la rama base configurada", () => {
     expect(buildSystemPrompt({ ...ctx, base: "develop" })).toContain("`origin/develop`");
+    expect(buildSystemPrompt({ ...ctx, base: "develop" })).toContain("gh pr create --base develop");
+  });
+
+  it("prohíbe hacer push a todas las ramas protegidas, sin repetir la base", () => {
+    const rules = buildSystemPrompt({ ...ctx, base: "develop", protectedBranches: ["main", "develop"] });
+
+    expect(rules).toMatch(/Nunca hagas push ✱ a `develop`, `main` ni a otra rama/);
   });
 });
 

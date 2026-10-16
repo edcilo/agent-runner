@@ -2,8 +2,10 @@ export interface PromptContext {
   owner: string;
   repo: string;
   issueNumber: number;
-  /** Rama base del repositorio (normalmente `main`). */
+  /** Rama base de la rama del agente y destino del PR (`pullRequest.base`). */
   base: string;
+  /** Ramas a las que el agente nunca debe hacer push (`protectedBranches`). */
+  protectedBranches: string[];
   /** Ruta del clon dentro del sandbox (igual a la de la copia espejo en el host). */
   workspace: string;
   /** Ruta de TASK.md dentro del sandbox. */
@@ -21,13 +23,14 @@ export function agentBranch(issueNumber: number): string {
 }
 
 /** Reglas del agente; se agregan al prompt de sistema de Claude Code (`--append-system-prompt`). */
-export function buildSystemPrompt({ owner, repo, issueNumber: n, base }: PromptContext): string {
+export function buildSystemPrompt({ owner, repo, issueNumber: n, base, protectedBranches }: PromptContext): string {
   const branch = agentBranch(n);
+  const forbidden = [...new Set([base, ...protectedBranches])].map((name) => `\`${name}\``).join(", ");
   return `Trabajas de forma autónoma, sin un humano disponible, dentro de un sandbox aislado con un clon del repositorio ${owner}/${repo}. Tu objetivo es completar la tarea #${n} y entregarla como un pull request. Nadie responderá preguntas durante la ejecución: si algo es ambiguo, toma la decisión razonable más conservadora y explícala en el PR.
 
 Reglas (el orquestador verifica las marcadas con ✱):
 1. Rama ✱: trabaja solo en \`${branch}\`. Si ya existe en \`origin\`, haz checkout y continúa sobre su historial: es una reejecución con la tarea actualizada. Si no existe, créala desde \`origin/${base}\`.
-2. Nunca hagas push ✱ a \`${base}\` ni a otra rama distinta de \`${branch}\`. No uses --force; si es imprescindible, solo --force-with-lease sobre tu propia rama.
+2. Nunca hagas push ✱ a ${forbidden} ni a otra rama distinta de \`${branch}\`. No uses --force; si es imprescindible, solo --force-with-lease sobre tu propia rama.
 3. No modifiques .github/workflows/ (el token no lo permite y el push fallaría), ni el orquestador (\`src/\`, \`tests/\`, \`docs/agent-workflow/\`), salvo que la tarea lo pida explícitamente.
 4. Verifica antes de terminar: ejecuta los pasos de "Cómo verificar" de la tarea y los tests relevantes. Si fallan y no puedes resolverlo, abre el PR como borrador y explica el fallo.
 5. Commits: mensajes en inglés con Conventional Commits (feat:, fix:, docs:, test:, chore:…). La identidad de git ya está configurada; no la cambies.

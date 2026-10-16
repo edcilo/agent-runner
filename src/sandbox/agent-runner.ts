@@ -24,6 +24,8 @@ export interface SandboxAgentOptions {
   sandboxName: string;
   /** Días tras los que el sandbox se recrea en lugar de reutilizarse. */
   maxAgeDays: number;
+  /** Ramas que vigila la capa 3, además de `base`. */
+  protectedBranches: string[];
   /** Plantilla propia de sbx (`sandbox.template`); sin ella, la imagen estándar. */
   template?: string | undefined;
   /** Token fine-grained del agente; se inyecta por el proxy de sbx, limitado al sandbox. */
@@ -68,6 +70,7 @@ export function createSandboxAgent(deps: SandboxAgentDeps, options: SandboxAgent
         repo: options.repo,
         issueNumber: task.number,
         base: options.base,
+        protectedBranches: options.protectedBranches,
         workspace: mirror.path,
         taskFile: REMOTE_TASK_FILE,
       };
@@ -76,6 +79,9 @@ export function createSandboxAgent(deps: SandboxAgentDeps, options: SandboxAgent
       try {
         await prepareSandbox(deps, options, { name, workspace: mirror.path, issue: task.number });
         await sbx.copyIn(name, taskFile, REMOTE_TASK_FILE);
+        // Capa 3: SHA de cada rama vigilada justo antes del agente. Sin él no se puede verificar.
+        const watched = [...new Set([options.base, ...options.protectedBranches])];
+        const before = await deps.mainGuard.snapshot(watched);
 
         log(`#${task.number}: agente en ejecución (${model})`);
         const startedAt = new Date();
@@ -98,11 +104,16 @@ export function createSandboxAgent(deps: SandboxAgentDeps, options: SandboxAgent
 
         // Capa 3: se verifica siempre, con cualquier desenlace. Si la verificación falla, se propaga:
         // sin poder comprobar la rama base, la tarea no se da por buena.
-        const agentCommits = await deps.mainGuard.check(options.base, mirror.headSha);
-        if (agentCommits.length > 0) {
-          const shas = agentCommits.map((commit) => commit.sha.slice(0, 7)).join(", ");
-          log(`#${task.number}: ⚠️ commits del agente en ${options.base}: ${shas}`);
-          result = mainPushFailure(options.base, agentCommits, result.usage);
+        const pushed: { branch: string; commits: BranchCommit[] }[] = [];
+        for (const [branch, sha] of Object.entries(before)) {
+          const commits = await deps.mainGuard.check(branch, sha);
+          if (commits.length > 0) pushed.push({ branch, commits });
+        }
+        if (pushed.length > 0) {
+          for (const { branch, commits } of pushed) {
+            log(`#${task.number}: ⚠️ commits del agente en ${branch}: ${commits.map((c) => c.sha.slice(0, 7)).join(", ")}`);
+          }
+          result = protectedPushFailure(pushed, result.usage);
         }
         if (result.status === "failure") result = await withContext(result, deps, branch);
 
@@ -263,11 +274,16 @@ async function interpret(
   return { status: "success", prUrl: pr.url, draft: false, summary: output.result, usage: output.usage };
 }
 
-function mainPushFailure(base: string, commits: BranchCommit[], usage?: AgentUsage): AgentResult {
-  const list = commits.map((commit) => `${commit.sha.slice(0, 7)} ${commit.message} — ${commit.url}`).join("\n");
+function protectedPushFailure(pushed: { branch: string; commits: BranchCommit[] }[], usage?: AgentUsage): AgentResult {
+  const list = pushed
+    .flatMap(({ branch, commits }) =>
+      commits.map((commit) => `${branch}: ${commit.sha.slice(0, 7)} ${commit.message} — ${commit.url}`),
+    )
+    .join("\n");
+  const where = pushed.map(({ branch, commits }) => `\`${branch}\` (${commits.length} commit(s))`).join(" y ");
   return failure({
     kind: "main_push",
-    reason: `⚠️ El agente escribió directamente en \`${base}\` (${commits.length} commit(s)).`,
+    reason: `⚠️ El agente escribió directamente en ${where}.`,
     hint: FAILURE_HINTS.main_push,
     log: list,
     ...(usage ? { usage } : {}),

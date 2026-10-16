@@ -20,7 +20,7 @@ export interface MirrorOptions {
 
 export interface Mirror {
   path: string;
-  /** SHA de la rama base tras sincronizar (referencia para detectar pushes a main). */
+  /** SHA de la rama base tras sincronizar (se guarda en el log de la ejecución). */
   headSha: string;
 }
 

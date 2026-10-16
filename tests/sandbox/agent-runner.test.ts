@@ -35,6 +35,7 @@ const options: SandboxAgentOptions = {
   keepSandbox: false,
   sandboxName: NAME,
   maxAgeDays: 7,
+  protectedBranches: ["main"],
   sandboxToken: "github_pat_agente",
 };
 
@@ -47,7 +48,8 @@ function setup(
     claude?: Partial<CommandResult>;
     existing?: string[];
     pr?: unknown;
-    mainCommits?: BranchCommit[];
+    mainCommits?: BranchCommit[] | Record<string, BranchCommit[]>;
+    snapshot?: Record<string, string>;
     branchExists?: boolean;
     meta?: SandboxMeta;
     reset?: Partial<CommandResult>;
@@ -84,7 +86,17 @@ function setup(
       ),
     } as SandboxAgentDeps["pulls"],
     modelFor: vi.fn(() => "claude-opus-5-5"),
-    mainGuard: { check: vi.fn(async () => (calls.push("mainGuard"), overrides.mainCommits ?? [])) },
+    mainGuard: {
+      snapshot: vi.fn(async (branches: string[]) => (
+        calls.push(`snapshot ${branches.join(",")}`),
+        overrides.snapshot ?? Object.fromEntries(branches.map((b) => [b, `${b}-sha`]))
+      )),
+      check: vi.fn(async (branch: string) => {
+        calls.push(`mainGuard ${branch}`);
+        const commits = overrides.mainCommits ?? [];
+        return Array.isArray(commits) ? commits : (commits[branch] ?? []);
+      }),
+    },
     runLog: {
       write: vi.fn(async () => "/logs/issue-12-x.json"),
       openEvents: vi.fn(async () => events),
@@ -120,8 +132,9 @@ describe("createSandboxAgent", () => {
       "git config --global user.name agent-runner",
       "git config --global user.email agent-runner@users.noreply.github.com",
       "copy /home/agent/task/TASK.md",
+      "snapshot main",
       "claude",
-      "mainGuard",
+      "mainGuard main",
       "release",
       `secret-rm ${NAME}`,
       `stop ${NAME}`,
@@ -360,12 +373,58 @@ describe("createSandboxAgent", () => {
       committerEmail: "agent-runner@users.noreply.github.com",
     };
 
-    it("verifica main contra el SHA de la copia espejo", async () => {
+    it("verifica la base contra el SHA que tenía antes de ejecutar al agente", async () => {
       const { deps } = setup();
 
       await createSandboxAgent(deps, options).run({ task, taskFile: "t" });
 
-      expect(deps.mainGuard.check).toHaveBeenCalledWith("main", "abc123");
+      expect(deps.mainGuard.check).toHaveBeenCalledWith("main", "main-sha");
+    });
+
+    it("vigila la base y todas las ramas protegidas, sin repetir", async () => {
+      const { deps } = setup();
+
+      await createSandboxAgent(deps, { ...options, base: "develop", protectedBranches: ["main", "develop"] }).run({
+        task,
+        taskFile: "t",
+      });
+
+      expect(deps.mainGuard.snapshot).toHaveBeenCalledWith(["develop", "main"]);
+      expect(deps.mainGuard.check).toHaveBeenCalledWith("develop", "develop-sha");
+      expect(deps.mainGuard.check).toHaveBeenCalledWith("main", "main-sha");
+    });
+
+    it("no verifica una rama protegida que no existía", async () => {
+      const { deps } = setup({ snapshot: { main: "main-sha" } });
+
+      await createSandboxAgent(deps, { ...options, protectedBranches: ["main", "release"] }).run({ task, taskFile: "t" });
+
+      expect(deps.mainGuard.check).toHaveBeenCalledTimes(1);
+    });
+
+    it("falla con alerta si el agente escribió en otra rama protegida", async () => {
+      const { deps } = setup({ mainCommits: { develop: [{ ...agentCommit, message: "fix: en develop" }] } });
+
+      const outcome = await createSandboxAgent(deps, {
+        ...options,
+        protectedBranches: ["main", "develop"],
+      }).run({ task, taskFile: "t" });
+
+      expect(outcome).toMatchObject({
+        status: "failure",
+        kind: "main_push",
+        reason: expect.stringMatching(/escribió directamente en `develop` \(1 commit\(s\)\)/),
+        log: expect.stringContaining("develop: abcdef1 fix: en develop"),
+      });
+    });
+
+    it("si no se puede tomar la instantánea, falla antes de ejecutar a Claude", async () => {
+      const { deps, calls } = setup();
+      vi.mocked(deps.mainGuard.snapshot).mockRejectedValue(new Error("API caída"));
+
+      await expect(createSandboxAgent(deps, options).run({ task, taskFile: "t" })).rejects.toThrow(/API caída/);
+      expect(calls).not.toContain("claude");
+      expect(calls.at(-1)).toBe(`stop ${NAME}`);
     });
 
     it("falla con alerta si el agente escribió en main, aunque haya PR", async () => {
@@ -377,7 +436,7 @@ describe("createSandboxAgent", () => {
         status: "failure",
         kind: "main_push",
         reason: expect.stringMatching(/⚠️.*escribió directamente en `main`/),
-        log: expect.stringContaining("abcdef1 fix: directo a main"),
+        log: expect.stringContaining("main: abcdef1 fix: directo a main"),
         usage: expect.objectContaining({ numTurns: 8 }),
       });
     });

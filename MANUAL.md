@@ -149,7 +149,7 @@ El comentario de fallo siempre trae el **motivo** y **qué hacer**. Los casos m�
 | **Límite de uso de Claude** | **Nada:** el mantenimiento la reintenta sola cuando se reinicia el límite (hasta 3 veces). |
 | **Interrumpida** (job cancelado o Mac reiniciada) | Vuelve a poner `agent:ready`. |
 | **Sin PR** | Revisa el resumen del agente en el comentario y aclara la tarea. |
-| ⚠️ **Push a `main`** | Revisa los commits listados y revierte los que no correspondan. Nada se revierte ni se reintenta solo. |
+| ⚠️ **Push a una rama protegida** (`main` u otra de `protectedBranches`) | Revisa los commits listados y revierte los que no correspondan. Nada se revierte ni se reintenta solo. |
 
 **Mac apagada:** la tarea espera en la cola de GitHub. Si pasan más de 24 h, el job expira, pero el mantenimiento (cada hora) la vuelve a lanzar sola cuando la Mac vuelve.
 

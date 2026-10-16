@@ -52,7 +52,7 @@ CLI en TypeScript que invoca el workflow [`agent-run.yml`](.github/workflows/age
 3. Registra el **token del agente** solo para ese sandbox (`sbx secret set github --sandbox …`); el proxy de `sbx` lo inyecta y el agente no puede leerlo. La credencial de Claude (suscripción) también la inyecta `sbx`.
 4. Copia `TASK.md` a `/home/agent/task/` y ejecuta **Claude Code** sin interacción (`claude -p` con las reglas del agente, modelo, límite de turnos y timeout). La salida es `stream-json`: cada evento se guarda en el log **a medida que llega**.
 5. El agente trabaja en `agent/issue-<n>`, verifica, hace commits como `agent-runner`, hace push y abre o actualiza el PR.
-6. El orquestador busca el PR, verifica que el agente **no haya escrito en `main`** (capa 3), comenta el resultado, guarda el **log completo** y el **log de eventos** en `~/.agent-runner/<owner>/<repo>/logs/` y **libera el sandbox** siempre: elimina los contenedores, borra el token y lo detiene (`sbx stop`), conservando su disco.
+6. El orquestador busca el PR, verifica que el agente **no haya escrito en la rama base ni en ninguna de `protectedBranches`** (capa 3: compara con el SHA que cada una tenía justo antes de ejecutar al agente), comenta el resultado, guarda el **log completo** y el **log de eventos** en `~/.agent-runner/<owner>/<repo>/logs/` y **libera el sandbox** siempre: elimina los contenedores, borra el token y lo detiene (`sbx stop`), conservando su disco.
 
 ### Tipos de fallo
 
@@ -64,7 +64,7 @@ CLI en TypeScript que invoca el workflow [`agent-run.yml`](.github/workflows/age
 | `timeout` | El agente superó `agent.timeoutMinutes`. El comentario muestra el **último progreso** (su último mensaje y su última acción) |
 | `invalid_output` · `no_pr` | Salida no interpretable o el agente terminó sin abrir un PR |
 | `draft_pr` | El agente abrió el PR en borrador: la verificación no pasó |
-| `main_push` | ⚠️ El agente escribió directamente en `main` (no se revierte nada automáticamente) |
+| `main_push` | ⚠️ El agente escribió directamente en la rama base o en una rama protegida (no se revierte nada automáticamente) |
 | `interrupted` | El job se canceló o se agotó, o la Mac se reinició (lo marca `recover`, en el job o en el mantenimiento) |
 | `agent_error` · `orchestrator_error` | Error al preparar el sandbox o del propio orquestador |
 
@@ -187,7 +187,7 @@ src/
     comments.ts          # plantillas de comentarios
     pulls.ts             # busca el PR abierto de agent/issue-<n>
     branches.ts          # busca y borra la rama del agente
-    main-guard.ts        # capa 3: commits del agente en main
+    main-guard.ts        # capa 3: commits del agente en las ramas protegidas
     meta.ts              # metadatos invisibles en los comentarios (reintentos)
     maintenance-gateway.ts # consultas del mantenimiento (issues por etiqueta, timeline)
     token-expiry.ts      # vencimiento de los tokens e issue "Rotar tokens"

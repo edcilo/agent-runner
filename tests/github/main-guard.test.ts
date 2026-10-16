@@ -44,6 +44,28 @@ function octokitWith({ head, compare }: { head: string; compare?: unknown[] }) {
 
 const repo = { owner: "edcilo", repo: "docker-sandbox-test" };
 
+describe("createMainGuard.snapshot", () => {
+  it("devuelve el SHA actual de cada rama y omite las que no existen", async () => {
+    const getBranch = vi.fn(async ({ branch }: { branch: string }) => {
+      if (branch === "release") throw Object.assign(new Error("Not Found"), { status: 404 });
+      return { data: { commit: { sha: `${branch}-sha` } } };
+    });
+    const octokit = { rest: { repos: { getBranch, compareCommits: vi.fn() } } } as never;
+
+    await expect(createMainGuard(octokit, repo, AGENT).snapshot(["main", "release", "develop"])).resolves.toEqual({
+      main: "main-sha",
+      develop: "develop-sha",
+    });
+  });
+
+  it("propaga otros errores: sin instantánea no se puede verificar", async () => {
+    const getBranch = vi.fn().mockRejectedValue(Object.assign(new Error("Forbidden"), { status: 403 }));
+    const octokit = { rest: { repos: { getBranch, compareCommits: vi.fn() } } } as never;
+
+    await expect(createMainGuard(octokit, repo, AGENT).snapshot(["main"])).rejects.toThrow("Forbidden");
+  });
+});
+
 describe("createMainGuard", () => {
   it("no compara si main no cambió", async () => {
     const { octokit, getBranch, compareCommits } = octokitWith({ head: "base111" });

@@ -11,6 +11,8 @@ export interface BranchCommit {
 }
 
 export interface MainGuard {
+  /** SHA actual de cada rama; las que no existen se omiten. */
+  snapshot(branches: string[]): Promise<Record<string, string>>;
   /** Commits del agente en `branch` desde `baseSha` (vacío si no hay). */
   check(branch: string, baseSha: string): Promise<BranchCommit[]>;
 }
@@ -28,6 +30,19 @@ export function findAgentCommits(commits: readonly BranchCommit[], agentEmail: s
 
 export function createMainGuard(octokit: Octokit, { owner, repo }: RepoRef, agentEmail: string): MainGuard {
   return {
+    async snapshot(branches) {
+      const shas: Record<string, string> = {};
+      for (const branch of branches) {
+        try {
+          const { data } = await octokit.rest.repos.getBranch({ owner, repo, branch });
+          shas[branch] = data.commit.sha;
+        } catch (error) {
+          if ((error as { status?: number }).status !== 404) throw error;
+        }
+      }
+      return shas;
+    },
+
     async check(branch, baseSha) {
       const { data: current } = await octokit.rest.repos.getBranch({ owner, repo, branch });
       const headSha = current.commit.sha;

@@ -116,6 +116,7 @@ function createRealAgent(config: Config, octokit: Octokit, log: (message: string
       keepSandbox: agent.keepSandbox,
       sandboxName: agent.sandboxName,
       maxAgeDays: agent.sandboxMaxAgeDays,
+      protectedBranches: config.protectedBranches,
       template: config.sandbox.template,
       sandboxToken: requireSandboxToken(config),
     },
