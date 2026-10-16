@@ -59,7 +59,7 @@ CLI en TypeScript que invoca el workflow [`agent-run.yml`](.github/workflows/age
 | `usage_limit` | Límite de uso de Claude Max (con la hora de reinicio). El mantenimiento lo reintenta solo |
 | `max_turns` · `prompt_too_long` | Límite de turnos o de contexto |
 | `api_error` · `execution_error` | Error de la API de Claude o de la ejecución |
-| `timeout` | El agente superó `AGENT_TIMEOUT_MINUTES`. El comentario muestra el **último progreso** (su último mensaje y su última acción) |
+| `timeout` | El agente superó `agent.timeoutMinutes`. El comentario muestra el **último progreso** (su último mensaje y su última acción) |
 | `invalid_output` · `no_pr` | Salida no interpretable o el agente terminó sin abrir un PR |
 | `draft_pr` | El agente abrió el PR en borrador: la verificación no pasó |
 | `main_push` | ⚠️ El agente escribió directamente en `main` (no se revierte nada automáticamente) |
@@ -118,24 +118,33 @@ Los mensajes de progreso van a stderr (`[agent-runner] …`) y el resultado (JSO
 | `1` | La tarea falló (`failed`) o está incompleta (`invalid`) |
 | `2` | Error de configuración, de uso o inesperado |
 
-### Configuración (variables de entorno)
+### Configuración del repositorio (`.github/agent-runner.yml`)
+
+Versionada con el código. El orquestador la lee **siempre desde la rama por defecto** (API), nunca desde la rama del agente. Las claves desconocidas son un error, para detectar errores de escritura.
+
+| Clave | Obligatoria | Por defecto |
+|---|---|---|
+| `allowlist` | Sí | — (usuarios que pueden crear tareas y poner `agent:ready`) |
+| `project` | Sí | — (número del Project del dueño del repositorio) |
+| `pullRequest.base` | No | `main` (rama destino de los PR y base de la rama del agente) |
+| `protectedBranches` | No | `[pullRequest.base]` |
+| `agent.model` | No | `claude-opus-5-5` (una etiqueta `model:*` del issue tiene prioridad) |
+| `agent.timeoutMinutes` | No | `45` |
+| `agent.protectedPaths` | No | `[".github/"]` |
+| `sandbox.setup`, `sandbox.verify`, `sandbox.image`, `sandbox.template` | No | — |
+
+### Configuración de la Mac (variables de entorno)
 
 | Variable | Obligatoria | Por defecto |
 |---|---|---|
 | `GH_TOKEN` | Sí | — |
-| `AGENT_REPO` | No | `edcilo/docker-sandbox-test` |
-| `AGENT_PROJECT_OWNER` | No | Dueño de `AGENT_REPO` |
-| `AGENT_PROJECT_NUMBER` | No | `1` |
-| `AGENT_ALLOWLIST` | No | `edcilo` (separada por comas) |
+| `AGENT_REPO` | Sí | — (`owner/name`; en los workflows, `github.repository`) |
 | `AGENT_WORK_DIR` | No | `.agent-work` (en el runner: `~/.agent-runner/work`) |
 | `AGENT_SANDBOX_GH_TOKEN` | Con el agente real | — |
-| `AGENT_MODEL` | No | `claude-opus-5-5` (una etiqueta `model:*` del issue tiene prioridad) |
-| `AGENT_TIMEOUT_MINUTES` | No | `45` |
 | `AGENT_MAX_TURNS` | No | `150` |
 | `AGENT_KEEP_SANDBOX` | No | `false` (`1` conserva el sandbox para depurar) |
 | `AGENT_REPOS_DIR` | No | `~/.agent-runner/repos` |
 | `AGENT_LOGS_DIR` | No | `~/.agent-runner/logs` (logs completos, permisos `0600`) |
-| `AGENT_BASE_BRANCH` | No | `main` |
 | `AGENT_RETENTION_DAYS` | No | `30` (logs y `TASK.md` más viejos se borran en el mantenimiento) |
 | `AGENT_READY_EXPIRY_HOURS` | No | `24` (acepta decimales; `agent:ready` más viejo se vuelve a disparar) |
 | `AGENT_USAGE_LIMIT_MAX_RETRIES` | No | `3` (reintentos automáticos tras un límite de uso) |
@@ -143,7 +152,7 @@ Los mensajes de progreso van a stderr (`[agent-runner] …`) y el resultado (JSO
 
 Solo se lee `GH_TOKEN`, nunca `GITHUB_TOKEN`. Los errores de configuración nunca muestran el valor recibido. Sin `AGENT_SANDBOX_GH_TOKEN`, el agente real se niega a arrancar antes de tocar el issue.
 
-Para probar localmente: `GH_TOKEN=$(gh auth token) agent-runner show --issue 1`.
+Para probar localmente: `GH_TOKEN=$(gh auth token) AGENT_REPO=edcilo/docker-sandbox-test agent-runner show --issue 1`.
 
 ### Desarrollo
 

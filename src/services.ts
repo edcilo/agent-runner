@@ -1,5 +1,6 @@
 import { Octokit } from "octokit";
-import { loadConfig, requireSandboxToken, type Config } from "./config/config.js";
+import { combineConfig, loadMacConfig, requireSandboxToken, type Config } from "./config/config.js";
+import { loadRepoConfig } from "./config/repo-config.js";
 import { selectModel } from "./config/models.js";
 import { createBoard, createProjectGateway } from "./github/board.js";
 import { createBranchFinder } from "./github/branches.js";
@@ -11,6 +12,7 @@ import { createPullRequestFinder } from "./github/pulls.js";
 import { createSimulatedAgent, type AgentRunner } from "./orchestrator/agent.js";
 import { cleanupClosedTask, type CloseResult } from "./orchestrator/close.js";
 import { createMaintenanceGateway } from "./github/maintenance-gateway.js";
+import { createRepoFiles } from "./github/repo-files.js";
 import { readTokenExpiration } from "./github/token-expiry.js";
 import { collectStatus, formatStatus, type StatusReport } from "./orchestrator/status.js";
 import { readRecentRuns } from "./sandbox/run-log.js";
@@ -35,6 +37,13 @@ export interface RunCommandOptions {
   /** Sin valor se usa el agente real (Claude Code en Docker Sandbox). */
   simulate?: SimulatedOutcome;
   sender?: string;
+}
+
+/** Variables de la Mac + `.github/agent-runner.yml` leído desde la rama por defecto del repositorio. */
+export async function loadConfig(env: Record<string, string | undefined> = process.env): Promise<Config> {
+  const mac = loadMacConfig(env);
+  const octokit = new Octokit({ auth: mac.github.token });
+  return combineConfig(mac, await loadRepoConfig(createRepoFiles(octokit, mac.github)));
 }
 
 /** Composición: arma las dependencias reales a partir de la configuración. */
@@ -103,14 +112,14 @@ function createRealAgent(config: Config, octokit: Octokit, log: (message: string
 }
 
 export async function runCommand({ issue, simulate, sender }: RunCommandOptions): Promise<RunResult> {
-  const config = loadConfig();
+  const config = await loadConfig();
   // Se arma (y valida el token del agente) antes de tocar el issue.
   const deps = createRunDeps(config, simulate);
   return runTask(deps, issue, sender === undefined ? {} : { sender });
 }
 
 export async function closeCommand({ issue }: { issue: number }): Promise<CloseResult> {
-  const config = loadConfig();
+  const config = await loadConfig();
   const octokit = new Octokit({ auth: config.github.token });
   const repo = { owner: config.github.owner, repo: config.github.repo };
   return cleanupClosedTask(
@@ -144,7 +153,7 @@ function createRecoverDeps(config: Config, octokit: Octokit): RecoverDeps {
 }
 
 export async function recoverCommand({ issue }: { issue: number }): Promise<RecoverResult> {
-  const config = loadConfig();
+  const config = await loadConfig();
   return recoverTask(createRecoverDeps(config, new Octokit({ auth: config.github.token })), issue);
 }
 
@@ -162,7 +171,7 @@ function tokenProbes(config: Config, octokit: Octokit): TokenProbe[] {
 const RECENT_RUNS = 5;
 
 export async function statusCommand(): Promise<{ text: string; json: StatusReport }> {
-  const config = loadConfig();
+  const config = await loadConfig();
   const octokit = new Octokit({ auth: config.github.token });
   const status = await collectStatus({
     config,
@@ -176,7 +185,7 @@ export async function statusCommand(): Promise<{ text: string; json: StatusRepor
 }
 
 export async function maintainCommand({ dryRun }: { dryRun: boolean }): Promise<MaintenanceReport> {
-  const config = loadConfig();
+  const config = await loadConfig();
   const octokit = new Octokit({ auth: config.github.token });
   const recoverDeps = createRecoverDeps(config, octokit);
   const gateway = createMaintenanceGateway(octokit, config.github);
@@ -201,7 +210,7 @@ export async function maintainCommand({ dryRun }: { dryRun: boolean }): Promise<
 }
 
 export async function showCommand({ issue }: { issue: number }): Promise<string> {
-  const config = loadConfig();
+  const config = await loadConfig();
   const octokit = new Octokit({ auth: config.github.token });
   const task = await fetchTask(createIssueGateway(octokit, config.github), issue);
   return renderShow(task, config.allowlist);

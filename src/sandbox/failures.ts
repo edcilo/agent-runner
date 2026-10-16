@@ -26,7 +26,7 @@ export interface ClassifiedFailure {
 }
 
 export const FAILURE_HINTS = {
-  timeout: "Si la tarea es grande, divídela o aumenta `AGENT_TIMEOUT_MINUTES`; luego vuelve a poner `agent:ready`.",
+  timeout: "Si la tarea es grande, divídela o aumenta `agent.timeoutMinutes` en `.github/agent-runner.yml`; luego vuelve a poner `agent:ready`.",
   invalid_output: "Revisa el log de la ejecución y el estado de `sbx` (`gh workflow run agent-diagnose.yml`).",
   no_pr: "Lee el resumen del agente: puede que no haya podido completar la tarea. Ajusta la descripción y vuelve a poner `agent:ready`.",
   draft_pr: "Revisa el PR: corrige la tarea o el código y vuelve a poner `agent:ready`, o termina el PR a mano.",
@@ -72,7 +72,7 @@ export function classifyClaudeFailure(output: ClaudeOutput): ClassifiedFailure {
     return {
       kind: "api_error",
       reason: `Error de la API de Claude${status}${detail ? `: ${detail}` : ""}`,
-      hint: "Reintenta más tarde; si persiste, revisa el modelo (`AGENT_MODEL` o la etiqueta `model:*`) y las credenciales de `sbx`.",
+      hint: "Reintenta más tarde; si persiste, revisa el modelo (`agent.model` en `.github/agent-runner.yml` o la etiqueta `model:*`) y las credenciales de `sbx`.",
     };
   }
 

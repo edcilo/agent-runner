@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { loadConfig } from "../../src/config/config.js";
+import { testConfig } from "../helpers/config.js";
 import type { RawIssue } from "../../src/github/issues.js";
 import { cleanupClosedTask, type CloseDeps } from "../../src/orchestrator/close.js";
 
@@ -15,7 +15,7 @@ function setup(state: string, labels: string[], { branch = false, openPr = false
     labels: labels.map((name) => ({ name })),
   };
   const deps: CloseDeps = {
-    config: loadConfig({ GH_TOKEN: "t" }),
+    config: testConfig(),
     issues: { getIssue: vi.fn(async () => issue), listComments: vi.fn(async () => []) },
     labels: {
       addLabels: vi.fn(async () => {}),

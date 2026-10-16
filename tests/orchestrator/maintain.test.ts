@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { loadConfig } from "../../src/config/config.js";
+import { testConfig } from "../helpers/config.js";
 import { metaComment } from "../../src/github/meta.js";
 import { maintain, type MaintainDeps } from "../../src/orchestrator/maintain.js";
 
@@ -22,7 +22,7 @@ function setup({
     })),
   };
   const deps: MaintainDeps = {
-    config: loadConfig({ GH_TOKEN: "t", AGENT_LOGS_DIR: "/logs", AGENT_WORK_DIR: "/work" }),
+    config: testConfig({ AGENT_LOGS_DIR: "/logs", AGENT_WORK_DIR: "/work" }),
     sbx: { list: vi.fn(async () => sandboxes), remove: vi.fn(async () => {}) },
     fs: {
       list: vi.fn(async (dir: string) => entries[dir] ?? []),
@@ -115,7 +115,7 @@ describe("maintain: limpieza", () => {
 
   it("respeta AGENT_RETENTION_DAYS", async () => {
     const { deps } = setup({ logs: [{ name: "issue-1-x.json", ageDays: 8 }] });
-    deps.config = loadConfig({ GH_TOKEN: "t", AGENT_LOGS_DIR: "/logs", AGENT_WORK_DIR: "/work", AGENT_RETENTION_DAYS: "7" });
+    deps.config = testConfig({ AGENT_LOGS_DIR: "/logs", AGENT_WORK_DIR: "/work", AGENT_RETENTION_DAYS: "7" });
 
     await expect(maintain(deps, { dryRun: false })).resolves.toMatchObject({ logs: ["issue-1-x.json"] });
   });
@@ -175,7 +175,7 @@ describe("maintain: tareas atascadas y expiradas", () => {
 
   it("respeta AGENT_READY_EXPIRY_HOURS", async () => {
     const { deps } = setup({ sandboxes: [] });
-    deps.config = loadConfig({ GH_TOKEN: "t", AGENT_READY_EXPIRY_HOURS: "1" });
+    deps.config = testConfig({ AGENT_READY_EXPIRY_HOURS: "1" });
     withGithub(deps, { ready: [21], labeledHoursAgo: { 21: 2 } });
 
     await expect(maintain(deps, { dryRun: false })).resolves.toMatchObject({ retriggered: [21] });
@@ -239,7 +239,7 @@ describe("maintain: reintento tras usage_limit", () => {
 
   it("al agotar los reintentos lo avisa una vez", async () => {
     const { deps } = setup({ sandboxes: [] });
-    deps.config = loadConfig({ GH_TOKEN: "t", AGENT_USAGE_LIMIT_MAX_RETRIES: "1" });
+    deps.config = testConfig({ AGENT_USAGE_LIMIT_MAX_RETRIES: "1" });
     const github = withGithub(deps, { failed: [30] });
     vi.mocked(github.orchestratorComments).mockResolvedValue([
       { user: { login: "edcilo" }, body: `<!-- agent-runner -->\n${metaComment({ kind: "usage_limit_retry", attempt: 1 })}`, created_at: new Date(NOW - 3 * 3600_000).toISOString() },
@@ -301,7 +301,7 @@ describe("maintain: vencimiento de tokens", () => {
 
   it("respeta AGENT_TOKEN_EXPIRY_WARN_DAYS y omite tokens sin vencimiento", async () => {
     const { deps } = setup({ sandboxes: [] });
-    deps.config = loadConfig({ GH_TOKEN: "t", AGENT_TOKEN_EXPIRY_WARN_DAYS: "5" });
+    deps.config = testConfig({ AGENT_TOKEN_EXPIRY_WARN_DAYS: "5" });
     const github = withGithub(deps);
     deps.tokens = [token("AGENT_GH_TOKEN", 10), token("OTRO", undefined)];
 

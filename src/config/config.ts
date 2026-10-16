@@ -1,6 +1,7 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
+import type { RepoConfig, SandboxSettings } from "./repo-config.js";
 
 export const LABELS = {
   ready: "agent:ready",
@@ -19,26 +20,15 @@ export const STATUSES = {
   done: "Done",
 } as const;
 
-export interface Config {
-  github: {
-    token: string;
-    owner: string;
-    repo: string;
-    projectOwner: string;
-    projectNumber: number;
-  };
-  labels: typeof LABELS;
-  statuses: typeof STATUSES;
-  allowlist: string[];
+/** Variables de entorno de la Mac: tokens, rutas y operación. */
+export interface MacConfig {
+  github: { token: string; owner: string; repo: string };
   workDir: string;
   agent: {
-    model: string;
-    timeoutMs: number;
     maxTurns: number;
     keepSandbox: boolean;
     reposDir: string;
     logsDir: string;
-    baseBranch: string;
     /** Días que se conservan logs y TASK.md (mantenimiento). */
     retentionDays: number;
     /** Horas tras las que un `agent:ready` sin procesar se considera expirado en la cola. */
@@ -49,6 +39,27 @@ export interface Config {
     tokenWarnDays: number;
     /** Solo necesario con el agente real (ver requireSandboxToken). */
     sandboxToken?: string;
+  };
+}
+
+/** Configuración completa: la de la Mac más `.github/agent-runner.yml` del repositorio. */
+export interface Config {
+  github: MacConfig["github"] & {
+    projectOwner: string;
+    projectNumber: number;
+  };
+  labels: typeof LABELS;
+  statuses: typeof STATUSES;
+  allowlist: string[];
+  workDir: string;
+  protectedBranches: string[];
+  sandbox: SandboxSettings;
+  agent: MacConfig["agent"] & {
+    model: string;
+    timeoutMs: number;
+    /** Rama destino de los PR y base de la rama del agente. */
+    baseBranch: string;
+    protectedPaths: string[];
   };
 }
 
@@ -72,28 +83,12 @@ function positiveNumber(fallback: string) {
 
 const envSchema = z.object({
   GH_TOKEN: z.string({ error: "es obligatorio" }).trim().min(1, "es obligatorio"),
-  AGENT_REPO: trimmed
-    .regex(/^[\w.-]+\/[\w.-]+$/, "debe tener el formato owner/name")
-    .default("edcilo/docker-sandbox-test"),
-  AGENT_PROJECT_OWNER: trimmed.min(1).optional(),
-  AGENT_PROJECT_NUMBER: trimmed
-    .regex(/^[1-9]\d*$/, "debe ser un entero positivo")
-    .default("1")
-    .transform(Number),
-  AGENT_ALLOWLIST: z
-    .string()
-    .default("edcilo")
-    .transform((value) =>
-      value
-        .split(",")
-        .map((login) => login.trim())
-        .filter(Boolean),
-    )
-    .refine((logins) => logins.length > 0, "debe tener al menos un usuario"),
+  AGENT_REPO: z
+    .string({ error: "es obligatorio (owner/name)" })
+    .trim()
+    .regex(/^[\w.-]+\/[\w.-]+$/, "debe tener el formato owner/name"),
   AGENT_WORK_DIR: trimmed.min(1).default(".agent-work"),
   AGENT_SANDBOX_GH_TOKEN: trimmed.min(1).optional(),
-  AGENT_MODEL: trimmed.min(1).default("claude-opus-5-5"),
-  AGENT_TIMEOUT_MINUTES: positiveInt("45"),
   AGENT_MAX_TURNS: positiveInt("150"),
   AGENT_KEEP_SANDBOX: trimmed
     .regex(/^(1|0|true|false)$/i, "debe ser 1, 0, true o false")
@@ -101,7 +96,6 @@ const envSchema = z.object({
     .transform((value) => value === "1" || value.toLowerCase() === "true"),
   AGENT_REPOS_DIR: trimmed.min(1).optional(),
   AGENT_LOGS_DIR: trimmed.min(1).optional(),
-  AGENT_BASE_BRANCH: trimmed.min(1).default("main"),
   AGENT_RETENTION_DAYS: positiveInt("30"),
   AGENT_READY_EXPIRY_HOURS: positiveNumber("24"),
   AGENT_USAGE_LIMIT_MAX_RETRIES: positiveInt("3"),
@@ -109,7 +103,7 @@ const envSchema = z.object({
   HOME: z.string().optional(),
 });
 
-export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
+export function loadMacConfig(env: Record<string, string | undefined> = process.env): MacConfig {
   const result = envSchema.safeParse(env);
   if (!result.success) {
     // Solo se reportan la variable y el motivo, nunca el valor recibido (podría ser el token).
@@ -119,32 +113,41 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
 
   const parsed = result.data;
   const [owner, repo] = parsed.AGENT_REPO.split("/") as [string, string];
+  const home = parsed.HOME ?? homedir();
 
   return {
-    github: {
-      token: parsed.GH_TOKEN,
-      owner,
-      repo,
-      projectOwner: parsed.AGENT_PROJECT_OWNER ?? owner,
-      projectNumber: parsed.AGENT_PROJECT_NUMBER,
-    },
-    labels: LABELS,
-    statuses: STATUSES,
-    allowlist: parsed.AGENT_ALLOWLIST,
+    github: { token: parsed.GH_TOKEN, owner, repo },
     workDir: parsed.AGENT_WORK_DIR,
     agent: {
-      model: parsed.AGENT_MODEL,
-      timeoutMs: parsed.AGENT_TIMEOUT_MINUTES * 60_000,
       maxTurns: parsed.AGENT_MAX_TURNS,
       keepSandbox: parsed.AGENT_KEEP_SANDBOX,
-      reposDir: parsed.AGENT_REPOS_DIR ?? join(parsed.HOME ?? homedir(), ".agent-runner", "repos"),
-      logsDir: parsed.AGENT_LOGS_DIR ?? join(parsed.HOME ?? homedir(), ".agent-runner", "logs"),
-      baseBranch: parsed.AGENT_BASE_BRANCH,
+      reposDir: parsed.AGENT_REPOS_DIR ?? join(home, ".agent-runner", "repos"),
+      logsDir: parsed.AGENT_LOGS_DIR ?? join(home, ".agent-runner", "logs"),
       retentionDays: parsed.AGENT_RETENTION_DAYS,
       readyExpiryHours: parsed.AGENT_READY_EXPIRY_HOURS,
       usageLimitMaxRetries: parsed.AGENT_USAGE_LIMIT_MAX_RETRIES,
       tokenWarnDays: parsed.AGENT_TOKEN_EXPIRY_WARN_DAYS,
       ...(parsed.AGENT_SANDBOX_GH_TOKEN ? { sandboxToken: parsed.AGENT_SANDBOX_GH_TOKEN } : {}),
+    },
+  };
+}
+
+export function combineConfig(mac: MacConfig, repo: RepoConfig): Config {
+  return {
+    // En una cuenta personal, el Project es del dueño del repositorio.
+    github: { ...mac.github, projectOwner: mac.github.owner, projectNumber: repo.project },
+    labels: LABELS,
+    statuses: STATUSES,
+    allowlist: repo.allowlist,
+    workDir: mac.workDir,
+    protectedBranches: repo.protectedBranches,
+    sandbox: repo.sandbox,
+    agent: {
+      ...mac.agent,
+      model: repo.agent.model,
+      timeoutMs: repo.agent.timeoutMinutes * 60_000,
+      baseBranch: repo.pullRequest.base,
+      protectedPaths: repo.agent.protectedPaths,
     },
   };
 }

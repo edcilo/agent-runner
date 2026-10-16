@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { LABELS, loadConfig } from "../../src/config/config.js";
+import { LABELS } from "../../src/config/config.js";
+import { testConfig } from "../helpers/config.js";
 import type { StatusKey } from "../../src/github/board.js";
 import type { RawIssue } from "../../src/github/issues.js";
 import { AGENT_COMMENT_MARKER } from "../../src/github/task.js";
@@ -16,7 +17,7 @@ function setup(labels: string[], { sandboxes = ["agent-issue-6"], branch = false
     labels: state.labels.map((name) => ({ name })),
   });
   const deps: RecoverDeps = {
-    config: loadConfig({ GH_TOKEN: "t" }),
+    config: testConfig(),
     issues: { getIssue: vi.fn(async () => issue()), listComments: vi.fn(async () => []) },
     labels: {
       addLabels: vi.fn(async (_n: number, add: string[]) => void state.labels.push(...add)),

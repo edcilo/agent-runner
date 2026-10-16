@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { LABELS, loadConfig } from "../../src/config/config.js";
+import { LABELS } from "../../src/config/config.js";
+import { testConfig } from "../helpers/config.js";
 import type { StatusKey } from "../../src/github/board.js";
 import type { RawComment, RawIssue } from "../../src/github/issues.js";
 import { AGENT_COMMENT_MARKER } from "../../src/github/task.js";
@@ -66,7 +67,7 @@ function setup(options: { issue?: Partial<RawIssue>; agent?: AgentRunner; sender
   const workspace = { writeTaskFile: vi.fn(async () => "/work/issue-7/TASK.md") };
   const agent = options.agent ?? agentReturning({ status: "success" });
   const deps: RunDeps = {
-    config: loadConfig({ GH_TOKEN: "t" }),
+    config: testConfig(),
     issues: github.issues,
     labels: github.labels,
     board: github.board,

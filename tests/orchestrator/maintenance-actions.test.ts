@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { loadConfig } from "../../src/config/config.js";
+import { testConfig } from "../helpers/config.js";
 import type { StatusKey } from "../../src/github/board.js";
 import type { RawIssue } from "../../src/github/issues.js";
 import { createMaintenanceActions, type MaintenanceActionDeps } from "../../src/orchestrator/maintenance-actions.js";
@@ -7,7 +7,7 @@ import { createMaintenanceActions, type MaintenanceActionDeps } from "../../src/
 function setup(labels: string[]) {
   const state = { labels: [...labels], comments: [] as string[], moves: [] as StatusKey[], order: [] as string[] };
   const deps: MaintenanceActionDeps = {
-    config: loadConfig({ GH_TOKEN: "t" }),
+    config: testConfig(),
     issues: {
       getIssue: vi.fn(
         async (): Promise<RawIssue> => ({

@@ -181,7 +181,7 @@ describe("createSandboxAgent", () => {
       status: "failure",
       kind: "timeout",
       reason: expect.stringContaining("45 min"),
-      hint: expect.stringContaining("AGENT_TIMEOUT_MINUTES"),
+      hint: expect.stringContaining("agent.timeoutMinutes"),
     });
     expect(calls.at(-1)).toBe(`remove ${NAME}`);
   });

@@ -70,7 +70,7 @@ describe("classifyClaudeFailure", () => {
     expect(failure).toEqual({
       kind: "api_error",
       reason: "Error de la API de Claude (HTTP 404): There's an issue with the selected model (x).",
-      hint: "Reintenta más tarde; si persiste, revisa el modelo (`AGENT_MODEL` o la etiqueta `model:*`) y las credenciales de `sbx`.",
+      hint: "Reintenta más tarde; si persiste, revisa el modelo (`agent.model` en `.github/agent-runner.yml` o la etiqueta `model:*`) y las credenciales de `sbx`.",
     });
   });
 

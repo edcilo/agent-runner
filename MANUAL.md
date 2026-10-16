@@ -97,7 +97,7 @@ Con la tarjeta en *Backlog*, relee la tarea: ¿alguien sin contexto podría hace
 Para ver exactamente lo que recibirá el agente (opcional, en la Mac):
 
 ```bash
-GH_TOKEN=$(gh auth token) agent-runner show --issue <n>
+GH_TOKEN=$(gh auth token) AGENT_REPO=edcilo/docker-sandbox-test agent-runner show --issue <n>
 ```
 
 Muestra el resumen de la tarea, si le falta alguna sección obligatoria y el `TASK.md` que se le entregará al agente.
@@ -145,7 +145,7 @@ El comentario de fallo siempre trae el **motivo** y **qué hacer**. Los casos m�
 |---|---|
 | **Faltan secciones** | Completa las secciones indicadas y vuelve a poner `agent:ready`. |
 | **PR en borrador** (la verificación no pasó) | Revisa el PR. Corrige o aclara la tarea y vuelve a poner `agent:ready` (retoma la rama). |
-| **Tiempo agotado** (`timeout`) | El comentario muestra el **último progreso**. Divide la tarea (o aumenta `AGENT_TIMEOUT_MINUTES`) y vuelve a poner `agent:ready`. |
+| **Tiempo agotado** (`timeout`) | El comentario muestra el **último progreso**. Divide la tarea (o aumenta `agent.timeoutMinutes` en `.github/agent-runner.yml`) y vuelve a poner `agent:ready`. |
 | **Límite de uso de Claude** | **Nada:** el mantenimiento la reintenta sola cuando se reinicia el límite (hasta 3 veces). |
 | **Interrumpida** (job cancelado o Mac reiniciada) | Vuelve a poner `agent:ready`. |
 | **Sin PR** | Revisa el resumen del agente en el comentario y aclara la tarea. |
@@ -156,7 +156,7 @@ El comentario de fallo siempre trae el **motivo** y **qué hacer**. Los casos m�
 **¿Qué está pasando ahora?** En la Mac:
 
 ```bash
-GH_TOKEN=$(gh auth token) agent-runner status
+GH_TOKEN=$(gh auth token) AGENT_REPO=edcilo/docker-sandbox-test agent-runner status
 ```
 
 Muestra las tareas por estado, los sandboxes, las últimas ejecuciones, el uso de Claude Max y el vencimiento de los tokens.

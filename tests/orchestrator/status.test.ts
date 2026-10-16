@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { loadConfig } from "../../src/config/config.js";
+import { testConfig } from "../helpers/config.js";
 import { collectStatus, formatStatus, type StatusDeps } from "../../src/orchestrator/status.js";
 import type { RunRecord } from "../../src/sandbox/run-log.js";
 
@@ -32,7 +32,7 @@ const run = (issue: number, finishedAt: string, result: RunRecord["result"]): Ru
 
 function setup() {
   const deps: StatusDeps = {
-    config: loadConfig({ GH_TOKEN: "t" }),
+    config: testConfig(),
     openIssuesWithLabel: vi.fn(async (label: string) =>
       ({ "agent:ready": [21], "agent:working": [], "agent:review": [15, 16], "agent:failed": [30] })[label] ?? [],
     ),
