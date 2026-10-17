@@ -3,6 +3,7 @@ import type { BranchCommit } from "../../src/github/main-guard.js";
 import type { Task } from "../../src/github/task.js";
 import { createSandboxAgent, type SandboxAgentDeps, type SandboxAgentOptions } from "../../src/sandbox/agent-runner.js";
 import { buildReleaseCommand, buildResetCommand, DISK_FULL_EXIT, type SandboxMeta } from "../../src/sandbox/lifecycle.js";
+import { buildSetupCommand } from "../../src/sandbox/prompts.js";
 import type { SbxClient } from "../../src/sandbox/sbx.js";
 import type { CommandResult } from "../../src/system/command.js";
 
@@ -13,6 +14,7 @@ const NOW = Date.parse("2026-10-15T12:00:00Z");
 const DAY = 24 * 60 * 60 * 1000;
 const RESET_SCRIPT = buildResetCommand(WORKSPACE, "main")[2];
 const RELEASE_SCRIPT = buildReleaseCommand()[2];
+const SETUP_SCRIPT = buildSetupCommand(WORKSPACE, "x")[2];
 
 const okOutput = JSON.stringify({
   type: "result",
@@ -36,6 +38,8 @@ const options: SandboxAgentOptions = {
   sandboxName: NAME,
   maxAgeDays: 7,
   protectedBranches: ["main"],
+  protectedPaths: [".github/"],
+  sandbox: {},
   sandboxToken: "github_pat_agente",
 };
 
@@ -53,6 +57,7 @@ function setup(
     branchExists?: boolean;
     meta?: SandboxMeta;
     reset?: Partial<CommandResult>;
+    setup?: Partial<CommandResult>;
   } = {},
 ) {
   const calls: string[] = [];
@@ -67,6 +72,7 @@ function setup(
       if (args[0] === "git") return calls.push(`git ${args.slice(1).join(" ")}`), result({});
       if (args[2] === RESET_SCRIPT) return calls.push("reset"), result(overrides.reset ?? {});
       if (args[2] === RELEASE_SCRIPT) return calls.push("release"), result({});
+      if (args[2] === SETUP_SCRIPT) return calls.push(`setup ${args.at(-1)}`), result(overrides.setup ?? {});
       calls.push("claude");
       const out = result({ stdout: okOutput, ...overrides.claude });
       opts?.onStdout?.(out.stdout);
@@ -118,6 +124,69 @@ function setup(
   };
   return { deps, sbx, calls, events };
 }
+
+describe("createSandboxAgent: sandbox.setup", () => {
+  const input = { task, taskFile: "/work/issue-12/TASK.md" };
+  const withSetup = { ...options, sandbox: { setup: "npm install" } };
+
+  it("ejecuta setup en el workspace después de preparar el sandbox y antes de Claude", async () => {
+    const { deps, calls } = setup();
+
+    await expect(createSandboxAgent(deps, withSetup).run(input)).resolves.toMatchObject({ status: "success" });
+
+    const order = ["git config --global user.email agent-runner@users.noreply.github.com", "setup npm install", "copy /home/agent/task/TASK.md", "claude"];
+    expect(order.map((step) => calls.indexOf(step))).toEqual([...order.map((step) => calls.indexOf(step))].sort((a, b) => a - b));
+    expect(calls).toContain("setup npm install");
+  });
+
+  it("también lo ejecuta al reutilizar el sandbox, después del reinicio", async () => {
+    const { deps, calls } = setup({ existing: [NAME], meta: { createdAt: new Date(NOW - DAY).toISOString() } });
+
+    await createSandboxAgent(deps, withSetup).run(input);
+
+    expect(calls.indexOf("reset")).toBeLessThan(calls.indexOf("setup npm install"));
+  });
+
+  it("sin setup no ejecuta nada extra", async () => {
+    const { deps, calls } = setup();
+
+    await createSandboxAgent(deps, options).run(input);
+
+    expect(calls.some((call) => call.startsWith("setup"))).toBe(false);
+  });
+
+  it("si setup falla, la tarea falla con setup_failed sin ejecutar a Claude y libera el sandbox", async () => {
+    const { deps, calls } = setup({ setup: { exitCode: 1, stdout: "instalando…", stderr: "npm ERR! 404 paquete-x" } });
+
+    const outcome = await createSandboxAgent(deps, withSetup).run(input);
+
+    expect(outcome).toMatchObject({ status: "failure", kind: "setup_failed" });
+    expect(outcome.status === "failure" && outcome.reason).toContain("`npm install`");
+    expect(outcome.status === "failure" && outcome.log).toContain("npm ERR! 404 paquete-x");
+    expect(outcome.status === "failure" && outcome.hint).toBeTruthy();
+    expect(calls).not.toContain("claude");
+    expect(calls.slice(-3)).toEqual(["release", `secret-rm ${NAME}`, `stop ${NAME}`]);
+  });
+
+  it("un setup que supera su tiempo también es setup_failed", async () => {
+    const { deps } = setup({ setup: { exitCode: null, timedOut: true } });
+
+    const outcome = await createSandboxAgent(deps, withSetup).run(input);
+
+    expect(outcome).toMatchObject({ status: "failure", kind: "setup_failed" });
+    expect(outcome.status === "failure" && outcome.reason).toMatch(/tiempo/);
+  });
+
+  it("le pasa al prompt las rutas protegidas y cómo verificar", async () => {
+    const { deps, sbx } = setup();
+
+    await createSandboxAgent(deps, { ...options, protectedPaths: ["infra/"], sandbox: { verify: "make test" } }).run(input);
+
+    const claude = vi.mocked(sbx.exec).mock.calls.find(([, args]) => args.includes("--append-system-prompt"))!;
+    expect(claude[1].join(" ")).toContain("`infra/`");
+    expect(claude[1].join(" ")).toContain("`make test`");
+  });
+});
 
 describe("createSandboxAgent: rama destino por tarea", () => {
   const input = { task, taskFile: "/work/issue-12/TASK.md", base: "develop" };

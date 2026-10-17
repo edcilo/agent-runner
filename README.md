@@ -50,7 +50,7 @@ CLI en TypeScript que invoca el workflow [`agent-run.yml`](.github/workflows/age
    - si ya existe, se **reinicia**: rama base idéntica a `origin`, sin cambios, ramas, hooks ni contenedores de la tarea anterior, y sin el historial ni la memoria de Claude;
    - se **recrea** si no tiene metadatos, pasa de `AGENT_SANDBOX_MAX_AGE_DAYS`, cambió `sandbox.template`, el reinicio falla o su disco pasa del 85 %.
 3. Registra el **token del agente** solo para ese sandbox (`sbx secret set github --sandbox …`); el proxy de `sbx` lo inyecta y el agente no puede leerlo. La credencial de Claude (suscripción) también la inyecta `sbx`.
-4. Copia `TASK.md` a `/home/agent/task/` y ejecuta **Claude Code** sin interacción (`claude -p` con las reglas del agente, modelo, límite de turnos y timeout). La salida es `stream-json`: cada evento se guarda en el log **a medida que llega**.
+4. Ejecuta `sandbox.setup`, si está configurado (dependencias). Copia `TASK.md` a `/home/agent/task/` y ejecuta **Claude Code** sin interacción (`claude -p` con las reglas del agente, modelo, límite de turnos y timeout). La salida es `stream-json`: cada evento se guarda en el log **a medida que llega**.
 5. El agente trabaja en `agent/issue-<n>`, verifica, hace commits como `agent-runner`, hace push y abre o actualiza el PR hacia la rama destino. En una reejecución en la que cambió la rama destino, rebasa su rama y cambia la base del PR (`gh pr edit --base`).
 6. El orquestador busca el PR, comprueba que apunte a la rama destino, verifica que el agente **no haya escrito en la rama base ni en ninguna de `protectedBranches`** (capa 3: compara con el SHA que cada una tenía justo antes de ejecutar al agente), comenta el resultado, guarda el **log completo** y el **log de eventos** en `~/.agent-runner/<owner>/<repo>/logs/` y **libera el sandbox** siempre: elimina los contenedores, borra el token y lo detiene (`sbx stop`), conservando su disco.
 
@@ -65,6 +65,7 @@ CLI en TypeScript que invoca el workflow [`agent-run.yml`](.github/workflows/age
 | `invalid_output` · `no_pr` | Salida no interpretable o el agente terminó sin abrir un PR |
 | `draft_pr` | El agente abrió el PR en borrador: la verificación no pasó |
 | `wrong_base` | El PR apunta a otra rama que la rama destino de la tarea |
+| `setup_failed` | `sandbox.setup` falló o superó 20 min; el agente no se ejecutó |
 | `main_push` | ⚠️ El agente escribió directamente en la rama base o en una rama protegida (no se revierte nada automáticamente) |
 | `interrupted` | El job se canceló o se agotó, o la Mac se reinició (lo marca `recover`, en el job o en el mantenimiento) |
 | `agent_error` · `orchestrator_error` | Error al preparar el sandbox o del propio orquestador |
@@ -144,8 +145,13 @@ Versionada con el código. El orquestador la lee **siempre desde la rama por def
 | `protectedBranches` | No | `[pullRequest.base]` |
 | `agent.model` | No | `claude-opus-5-5` (una etiqueta `model:*` del issue tiene prioridad) |
 | `agent.timeoutMinutes` | No | `45` |
-| `agent.protectedPaths` | No | `[".github/"]` |
-| `sandbox.setup`, `sandbox.verify`, `sandbox.image`, `sandbox.template` | No | — |
+| `agent.protectedPaths` | No | `[".github/"]` (rutas que el agente no modifica salvo que la tarea lo pida; `.github/workflows/` nunca) |
+| `sandbox.setup` | No | — (se ejecuta en el sandbox **antes de Claude**, tras crearlo o reiniciarlo, con 20 min de límite; si falla, la tarea falla con `setup_failed`. Usa un comando que reutilice lo instalado: `npm install`, no `npm ci`) |
+| `sandbox.verify` | No | — (cómo verificar con el Docker del repositorio, p. ej. `docker compose run --rm test`; tiene prioridad sobre `image`) |
+| `sandbox.image` | No | — (imagen oficial, p. ej. `node:22`, que el agente usa con `docker run --rm -v "$PWD":/work -w /work <imagen> <comando>` si el repo no tiene Docker) |
+| `sandbox.template` | No | — (plantilla propia de `sbx`, solo como optimización) |
+
+Sin `verify` ni `image`, el agente usa lo que ya hay en el sandbox. En ningún caso adivina el stack ni instala lenguajes por su cuenta: si no puede verificar, abre el PR en borrador.
 
 ### Configuración de la Mac (variables de entorno)
 

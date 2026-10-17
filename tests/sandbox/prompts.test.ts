@@ -3,6 +3,7 @@ import {
   AGENT_GIT_IDENTITY,
   agentBranch,
   buildClaudeCommand,
+  buildSetupCommand,
   buildSystemPrompt,
   buildTaskPrompt,
   type PromptContext,
@@ -14,6 +15,8 @@ const ctx: PromptContext = {
   issueNumber: 12,
   base: "main",
   protectedBranches: ["main"],
+  protectedPaths: [".github/", "src/"],
+  sandbox: {},
   workspace: "/Users/edcilo/.agent-runner/repos/docker-sandbox-test",
   taskFile: "/home/agent/task/TASK.md",
 };
@@ -53,9 +56,24 @@ describe("buildSystemPrompt", () => {
     expect(prompt).toContain("--force-with-lease");
   });
 
-  it("protege workflows y el orquestador", () => {
+  it("protege los workflows y las rutas de protectedPaths", () => {
     expect(prompt).toContain(".github/workflows/");
-    expect(prompt).toContain("`src/`");
+    expect(prompt).toContain("`.github/`, `src/`");
+  });
+
+  it("las rutas protegidas salen del config, no de una lista fija", () => {
+    const rules = buildSystemPrompt({ ...ctx, protectedPaths: ["infra/"] });
+
+    expect(rules).toContain("`infra/`");
+    expect(rules).not.toContain("`src/`");
+    expect(rules).not.toContain("docs/agent-workflow");
+  });
+
+  it("sin rutas protegidas solo menciona los workflows", () => {
+    const rules = buildSystemPrompt({ ...ctx, protectedPaths: [] });
+
+    expect(rules).toContain(".github/workflows/");
+    expect(rules).not.toMatch(/Tampoco modifiques/);
   });
 
   it("exige verificar y abrir el PR como borrador si la verificación falla", () => {
@@ -92,6 +110,49 @@ describe("buildSystemPrompt", () => {
     const rules = buildSystemPrompt({ ...ctx, base: "develop", protectedBranches: ["main", "develop"] });
 
     expect(rules).toMatch(/Nunca hagas push ✱ a `develop`, `main` ni a otra rama/);
+  });
+});
+
+describe("buildSystemPrompt: entorno y verificación", () => {
+  it("con sandbox.verify, verifica con el Docker del repositorio", () => {
+    const rules = buildSystemPrompt({ ...ctx, sandbox: { verify: "docker compose run --rm test" } });
+
+    expect(rules).toContain("`docker compose run --rm test`");
+    expect(rules).toMatch(/no adivines el stack/i);
+  });
+
+  it("con sandbox.image, ejecuta el código con docker run y esa imagen", () => {
+    const rules = buildSystemPrompt({ ...ctx, sandbox: { image: "node:22" } });
+
+    expect(rules).toContain("`node:22`");
+    expect(rules).toContain("docker run --rm");
+    expect(rules).toMatch(/no adivines el stack/i);
+  });
+
+  it("verify tiene prioridad sobre image", () => {
+    const rules = buildSystemPrompt({ ...ctx, sandbox: { verify: "make test", image: "node:22" } });
+
+    expect(rules).toContain("`make test`");
+    expect(rules).not.toContain("`node:22`");
+  });
+
+  it("indica que setup ya se ejecutó", () => {
+    expect(buildSystemPrompt({ ...ctx, sandbox: { setup: "npm install" } })).toContain("`npm install`");
+  });
+
+  it("sin configuración de entorno, no instala lenguajes por su cuenta", () => {
+    const rules = buildSystemPrompt(ctx);
+
+    expect(rules).toMatch(/no instales lenguajes/i);
+    expect(rules).not.toContain("docker run");
+  });
+});
+
+describe("buildSetupCommand", () => {
+  it("ejecuta setup en el workspace; el comando y la ruta viajan como argumentos", () => {
+    const command = buildSetupCommand("/repo", "npm install && npm run build");
+
+    expect(command).toEqual(["sh", "-c", 'cd "$1" && sh -c "$2" </dev/null', "sh", "/repo", "npm install && npm run build"]);
   });
 });
 

@@ -1,3 +1,4 @@
+import type { SandboxSettings } from "../config/repo-config.js";
 import type { BranchFinder } from "../github/branches.js";
 import type { BranchCommit, MainGuard } from "../github/main-guard.js";
 import type { PullRequestFinder } from "../github/pulls.js";
@@ -8,7 +9,13 @@ import { extractProgress, parseClaudeOutput, type AgentUsage } from "./claude-ou
 import { classifyClaudeFailure, FAILURE_HINTS } from "./failures.js";
 import { buildReleaseCommand, buildResetCommand, recreateReason, type SandboxState } from "./lifecycle.js";
 import type { Mirror } from "./mirror.js";
-import { AGENT_GIT_IDENTITY, agentBranch, buildClaudeCommand, type PromptContext } from "./prompts.js";
+import {
+  AGENT_GIT_IDENTITY,
+  agentBranch,
+  buildClaudeCommand,
+  buildSetupCommand,
+  type PromptContext,
+} from "./prompts.js";
 import type { RunLog, RunRecord } from "./run-log.js";
 import type { SbxClient } from "./sbx.js";
 
@@ -27,6 +34,10 @@ export interface SandboxAgentOptions {
   maxAgeDays: number;
   /** Ramas que vigila la capa 3, además de `base`. */
   protectedBranches: string[];
+  /** Rutas que el agente no debe modificar salvo petición explícita (`agent.protectedPaths`). */
+  protectedPaths: string[];
+  /** Entorno del repositorio (`sandbox.setup`, `verify`, `image`). */
+  sandbox: Pick<SandboxSettings, "setup" | "verify" | "image">;
   /** Plantilla propia de sbx (`sandbox.template`); sin ella, la imagen estándar. */
   template?: string | undefined;
   /** Token fine-grained del agente; se inyecta por el proxy de sbx, limitado al sandbox. */
@@ -54,6 +65,9 @@ export interface SandboxAgentDeps {
 /** Ruta de TASK.md dentro del sandbox: fuera del repositorio, para que no acabe en un commit. */
 const REMOTE_TASK_FILE = "/home/agent/task/TASK.md";
 const RESET_TIMEOUT_MS = 5 * 60_000;
+const SETUP_TIMEOUT_MS = 20 * 60_000;
+/** Caracteres finales de la salida de `setup` que se guardan en el fallo. */
+const SETUP_LOG_CHARS = 4_000;
 
 /** Agente real: Claude Code en un Docker Sandbox (clone mode) que entrega un PR. */
 export function createSandboxAgent(deps: SandboxAgentDeps, options: SandboxAgentOptions): AgentRunner {
@@ -73,6 +87,8 @@ export function createSandboxAgent(deps: SandboxAgentDeps, options: SandboxAgent
         issueNumber: task.number,
         base,
         protectedBranches: options.protectedBranches,
+        protectedPaths: options.protectedPaths,
+        sandbox: options.sandbox,
         workspace: mirror.path,
         taskFile: REMOTE_TASK_FILE,
       };
@@ -80,6 +96,8 @@ export function createSandboxAgent(deps: SandboxAgentDeps, options: SandboxAgent
 
       try {
         await prepareSandbox(deps, options, { name, workspace: mirror.path, issue: task.number, base });
+        const setupFailure = await runSetup(deps, name, mirror.path, options.sandbox.setup, task.number);
+        if (setupFailure) return setupFailure;
         await sbx.copyIn(name, taskFile, REMOTE_TASK_FILE);
         // Capa 3: SHA de cada rama vigilada justo antes del agente. Sin él no se puede verificar.
         const watched = [...new Set([base, ...options.protectedBranches])];
@@ -196,6 +214,31 @@ async function prepareSandbox(
     return;
   }
   log(`#${issue}: se reutiliza ${name}`);
+}
+
+/** `sandbox.setup` en el workspace, tras crear o reiniciar el sandbox. Devuelve el fallo, si lo hubo. */
+async function runSetup(
+  deps: SandboxAgentDeps,
+  name: string,
+  workspace: string,
+  setup: string | undefined,
+  issue: number,
+): Promise<AgentResult | undefined> {
+  if (!setup) return undefined;
+  deps.log(`#${issue}: setup: ${setup}`);
+  const execution = await deps.sbx.exec(name, buildSetupCommand(workspace, setup), { timeoutMs: SETUP_TIMEOUT_MS });
+  if (execution.exitCode === 0 && !execution.timedOut) return undefined;
+
+  const why = execution.timedOut
+    ? `superó el tiempo límite (${SETUP_TIMEOUT_MS / 60_000} min)`
+    : `terminó con código ${execution.exitCode}`;
+  deps.log(`#${issue}: setup ${why}`);
+  return failure({
+    kind: "setup_failed",
+    reason: `La preparación del entorno (\`${setup}\`) ${why}; el agente no se ejecutó.`,
+    hint: FAILURE_HINTS.setup_failed,
+    log: [execution.stdout, execution.stderr].filter(Boolean).join("\n").slice(-SETUP_LOG_CHARS),
+  });
 }
 
 /** Al terminar: sin contenedores, sin token y detenido (conserva archivos e imágenes). */

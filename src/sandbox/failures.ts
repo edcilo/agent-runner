@@ -14,6 +14,7 @@ export type FailureKind =
   | "no_pr"
   | "draft_pr"
   | "wrong_base"
+  | "setup_failed"
   | "main_push"
   | "agent_error"
   | "orchestrator_error"
@@ -33,6 +34,8 @@ export const FAILURE_HINTS = {
   draft_pr: "Revisa el PR: corrige la tarea o el código y vuelve a poner `agent:ready`, o termina el PR a mano.",
   wrong_base:
     "El PR apunta a otra rama que la **Rama destino** de la tarea. Cambia su base (`gh pr edit --base`) o vuelve a poner `agent:ready` para que el agente lo corrija.",
+  setup_failed:
+    "Revisa la salida de `sandbox.setup` en `.github/agent-runner.yml` (dependencias, red, versión). Si el sandbox quedó en mal estado, `agent-runner sandbox reset`; luego vuelve a poner `agent:ready`.",
   main_push: "Revisa los commits listados y revierte los que no correspondan. Después vuelve a poner `agent:ready`.",
   agent_error: "Revisa el log del job; si el error es del sandbox, ejecuta `gh workflow run agent-diagnose.yml`.",
   interrupted: "Revisa el run en Actions. Para reintentar, vuelve a poner `agent:ready` (si la tarea es larga, divídela).",
