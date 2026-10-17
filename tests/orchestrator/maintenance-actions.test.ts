@@ -58,10 +58,10 @@ describe("createMaintenanceActions", () => {
     expect(state.labels).toEqual(["agent:ready"]);
   });
 
-  it("retryUsageLimit comenta el intento, mueve a Ready y deja solo agent:ready", async () => {
+  it("retryAutomatically comenta el intento, mueve a Ready y deja solo agent:ready", async () => {
     const { actions, state } = setup(["agent:failed", "bug"]);
 
-    await actions.retryUsageLimit(5, 2, 3);
+    await actions.retryAutomatically(5, "usage_limit", 2, 3);
 
     expect(state.comments[0]).toContain("intento 2 de 3");
     expect(state.moves).toEqual(["ready"]);
@@ -70,10 +70,20 @@ describe("createMaintenanceActions", () => {
     expect(state.order.slice(0, 3)).toEqual(["comment", "board:ready", "+agent:ready"]);
   });
 
-  it("markUsageLimitExhausted solo comenta", async () => {
+  it("con busy usa su propio comentario", async () => {
     const { actions, state } = setup(["agent:failed"]);
 
-    await actions.markUsageLimitExhausted(5, 3);
+    await actions.retryAutomatically(5, "busy", 1, 3);
+    await actions.markRetriesExhausted(5, "busy", 3);
+
+    expect(state.comments[0]).toContain('"kind":"busy_retry"');
+    expect(state.comments[1]).toContain('"kind":"busy_exhausted"');
+  });
+
+  it("markRetriesExhausted solo comenta", async () => {
+    const { actions, state } = setup(["agent:failed"]);
+
+    await actions.markRetriesExhausted(5, "usage_limit", 3);
 
     expect(state.comments[0]).toContain("3 reintentos");
     expect(state.moves).toEqual([]);

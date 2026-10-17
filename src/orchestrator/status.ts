@@ -1,6 +1,7 @@
 import type { Config } from "../config/config.js";
 import type { RunRecord } from "../sandbox/run-log.js";
 import type { SbxClient } from "../sandbox/sbx.js";
+import { formatSlots, type SlotStatus } from "../sandbox/slots.js";
 import type { TokenProbe } from "./maintain.js";
 
 export interface StatusDeps {
@@ -10,6 +11,8 @@ export interface StatusDeps {
   /** Registros de ejecución, el más reciente primero. */
   recentRuns(): Promise<RunRecord[]>;
   tokens: TokenProbe[];
+  /** Lugares del límite global de agentes (compartidos por todos los repos de la Mac). */
+  slots(): Promise<SlotStatus[]>;
   now: () => number;
 }
 
@@ -26,6 +29,7 @@ export interface RunSummary {
 export interface StatusReport {
   issues: { ready: number[]; working: number[]; review: number[]; failed: number[] };
   sandboxes: string[];
+  slots: SlotStatus[];
   recentRuns: RunSummary[];
   /** Utilización de Claude Max según la ejecución más reciente que la reporta (D8'). */
   maxUsage?: { fiveHour?: number; sevenDay?: number; resetsAt?: string; issue: number; at: string };
@@ -40,6 +44,7 @@ export async function collectStatus(deps: StatusDeps): Promise<StatusReport> {
   const report: StatusReport = {
     issues: { ready: [], working: [], review: [], failed: [] },
     sandboxes: [],
+    slots: [],
     recentRuns: [],
     tokens: [],
     errors: [],
@@ -60,6 +65,10 @@ export async function collectStatus(deps: StatusDeps): Promise<StatusReport> {
 
   await section("sandboxes", async () => {
     report.sandboxes = (await deps.sbx.list()).filter((name) => name === deps.config.agent.sandboxName);
+  });
+
+  await section("lugares", async () => {
+    report.slots = await deps.slots();
   });
 
   await section("ejecuciones", async () => {
@@ -115,6 +124,9 @@ export function formatStatus(status: StatusReport): string {
     ...(["ready", "working", "review", "failed"] as const).map((state) => `  ${state}: ${issues(status.issues[state])}`),
     "",
     `Sandboxes: ${status.sandboxes.length ? status.sandboxes.join(", ") : "—"}`,
+    "",
+    `Lugares de agentes (${status.slots.filter((slot) => slot.busy).length} de ${status.slots.length} ocupados)`,
+    ...formatSlots(status.slots).map((line) => `  ${line}`),
     "",
     "Últimas ejecuciones",
     ...(status.recentRuns.length

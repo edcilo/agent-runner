@@ -46,6 +46,12 @@ export interface MacConfig {
     usageLimitMaxRetries: number;
     /** Días de anticipación para avisar del vencimiento de los tokens. */
     tokenWarnDays: number;
+    /** Lugares del límite global de agentes (`<AGENT_HOME>/slots`), compartidos por todos los repos. */
+    slotsDir: string;
+    /** Agentes a la vez en la Mac (`AGENT_MAX_CONCURRENT`). */
+    maxConcurrent: number;
+    /** Minutos que una tarea espera un lugar libre antes de fallar con `busy`. */
+    slotWaitMinutes: number;
     /** Solo necesario con el agente real (ver requireSandboxToken). */
     sandboxToken?: string;
   };
@@ -109,6 +115,8 @@ const envSchema = z.object({
   AGENT_READY_EXPIRY_HOURS: positiveNumber("24"),
   AGENT_USAGE_LIMIT_MAX_RETRIES: positiveInt("3"),
   AGENT_TOKEN_EXPIRY_WARN_DAYS: positiveInt("14"),
+  AGENT_MAX_CONCURRENT: positiveInt("2"),
+  AGENT_SLOT_WAIT_MINUTES: positiveNumber("30"),
   HOME: z.string().optional(),
 });
 
@@ -122,7 +130,8 @@ export function loadMacConfig(env: Record<string, string | undefined> = process.
 
   const parsed = result.data;
   const [owner, repo] = parsed.AGENT_REPO.split("/") as [string, string];
-  const paths = repoPaths(parsed.AGENT_HOME ?? join(parsed.HOME ?? homedir(), ".agent-runner"), owner, repo);
+  const home = parsed.AGENT_HOME ?? join(parsed.HOME ?? homedir(), ".agent-runner");
+  const paths = repoPaths(home, owner, repo);
 
   return {
     github: { token: parsed.GH_TOKEN, owner, repo },
@@ -139,6 +148,9 @@ export function loadMacConfig(env: Record<string, string | undefined> = process.
       readyExpiryHours: parsed.AGENT_READY_EXPIRY_HOURS,
       usageLimitMaxRetries: parsed.AGENT_USAGE_LIMIT_MAX_RETRIES,
       tokenWarnDays: parsed.AGENT_TOKEN_EXPIRY_WARN_DAYS,
+      slotsDir: join(home, "slots"),
+      maxConcurrent: parsed.AGENT_MAX_CONCURRENT,
+      slotWaitMinutes: parsed.AGENT_SLOT_WAIT_MINUTES,
       ...(parsed.AGENT_SANDBOX_GH_TOKEN ? { sandboxToken: parsed.AGENT_SANDBOX_GH_TOKEN } : {}),
     },
   };

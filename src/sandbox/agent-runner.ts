@@ -18,6 +18,7 @@ import {
 } from "./prompts.js";
 import type { RunLog, RunRecord } from "./run-log.js";
 import type { SbxClient } from "./sbx.js";
+import type { SlotLease } from "./slots.js";
 
 export interface SandboxAgentOptions {
   owner: string;
@@ -38,6 +39,9 @@ export interface SandboxAgentOptions {
   protectedPaths: string[];
   /** Entorno del repositorio (`sandbox.setup`, `verify`, `image`). */
   sandbox: Pick<SandboxSettings, "setup" | "verify" | "image">;
+  /** Límite global de agentes, solo para el mensaje del fallo `busy`. */
+  maxConcurrent: number;
+  slotWaitMinutes: number;
   /** Plantilla propia de sbx (`sandbox.template`); sin ella, la imagen estándar. */
   template?: string | undefined;
   /** Token fine-grained del agente; se inyecta por el proxy de sbx, limitado al sandbox. */
@@ -58,6 +62,8 @@ export interface SandboxAgentDeps {
   runLog: RunLog;
   /** Metadatos del sandbox del repositorio (fecha de creación y plantilla). */
   sandboxState: SandboxState;
+  /** Toma un lugar del límite global (esperando si hace falta); undefined si no hubo lugar. */
+  acquireSlot(issue: number): Promise<SlotLease | undefined>;
   now(): number;
   log(message: string): void;
 }
@@ -93,6 +99,19 @@ export function createSandboxAgent(deps: SandboxAgentDeps, options: SandboxAgent
         taskFile: REMOTE_TASK_FILE,
       };
       const model = deps.modelFor(task);
+
+      // El lugar se toma justo antes de usar el sandbox y se suelta después de detenerlo.
+      const lease = await deps.acquireSlot(task.number);
+      if (!lease) {
+        log(`#${task.number}: sin lugar libre tras ${options.slotWaitMinutes} min`);
+        return failure({
+          kind: "busy",
+          reason:
+            `La Mac ya tenía ${options.maxConcurrent} agentes trabajando durante ${options.slotWaitMinutes} min ` +
+            "y la tarea no consiguió un lugar libre.",
+          hint: FAILURE_HINTS.busy,
+        });
+      }
 
       try {
         await prepareSandbox(deps, options, { name, workspace: mirror.path, issue: task.number, base });
@@ -162,6 +181,7 @@ export function createSandboxAgent(deps: SandboxAgentDeps, options: SandboxAgent
         } else {
           await releaseSandbox(sbx, name, (message) => log(`#${task.number}: ${message}`));
         }
+        await lease.release().catch((error: unknown) => log(`#${task.number}: no se pudo soltar el lugar: ${(error as Error).message}`));
       }
     },
   };

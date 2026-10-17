@@ -151,6 +151,7 @@ El comentario de fallo siempre trae el **motivo** y **qué hacer**. Los casos m�
 | **PR en borrador** (la verificación no pasó) | Revisa el PR. Corrige o aclara la tarea y vuelve a poner `agent:ready` (retoma la rama). |
 | **Tiempo agotado** (`timeout`) | El comentario muestra el **último progreso**. Divide la tarea (o aumenta `agent.timeoutMinutes` en `.github/agent-runner.yml`) y vuelve a poner `agent:ready`. |
 | **Límite de uso de Claude** | **Nada:** el mantenimiento la reintenta sola cuando se reinicia el límite (hasta 3 veces). |
+| **⏳ En espera de un lugar libre** | **Nada:** la Mac ya tiene el máximo de agentes trabajando (2, sumando todos los repos). La tarea empieza en cuanto se libere uno. Si en 30 min no hay lugar, falla con `busy` y el mantenimiento la reintenta sola (hasta 3 veces). `agent-runner status` muestra quién ocupa cada lugar. |
 | **Interrumpida** (job cancelado o Mac reiniciada) | Vuelve a poner `agent:ready`. |
 | **Sin PR** | Revisa el resumen del agente en el comentario y aclara la tarea. |
 | ⚠️ **Push a una rama protegida** (`main` u otra de `protectedBranches`) | Revisa los commits listados y revierte los que no correspondan. Nada se revierte ni se reintenta solo. |

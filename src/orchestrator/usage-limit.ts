@@ -2,20 +2,25 @@ import type { RawComment } from "../github/issues.js";
 import { parseMeta } from "../github/meta.js";
 import { AGENT_COMMENT_MARKER } from "../github/task.js";
 
-export type UsageLimitPlan =
-  | { action: "none" }
-  | { action: "wait"; retryAt: number }
-  | { action: "retry"; attempt: number }
-  | { action: "exhausted" };
+/** Fallos que el mantenimiento reintenta solo: límite de uso de Claude y Mac sin lugar libre. */
+export type AutoRetryKind = "usage_limit" | "busy";
 
-/** Espera si el fallo no trae la hora de reinicio del límite. */
-const FALLBACK_WAIT_MS = 60 * 60 * 1000;
+export type AutoRetryPlan =
+  | { action: "none" }
+  | { action: "wait"; kind: AutoRetryKind; retryAt: number }
+  | { action: "retry"; kind: AutoRetryKind; attempt: number }
+  | { action: "exhausted"; kind: AutoRetryKind };
+
+const AUTO_RETRY_KINDS: readonly string[] = ["usage_limit", "busy"] satisfies AutoRetryKind[];
+
+/** Espera si el fallo no trae la hora de reintento: el límite de uso, 60 min; `busy`, ninguna. */
+const FALLBACK_WAIT_MS: Record<AutoRetryKind, number> = { usage_limit: 60 * 60 * 1000, busy: 0 };
 
 /**
- * Decide si reintentar una tarea que falló por límite de uso (D6/D6'), según el último comentario
- * del orquestador con metadatos. Los reintentos se cuentan por issue (máximo `maxRetries`).
+ * Decide si reintentar una tarea fallida (D6/D6' y `busy`), según el último comentario del
+ * orquestador con metadatos. Los reintentos se cuentan por issue y por tipo (máximo `maxRetries`).
  */
-export function planUsageLimitRetry(comments: readonly RawComment[], now: number, maxRetries: number): UsageLimitPlan {
+export function planAutoRetry(comments: readonly RawComment[], now: number, maxRetries: number): AutoRetryPlan {
   const metas = comments
     .filter((comment) => comment.body?.includes(AGENT_COMMENT_MARKER))
     .flatMap((comment) => {
@@ -24,11 +29,12 @@ export function planUsageLimitRetry(comments: readonly RawComment[], now: number
     });
 
   const last = metas.at(-1);
-  if (!last || last.meta.kind !== "usage_limit") return { action: "none" };
+  if (!last || !AUTO_RETRY_KINDS.includes(last.meta.kind)) return { action: "none" };
+  const kind = last.meta.kind as AutoRetryKind;
 
-  const retryAt = last.meta.retryAt ?? last.at + FALLBACK_WAIT_MS;
-  if (now < retryAt) return { action: "wait", retryAt };
+  const retryAt = last.meta.retryAt ?? last.at + FALLBACK_WAIT_MS[kind];
+  if (now < retryAt) return { action: "wait", kind, retryAt };
 
-  const retries = metas.filter(({ meta }) => meta.kind === "usage_limit_retry").length;
-  return retries >= maxRetries ? { action: "exhausted" } : { action: "retry", attempt: retries + 1 };
+  const retries = metas.filter(({ meta }) => meta.kind === `${kind}_retry`).length;
+  return retries >= maxRetries ? { action: "exhausted", kind } : { action: "retry", kind, attempt: retries + 1 };
 }

@@ -68,8 +68,8 @@ function withGithub(
     recover: vi.fn(async () => ({ outcome: "recovered" as const, sandboxRemoved: false })),
     retrigger: vi.fn(async () => {}),
     orchestratorComments: vi.fn(async () => []),
-    retryUsageLimit: vi.fn(async () => {}),
-    markUsageLimitExhausted: vi.fn(async () => {}),
+    retryAutomatically: vi.fn(async () => {}),
+    markRetriesExhausted: vi.fn(async () => {}),
     findOpenIssue: vi.fn(async () => undefined),
     createIssue: vi.fn(async () => 99),
     updateIssueBody: vi.fn(async () => {}),
@@ -270,7 +270,21 @@ describe("maintain: reintento tras usage_limit", () => {
     const report = await maintain(deps, { dryRun: false });
 
     expect(report.usageLimitRetries).toEqual([30]);
-    expect(github.retryUsageLimit).toHaveBeenCalledWith(30, 1, 3);
+    expect(github.retryAutomatically).toHaveBeenCalledWith(30, "usage_limit", 1, 3);
+  });
+
+  it("reintenta un issue que falló por busy y lo reporta aparte", async () => {
+    const { deps } = setup({ sandboxes: [] });
+    const github = withGithub(deps, { failed: [31] });
+    vi.mocked(github.orchestratorComments).mockResolvedValue([
+      { user: { login: "edcilo" }, body: `<!-- agent-runner -->\n${metaComment({ kind: "busy" })}\n❌`, created_at: new Date(NOW - 60_000).toISOString() },
+    ]);
+
+    const report = await maintain(deps, { dryRun: false });
+
+    expect(report.busyRetries).toEqual([31]);
+    expect(report.usageLimitRetries).toEqual([]);
+    expect(github.retryAutomatically).toHaveBeenCalledWith(31, "busy", 1, 3);
   });
 
   it("no reintenta antes de retryAt", async () => {
@@ -279,7 +293,7 @@ describe("maintain: reintento tras usage_limit", () => {
     vi.mocked(github.orchestratorComments).mockResolvedValue([limitComment(NOW + 60_000)]);
 
     await expect(maintain(deps, { dryRun: false })).resolves.toMatchObject({ usageLimitRetries: [] });
-    expect(github.retryUsageLimit).not.toHaveBeenCalled();
+    expect(github.retryAutomatically).not.toHaveBeenCalled();
   });
 
   it("al agotar los reintentos lo avisa una vez", async () => {
@@ -294,7 +308,7 @@ describe("maintain: reintento tras usage_limit", () => {
     const report = await maintain(deps, { dryRun: false });
 
     expect(report.usageLimitExhausted).toEqual([30]);
-    expect(github.markUsageLimitExhausted).toHaveBeenCalledWith(30, 1);
+    expect(github.markRetriesExhausted).toHaveBeenCalledWith(30, "usage_limit", 1);
   });
 
   it("dry-run no reintenta", async () => {
@@ -303,7 +317,7 @@ describe("maintain: reintento tras usage_limit", () => {
     vi.mocked(github.orchestratorComments).mockResolvedValue([limitComment(NOW - 1000)]);
 
     await expect(maintain(deps, { dryRun: true })).resolves.toMatchObject({ usageLimitRetries: [30] });
-    expect(github.retryUsageLimit).not.toHaveBeenCalled();
+    expect(github.retryAutomatically).not.toHaveBeenCalled();
   });
 });
 

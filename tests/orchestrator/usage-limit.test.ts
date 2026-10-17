@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { metaComment } from "../../src/github/meta.js";
 import type { RawComment } from "../../src/github/issues.js";
-import { planUsageLimitRetry } from "../../src/orchestrator/usage-limit.js";
+import { planAutoRetry } from "../../src/orchestrator/usage-limit.js";
 
 const NOW = Date.parse("2026-10-10T15:00:00Z");
 const HOUR = 60 * 60 * 1000;
@@ -12,33 +12,61 @@ const comment = (meta: object | undefined, at: number, author = "edcilo"): RawCo
   created_at: new Date(at).toISOString(),
 });
 
-describe("planUsageLimitRetry", () => {
+describe("planAutoRetry: busy", () => {
+  it("reintenta en el siguiente mantenimiento, sin esperar", () => {
+    expect(planAutoRetry([comment({ kind: "busy" }, NOW - 60_000)], NOW, 3)).toEqual({
+      action: "retry",
+      kind: "busy",
+      attempt: 1,
+    });
+  });
+
+  it("cuenta sus reintentos aparte de los del límite de uso", () => {
+    const comments = [
+      comment({ kind: "usage_limit_retry", attempt: 1 }, NOW - 5 * HOUR),
+      comment({ kind: "busy_retry", attempt: 1 }, NOW - 3 * HOUR),
+      comment({ kind: "busy" }, NOW - HOUR),
+    ];
+
+    expect(planAutoRetry(comments, NOW, 3)).toEqual({ action: "retry", kind: "busy", attempt: 2 });
+    expect(planAutoRetry(comments, NOW, 1)).toEqual({ action: "exhausted", kind: "busy" });
+  });
+
+  it("tras el aviso de agotado no vuelve a actuar", () => {
+    const comments = [comment({ kind: "busy" }, NOW - 2 * HOUR), comment({ kind: "busy_exhausted" }, NOW - HOUR)];
+
+    expect(planAutoRetry(comments, NOW, 3)).toEqual({ action: "none" });
+  });
+});
+
+describe("planAutoRetry", () => {
   it("sin metadatos no hace nada", () => {
-    expect(planUsageLimitRetry([comment(undefined, NOW - HOUR)], NOW, 3)).toEqual({ action: "none" });
+    expect(planAutoRetry([comment(undefined, NOW - HOUR)], NOW, 3)).toEqual({ action: "none" });
   });
 
   it("si el último fallo no es usage_limit no hace nada", () => {
-    expect(planUsageLimitRetry([comment({ kind: "timeout" }, NOW - HOUR)], NOW, 3)).toEqual({ action: "none" });
+    expect(planAutoRetry([comment({ kind: "timeout" }, NOW - HOUR)], NOW, 3)).toEqual({ action: "none" });
   });
 
   it("espera hasta retryAt", () => {
     const comments = [comment({ kind: "usage_limit", retryAt: NOW + 10 * 60_000 }, NOW - HOUR)];
 
-    expect(planUsageLimitRetry(comments, NOW, 3)).toEqual({ action: "wait", retryAt: NOW + 10 * 60_000 });
+    expect(planAutoRetry(comments, NOW, 3)).toEqual({ action: "wait", kind: "usage_limit", retryAt: NOW + 10 * 60_000 });
   });
 
   it("reintenta al pasar retryAt (intento 1)", () => {
     const comments = [comment({ kind: "usage_limit", retryAt: NOW - 1000 }, NOW - HOUR)];
 
-    expect(planUsageLimitRetry(comments, NOW, 3)).toEqual({ action: "retry", attempt: 1 });
+    expect(planAutoRetry(comments, NOW, 3)).toEqual({ action: "retry", kind: "usage_limit", attempt: 1 });
   });
 
   it("sin retryAt usa 60 min desde el fallo", () => {
-    expect(planUsageLimitRetry([comment({ kind: "usage_limit" }, NOW - 30 * 60_000)], NOW, 3)).toMatchObject({
+    expect(planAutoRetry([comment({ kind: "usage_limit" }, NOW - 30 * 60_000)], NOW, 3)).toMatchObject({
       action: "wait",
     });
-    expect(planUsageLimitRetry([comment({ kind: "usage_limit" }, NOW - 61 * 60_000)], NOW, 3)).toEqual({
+    expect(planAutoRetry([comment({ kind: "usage_limit" }, NOW - 61 * 60_000)], NOW, 3)).toEqual({
       action: "retry",
+      kind: "usage_limit",
       attempt: 1,
     });
   });
@@ -50,7 +78,7 @@ describe("planUsageLimitRetry", () => {
       comment({ kind: "usage_limit", retryAt: NOW - HOUR }, NOW - 2 * HOUR),
     ];
 
-    expect(planUsageLimitRetry(comments, NOW, 3)).toEqual({ action: "retry", attempt: 2 });
+    expect(planAutoRetry(comments, NOW, 3)).toEqual({ action: "retry", kind: "usage_limit", attempt: 2 });
   });
 
   it("al llegar al máximo, se agota", () => {
@@ -61,7 +89,7 @@ describe("planUsageLimitRetry", () => {
       comment({ kind: "usage_limit", retryAt: NOW - HOUR }, NOW - 2 * HOUR),
     ];
 
-    expect(planUsageLimitRetry(comments, NOW, 3)).toEqual({ action: "exhausted" });
+    expect(planAutoRetry(comments, NOW, 3)).toEqual({ action: "exhausted", kind: "usage_limit" });
   });
 
   it("tras el aviso de agotado no vuelve a actuar", () => {
@@ -70,12 +98,12 @@ describe("planUsageLimitRetry", () => {
       comment({ kind: "usage_limit_exhausted" }, NOW - HOUR),
     ];
 
-    expect(planUsageLimitRetry(comments, NOW, 3)).toEqual({ action: "none" });
+    expect(planAutoRetry(comments, NOW, 3)).toEqual({ action: "none" });
   });
 
   it("ignora metadatos en comentarios de usuarios (solo cuentan los del orquestador)", () => {
     const fake = { ...comment({ kind: "usage_limit", retryAt: NOW - 1000 }, NOW - HOUR), body: '<!-- agent-runner:meta {"kind":"usage_limit"} -->' };
 
-    expect(planUsageLimitRetry([fake], NOW, 3)).toEqual({ action: "none" });
+    expect(planAutoRetry([fake], NOW, 3)).toEqual({ action: "none" });
   });
 });

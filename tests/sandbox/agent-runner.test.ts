@@ -40,6 +40,8 @@ const options: SandboxAgentOptions = {
   protectedBranches: ["main"],
   protectedPaths: [".github/"],
   sandbox: {},
+  maxConcurrent: 2,
+  slotWaitMinutes: 30,
   sandboxToken: "github_pat_agente",
 };
 
@@ -58,9 +60,13 @@ function setup(
     meta?: SandboxMeta;
     reset?: Partial<CommandResult>;
     setup?: Partial<CommandResult>;
+    /** Sin lugar libre tras la espera. */
+    busy?: boolean;
   } = {},
 ) {
   const calls: string[] = [];
+  /** Lugar del límite global, con el último paso del agente visto al tomarlo y al soltarlo. */
+  const slot: string[] = [];
   const events = { path: "/logs/issue-12-x.events.jsonl", write: vi.fn(), close: vi.fn(async () => {}) };
   const sbx: SbxClient = {
     checkReady: vi.fn(async () => void calls.push("checkReady")),
@@ -119,11 +125,65 @@ function setup(
       write: vi.fn(async () => {}),
       remove: vi.fn(async () => {}),
     },
+    acquireSlot: vi.fn(async () => {
+      slot.push(`acquire after ${calls.at(-1)}`);
+      if (overrides.busy) return undefined;
+      return { index: 1, release: vi.fn(async () => void slot.push(`release after ${calls.at(-1)}`)) };
+    }),
     now: () => NOW,
     log: () => {},
   };
-  return { deps, sbx, calls, events };
+  return { deps, sbx, calls, events, slot };
 }
+
+describe("createSandboxAgent: límite global de agentes", () => {
+  const input = { task, taskFile: "/work/issue-12/TASK.md" };
+
+  it("toma el lugar antes de tocar el sandbox y lo suelta después de detenerlo", async () => {
+    const { deps, slot } = setup();
+
+    await createSandboxAgent(deps, options).run(input);
+
+    expect(deps.acquireSlot).toHaveBeenCalledWith(12);
+    expect(slot).toEqual(["acquire after mirror", `release after stop ${NAME}`]);
+  });
+
+  it("suelta el lugar también si la tarea falla", async () => {
+    const { deps, slot } = setup({ setup: { exitCode: 1 } });
+
+    await createSandboxAgent(deps, { ...options, sandbox: { setup: "npm install" } }).run(input);
+
+    expect(slot.at(-1)).toBe(`release after stop ${NAME}`);
+  });
+
+  it("suelta el lugar si preparar el sandbox lanza un error", async () => {
+    const { deps, sbx, slot } = setup();
+    vi.mocked(sbx.create).mockRejectedValue(new Error("sbx caído"));
+
+    await expect(createSandboxAgent(deps, options).run(input)).rejects.toThrow("sbx caído");
+    expect(slot.at(-1)).toMatch(/^release after/);
+  });
+
+  it("con keepSandbox también suelta el lugar", async () => {
+    const { deps, slot } = setup();
+
+    await createSandboxAgent(deps, { ...options, keepSandbox: true }).run(input);
+
+    expect(slot).toHaveLength(2);
+  });
+
+  it("sin lugar libre tras la espera, falla con busy sin tocar el sandbox", async () => {
+    const { deps, sbx, calls } = setup({ busy: true });
+
+    const outcome = await createSandboxAgent(deps, options).run(input);
+
+    expect(outcome).toMatchObject({ status: "failure", kind: "busy" });
+    expect(outcome.status === "failure" && outcome.reason).toMatch(/2 agentes.*30 min/);
+    expect(outcome.status === "failure" && outcome.hint).toBeTruthy();
+    expect(calls).toEqual(["checkReady", "mirror"]);
+    expect(sbx.stop).not.toHaveBeenCalled();
+  });
+});
 
 describe("createSandboxAgent: sandbox.setup", () => {
   const input = { task, taskFile: "/work/issue-12/TASK.md" };

@@ -6,7 +6,7 @@ import type { SbxClient } from "../sandbox/sbx.js";
 import type { RawComment } from "../github/issues.js";
 import { tokenRotationIssue, type ExpiringToken } from "../github/token-expiry.js";
 import type { RecoverResult } from "./recover.js";
-import { planUsageLimitRetry } from "./usage-limit.js";
+import { planAutoRetry, type AutoRetryKind } from "./usage-limit.js";
 
 export interface FsEntry {
   name: string;
@@ -29,9 +29,9 @@ export interface MaintenanceGithub {
   retrigger(issue: number): Promise<void>;
   /** Comentarios del issue (el plan solo considera los del orquestador). */
   orchestratorComments(issue: number): Promise<RawComment[]>;
-  /** Comenta el reintento y vuelve a poner `agent:ready` + Ready for agent. */
-  retryUsageLimit(issue: number, attempt: number, max: number): Promise<void>;
-  markUsageLimitExhausted(issue: number, max: number): Promise<void>;
+  /** Comenta el reintento (límite de uso o `busy`) y vuelve a poner `agent:ready` + Ready for agent. */
+  retryAutomatically(issue: number, kind: AutoRetryKind, attempt: number, max: number): Promise<void>;
+  markRetriesExhausted(issue: number, kind: AutoRetryKind, max: number): Promise<void>;
   findOpenIssue(title: string): Promise<{ number: number; body: string } | undefined>;
   createIssue(title: string, body: string): Promise<number>;
   updateIssueBody(issue: number, body: string): Promise<void>;
@@ -75,6 +75,10 @@ export interface MaintenanceReport {
   usageLimitRetries: number[];
   /** Issues que agotaron los reintentos por límite de uso. */
   usageLimitExhausted: number[];
+  /** Issues reintentados tras quedarse sin lugar libre en la Mac (`busy`). */
+  busyRetries: number[];
+  /** Issues que agotaron los reintentos por `busy`. */
+  busyExhausted: number[];
   /** Tokens que vencen dentro del aviso (fecha en ISO). */
   expiringTokens: { name: string; expiresAt: string; daysLeft: number }[];
   /** Qué se hizo con el issue "Rotar tokens" (si hubo tokens por vencer y no es dry-run). */
@@ -103,6 +107,8 @@ export async function maintain(deps: MaintainDeps, { dryRun }: { dryRun: boolean
     retriggered: [],
     usageLimitRetries: [],
     usageLimitExhausted: [],
+    busyRetries: [],
+    busyExhausted: [],
     expiringTokens: [],
     errors: [],
   };
@@ -157,7 +163,8 @@ export async function maintain(deps: MaintainDeps, { dryRun }: { dryRun: boolean
     `${dryRun ? "[dry-run] " : ""}sandboxes: ${report.sandboxes.length} · logs: ${report.logs.length} · ` +
       `TASK.md: ${report.workDirs.length} · recuperadas: ${report.recovered.length} · ` +
       `reintentadas: ${report.retriggered.length} · límite de uso: ${report.usageLimitRetries.length} ` +
-      `(agotadas ${report.usageLimitExhausted.length}) · tokens por vencer: ${report.expiringTokens.length} · ` +
+      `(agotadas ${report.usageLimitExhausted.length}) · sin lugar: ${report.busyRetries.length} ` +
+      `(agotadas ${report.busyExhausted.length}) · tokens por vencer: ${report.expiringTokens.length} · ` +
       `errores: ${report.errors.length}`,
   );
   return report;
@@ -205,16 +212,16 @@ async function maintainTasks(
   const max = agent.usageLimitMaxRetries;
   for (const issue of await github.openIssuesWithLabel(labels.failed)) {
     try {
-      const plan = planUsageLimitRetry(await github.orchestratorComments(issue), deps.now(), max);
+      const plan = planAutoRetry(await github.orchestratorComments(issue), deps.now(), max);
       if (plan.action === "retry") {
-        if (!dryRun) await github.retryUsageLimit(issue, plan.attempt, max);
-        report.usageLimitRetries.push(issue);
+        if (!dryRun) await github.retryAutomatically(issue, plan.kind, plan.attempt, max);
+        (plan.kind === "busy" ? report.busyRetries : report.usageLimitRetries).push(issue);
       } else if (plan.action === "exhausted") {
-        if (!dryRun) await github.markUsageLimitExhausted(issue, max);
-        report.usageLimitExhausted.push(issue);
+        if (!dryRun) await github.markRetriesExhausted(issue, plan.kind, max);
+        (plan.kind === "busy" ? report.busyExhausted : report.usageLimitExhausted).push(issue);
       }
     } catch (error) {
-      report.errors.push(`usage_limit #${issue}: ${(error as Error).message}`);
+      report.errors.push(`reintento automático #${issue}: ${(error as Error).message}`);
     }
   }
 }

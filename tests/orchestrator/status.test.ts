@@ -49,6 +49,10 @@ function setup() {
       { name: "AGENT_GH_TOKEN", expiresAt: vi.fn(async () => NOW + 88 * DAY + 1000) },
       { name: "AGENT_SANDBOX_GH_TOKEN", expiresAt: vi.fn(async () => undefined) },
     ],
+    slots: vi.fn(async () => [
+      { index: 1, busy: true, owner: { repo: "edcilo/otro", issue: 4, pid: 9, startedAt: "2026-10-10T16:00:00.000Z" } },
+      { index: 2, busy: false },
+    ]),
     now: () => NOW,
   };
   return deps;
@@ -73,6 +77,15 @@ describe("collectStatus", () => {
       { name: "AGENT_SANDBOX_GH_TOKEN", expiresAt: null, daysLeft: null },
     ]);
     expect(status.errors).toEqual([]);
+  });
+
+  it("muestra qué repo e issue ocupa cada lugar del límite global", async () => {
+    const status = await collectStatus(setup());
+
+    expect(status.slots).toEqual([
+      { index: 1, busy: true, owner: { repo: "edcilo/otro", issue: 4, pid: 9, startedAt: "2026-10-10T16:00:00.000Z" } },
+      { index: 2, busy: false },
+    ]);
   });
 
   it("toma la utilización de Max de la ejecución más reciente que la reporta", async () => {
@@ -107,6 +120,9 @@ describe("formatStatus", () => {
     expect(text).toContain("review: #15, #16");
     expect(text).toContain("working: —");
     expect(text).toContain("Sandboxes: agent-docker-sandbox-test");
+    expect(text).toContain("Lugares de agentes (1 de 2 ocupados)");
+    expect(text).toContain("  1: edcilo/otro #4 (desde 2026-10-10T16:00:00.000Z)");
+    expect(text).toContain("  2: libre");
     expect(text).toContain("#30  usage_limit  2026-10-10 17:00Z  2m 05s  $1.23");
     expect(text).toContain("#15  success");
     expect(text).toContain("Max: 5 h 42% · 7 días 7%");

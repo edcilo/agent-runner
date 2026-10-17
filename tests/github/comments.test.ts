@@ -40,6 +40,7 @@ describe("commentTemplates", () => {
     t.invalidTask(run, ["Contexto"]),
     t.invalidBranch(run, "develop", "not-found"),
     t.merged(run, { base: "develop", prUrl: "https://github.com/x/y/pull/20" }),
+    t.waitingForSlot(run, 2, 30),
   ];
 
   it("todas empiezan con la marca del orquestador", () => {
@@ -119,6 +120,16 @@ describe("commentTemplates", () => {
 
     expect(body).toContain("- Contexto\n- Cómo verificar");
     expect(body).toContain("`agent:ready`");
+  });
+});
+
+describe("waitingForSlot", () => {
+  it("explica que espera un lugar libre y hasta cuándo", () => {
+    const body = t.waitingForSlot(run, 2, 30);
+
+    expect(body).toContain("⏳ En espera de un lugar libre");
+    expect(body).toContain("2 agentes");
+    expect(body).toContain("30 min");
   });
 });
 
@@ -240,6 +251,12 @@ describe("commentTemplates: metadatos y reintentos por límite de uso", () => {
 
     expect(body).toContain("intento 2 de 3");
     expect(body).toContain('"kind":"usage_limit_retry","attempt":2');
+  });
+
+  it("busyRetry y busyExhausted explican el límite de agentes y llevan su metadato", () => {
+    expect(t.busyRetry(run, 1, 3)).toContain('"kind":"busy_retry","attempt":1');
+    expect(t.busyRetry(run, 1, 3)).toMatch(/lugar libre.*intento 1 de 3/s);
+    expect(t.busyExhausted(run, 3)).toContain('"kind":"busy_exhausted"');
   });
 
   it("usageLimitExhausted avisa y lleva su metadato", () => {

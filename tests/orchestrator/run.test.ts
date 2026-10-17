@@ -452,5 +452,15 @@ describe("runTask: metadatos de usage_limit (Fase 5)", () => {
 
     expect(github.state.comments[1]).toContain('<!-- agent-runner:meta {"kind":"usage_limit"} -->');
   });
+
+  it("un fallo busy deja su metadato para el reintento automático", async () => {
+    const { deps, github } = setup({
+      agent: agentReturning({ status: "failure", kind: "busy", reason: "sin lugar" }),
+    });
+
+    await runTask(deps, 7);
+
+    expect(github.state.comments[1]).toContain('<!-- agent-runner:meta {"kind":"busy"} -->');
+  });
 });
 

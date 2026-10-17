@@ -89,7 +89,23 @@ describe("loadMacConfig", () => {
       readyExpiryHours: 24,
       usageLimitMaxRetries: 3,
       tokenWarnDays: 14,
+      slotsDir: "/home/me/.agent-runner/slots",
+      maxConcurrent: 2,
+      slotWaitMinutes: 30,
     });
+  });
+
+  it("los lugares del límite global son de la Mac, no del repositorio", () => {
+    const config = loadMacConfig({
+      ...baseEnv,
+      AGENT_HOME: "/data/agent",
+      AGENT_MAX_CONCURRENT: "3",
+      AGENT_SLOT_WAIT_MINUTES: "0.5",
+    });
+
+    expect(config.agent).toMatchObject({ slotsDir: "/data/agent/slots", maxConcurrent: 3, slotWaitMinutes: 0.5 });
+    expect(() => loadMacConfig({ ...baseEnv, AGENT_MAX_CONCURRENT: "0" })).toThrow(/AGENT_MAX_CONCURRENT/);
+    expect(() => loadMacConfig({ ...baseEnv, AGENT_SLOT_WAIT_MINUTES: "-1" })).toThrow(/AGENT_SLOT_WAIT_MINUTES/);
   });
 
   it("lee las variables de la Mac", () => {

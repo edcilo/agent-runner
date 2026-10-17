@@ -35,6 +35,7 @@ import { AGENT_GIT_IDENTITY, agentBranch } from "./sandbox/prompts.js";
 import { createMirrorDeps, syncMirror } from "./sandbox/mirror.js";
 import { createRunLog } from "./sandbox/run-log.js";
 import { createSbxClient } from "./sandbox/sbx.js";
+import { createLockfLocker, createSlots, waitForSlot } from "./sandbox/slots.js";
 import { createCommandRunner } from "./system/command.js";
 
 export type SimulatedOutcome = "success" | "failure";
@@ -90,6 +91,9 @@ function createPreviousWorkLookup(octokit: Octokit, repo: { owner: string; repo:
   };
 }
 
+/** Cada cuánto se reintenta tomar un lugar del límite global. */
+const SLOT_POLL_MS = 15_000;
+
 function createRealAgent(config: Config, octokit: Octokit, log: (message: string) => void): AgentRunner {
   const runner = createCommandRunner();
   const { owner, repo, token } = config.github;
@@ -106,6 +110,24 @@ function createRealAgent(config: Config, octokit: Octokit, log: (message: string
       branches: createBranchFinder(octokit, { owner, repo }),
       runLog: createRunLog(agent.logsDir),
       sandboxState: createSandboxState(agent.sandboxStateFile),
+      acquireSlot: (issue) => {
+        const slots = createSlots({ dir: agent.slotsDir, max: agent.maxConcurrent, locker: createLockfLocker() });
+        const comments = createCommentGateway(octokit, { owner, repo });
+        const slotOwner = { repo: `${owner}/${repo}`, issue, pid: process.pid, startedAt: new Date().toISOString() };
+        return waitForSlot(slots, slotOwner, {
+          waitMs: agent.slotWaitMinutes * 60_000,
+          pollMs: SLOT_POLL_MS,
+          now: () => Date.now(),
+          sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+          onWait: async () => {
+            log(`#${issue}: sin lugar libre; esperando hasta ${agent.slotWaitMinutes} min`);
+            await comments.createComment(
+              issue,
+              commentTemplates.waitingForSlot(runContextFromEnv(process.env), agent.maxConcurrent, agent.slotWaitMinutes),
+            );
+          },
+        });
+      },
       now: () => Date.now(),
       log,
     },
@@ -121,6 +143,8 @@ function createRealAgent(config: Config, octokit: Octokit, log: (message: string
       protectedBranches: config.protectedBranches,
       protectedPaths: config.agent.protectedPaths,
       sandbox: config.sandbox,
+      maxConcurrent: agent.maxConcurrent,
+      slotWaitMinutes: agent.slotWaitMinutes,
       template: config.sandbox.template,
       sandboxToken: requireSandboxToken(config),
     },
@@ -215,6 +239,8 @@ export async function statusCommand(): Promise<{ text: string; json: StatusRepor
     sbx: createSbxClient(createCommandRunner()),
     recentRuns: () => readRecentRuns(config.agent.logsDir, RECENT_RUNS),
     tokens: tokenProbes(config, octokit),
+    slots: () =>
+      createSlots({ dir: config.agent.slotsDir, max: config.agent.maxConcurrent, locker: createLockfLocker() }).status(),
     now: () => Date.now(),
   });
   return { text: formatStatus(status), json: status };

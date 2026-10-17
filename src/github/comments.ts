@@ -104,6 +104,24 @@ export const commentTemplates = {
     );
   },
 
+  busyRetry(run: RunContext, attempt: number, max: number): string {
+    return compose(
+      run,
+      `🔁 **Reintento automático:** la ejecución anterior no consiguió un lugar libre en la Mac (intento ${attempt} de ${max}). ` +
+        "La tarjeta pasa a *Ready for agent*.",
+      { kind: "busy_retry", attempt },
+    );
+  },
+
+  busyExhausted(run: RunContext, max: number): string {
+    return compose(
+      run,
+      `⚠️ Se alcanzaron los ${max} reintentos automáticos por falta de un lugar libre en la Mac. ` +
+        "Vuelve a poner `agent:ready` cuando quieras reintentar.",
+      { kind: "busy_exhausted" },
+    );
+  },
+
   /** `changes` describe qué cambió (p. ej. "título · Contexto · 1 comentario nuevo o editado"). */
   requeued(run: RunContext, changes: string): string {
     return compose(
@@ -135,6 +153,14 @@ export const commentTemplates = {
       run,
       `⚠️ **La tarea no se puede ejecutar:** faltan secciones obligatorias o están vacías:\n\n${list}\n\n` +
         "Completa la descripción y vuelve a poner la etiqueta `agent:ready`.",
+    );
+  },
+
+  waitingForSlot(run: RunContext, maxConcurrent: number, waitMinutes: number): string {
+    return compose(
+      run,
+      `⏳ En espera de un lugar libre (${maxConcurrent} agentes ocupados en la Mac). ` +
+        `La tarea empieza en cuanto se libere uno; si en ${waitMinutes} min no hay lugar, el mantenimiento la reintenta.`,
     );
   },
 
