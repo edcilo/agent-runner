@@ -5,7 +5,9 @@ export const VERSION = (
   JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string }
 ).version;
 
-const INSTALL_URL = "git+ssh://git@github.com/edcilo/agent-runner.git";
+/** Descarga `scripts/install.sh` del repo privado con `gh` y lo ejecuta con la versión indicada. */
+const installCommand = (version: string) =>
+  `gh api repos/edcilo/agent-runner/contents/scripts/install.sh -H 'Accept: application/vnd.github.raw' | sh -s -- ${version}`;
 const SEMVER = /^(\d+)\.(\d+)\.(\d+)$/;
 
 /** Negativo si `a` es anterior a `b`, 0 si son iguales, positivo si es posterior (solo `X.Y.Z`). */
@@ -28,6 +30,6 @@ export function requiredVersionProblem(installed: string, required: string): str
   if (compareVersions(installed, required) >= 0) return undefined;
   return (
     `Este workflow requiere agent-runner ${required} o posterior, pero la Mac tiene ${installed}.\n` +
-    `Actualiza el CLI en la Mac:\n  npm i -g ${INSTALL_URL}#v${required}`
+    `Actualiza el CLI en la Mac:\n  ${installCommand(required)}`
   );
 }

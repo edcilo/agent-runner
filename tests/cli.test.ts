@@ -60,7 +60,7 @@ describe("--requires", () => {
 
     expect(handlers.run).not.toHaveBeenCalled();
     expect(exitCodes).toEqual([2]);
-    expect(output.join("\n")).toContain("#v999.0.0");
+    expect(output.join("\n")).toContain("scripts/install.sh -H 'Accept: application/vnd.github.raw' | sh -s -- 999.0.0");
   });
 
   it("aplica a cualquier comando (mantenimiento)", async () => {

@@ -84,24 +84,27 @@ El agente **solo trabaja en repositorios privados**: antes de tomar la tarea, `r
 
 ### Instalación
 
-En la Mac, con una versión fija desde este repo privado (la Mac tiene acceso por SSH). npm clona el tag, instala las dependencias y compila `dist/` con el script `prepare`:
+En la Mac, con una versión fija desde este repo privado. El instalador (`scripts/install.sh`) clona el tag por SSH, compila, empaqueta con `npm pack` e instala el paquete en el bin global de npm (una copia, no un symlink):
 
 ```bash
-npm i -g git+ssh://git@github.com/edcilo/agent-runner.git#v0.1.0
-agent-runner --version
+gh api repos/edcilo/agent-runner/contents/scripts/install.sh -H 'Accept: application/vnd.github.raw' | sh -s -- 0.1.1
 ```
 
-Deja `agent-runner` en el bin global de npm de nvm, que está en el `PATH` del runner (`~/actions-runner/.path`).
+Con una copia local del repo también sirve `scripts/install.sh 0.1.1`. Al terminar comprueba que `agent-runner --version` sea la versión pedida.
+
+No se usa `npm i -g git+ssh://…#vX.Y.Z`: en una instalación global, npm prepara la dependencia git sin sus devDependencies y el script `prepare` falla (no encuentra `tsc`).
+
+`agent-runner` queda en el bin global de npm de nvm, que está en el `PATH` del runner (`~/actions-runner/.path`).
 
 **Versiones:**
-- cada versión tiene un tag exacto (`v0.1.0`), que es el que se instala;
+- cada versión tiene un tag exacto (`v0.1.1`), que es el que se instala;
 - un tag mayor móvil (`v0`) apunta a la última `v0.x.y`. Es el que usan los workflows reutilizables (`@v0`).
 
 **Publicar una versión:**
 1. sube `version` en `package.json`;
 2. haz commit y crea el tag `vX.Y.Z`;
 3. mueve el tag mayor: `git tag -f v0 && git push origin vX.Y.Z && git push -f origin v0`;
-4. instala en la Mac con el comando de arriba.
+4. instala en la Mac con el instalador de arriba.
 
 **Workflow y CLI se actualizan por separado:** al mover `v0`, los repos usan el workflow nuevo enseguida, pero la Mac sigue con el CLI instalado. Por eso el workflow pasa la versión mínima que necesita (`agent-runner --requires 0.2.0 run …`). Si el CLI es más viejo, falla con código 2 antes de hacer nada y muestra el comando para actualizarlo.
 
@@ -262,7 +265,7 @@ tests/                   # mismos nombres que src/, con dobles en memoria (sin r
   plutil -replace SessionCreate -bool false ~/Library/LaunchAgents/actions.runner.edcilo-docker-sandbox-test.mac-agent.plist
   ./svc.sh stop && ./svc.sh start
   ```
-- Si cambias de versión de Node con nvm, repite el `npm i -g git+ssh://…#vX.Y.Z` y actualiza la ruta del bin en `~/actions-runner/.path`.
+- Si cambias de versión de Node con nvm, repite la instalación (`scripts/install.sh X.Y.Z`) y actualiza la ruta del bin en `~/actions-runner/.path`.
 - El runner ejecuta el paquete instalado en el npm global, no una copia de trabajo: el código de una rama del agente nunca llega al runner sin una versión publicada.
 
 ### Workflows de diagnóstico y prueba (manuales)
