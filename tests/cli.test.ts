@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createProgram, exitCodeFor, type CliHandlers } from "../src/cli.js";
 import type { RunResult } from "../src/orchestrator/run.js";
 import { ConfigError } from "../src/config/config.js";
+import { VERSION } from "../src/version.js";
 
 function setup(handlers: Partial<CliHandlers> = {}) {
   const output: string[] = [];
@@ -39,7 +40,34 @@ describe("createProgram", () => {
   it("se llama agent-runner y expone la versión", () => {
     const program = createProgram();
     expect(program.name()).toBe("agent-runner");
-    expect(program.version()).toBe("0.1.0");
+    expect(program.version()).toBe(VERSION);
+  });
+});
+
+describe("--requires", () => {
+  it("ejecuta el comando si la versión instalada es suficiente", async () => {
+    const { parse, handlers } = setup();
+
+    await parse("--requires", VERSION, "run", "--issue", "7");
+
+    expect(handlers.run).toHaveBeenCalled();
+  });
+
+  it("falla con código 2 y las instrucciones si la versión instalada es más vieja", async () => {
+    const { parse, handlers, output, exitCodes } = setup();
+
+    await expect(parse("--requires", "999.0.0", "run", "--issue", "7")).rejects.toThrow(/999\.0\.0/);
+
+    expect(handlers.run).not.toHaveBeenCalled();
+    expect(exitCodes).toEqual([2]);
+    expect(output.join("\n")).toContain("#v999.0.0");
+  });
+
+  it("aplica a cualquier comando (mantenimiento)", async () => {
+    const { parse, handlers } = setup();
+
+    await expect(parse("--requires", "999.0.0", "maintain")).rejects.toThrow();
+    expect(handlers.maintain).not.toHaveBeenCalled();
   });
 });
 

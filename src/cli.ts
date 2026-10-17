@@ -3,6 +3,7 @@ import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { Command, CommanderError, InvalidArgumentError, Option } from "commander";
 import { ConfigError } from "./config/config.js";
+import { requiredVersionProblem, VERSION } from "./version.js";
 import type { CloseResult } from "./orchestrator/close.js";
 import type { MergedResult } from "./orchestrator/merged.js";
 import type { MaintenanceReport } from "./orchestrator/maintain.js";
@@ -75,9 +76,20 @@ export function createProgram({
   const program = new Command()
     .name("agent-runner")
     .description("Orquestador que ejecuta tareas de GitHub Issues con un agente en Docker Sandbox")
-    .version("0.1.0")
+    .version(VERSION)
+    .option("--requires <versión>", "versión mínima del CLI que necesita quien lo invoca (el workflow)")
     // Se aplica antes de crear los subcomandos para que lo hereden (ver el bloque final).
     .exitOverride();
+
+  program.hook("preAction", () => {
+    const { requires } = program.opts<{ requires?: string }>();
+    const problem = requires === undefined ? undefined : requiredVersionProblem(VERSION, requires);
+    if (!problem) return;
+    printError(problem);
+    setExitCode(EXIT_ERROR);
+    // Detiene la ejecución antes del comando; el bloque final lo trata como error de uso (2).
+    throw new CommanderError(EXIT_ERROR, "agent-runner.requires", problem);
+  });
 
   const guarded =
     <T>(action: (options: T) => Promise<number>) =>

@@ -1,0 +1,33 @@
+import { readFileSync } from "node:fs";
+
+/** Versión del paquete, leída de `package.json` (junto a `src/` y a `dist/`). */
+export const VERSION = (
+  JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string }
+).version;
+
+const INSTALL_URL = "git+ssh://git@github.com/edcilo/agent-runner.git";
+const SEMVER = /^(\d+)\.(\d+)\.(\d+)$/;
+
+/** Negativo si `a` es anterior a `b`, 0 si son iguales, positivo si es posterior (solo `X.Y.Z`). */
+export function compareVersions(a: string, b: string): number {
+  const pa = a.split(".").map(Number);
+  const pb = b.split(".").map(Number);
+  for (let i = 0; i < 3; i++) {
+    const diff = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
+
+/**
+ * El workflow reutilizable y el CLI de la Mac se actualizan por separado: el workflow pasa
+ * `--requires <versión>` y, si el CLI instalado es más viejo, se explica cómo actualizarlo.
+ */
+export function requiredVersionProblem(installed: string, required: string): string | undefined {
+  if (!SEMVER.test(required)) return `--requires: versión inválida ${JSON.stringify(required)} (se espera X.Y.Z)`;
+  if (compareVersions(installed, required) >= 0) return undefined;
+  return (
+    `Este workflow requiere agent-runner ${required} o posterior, pero la Mac tiene ${installed}.\n` +
+    `Actualiza el CLI en la Mac:\n  npm i -g ${INSTALL_URL}#v${required}`
+  );
+}
