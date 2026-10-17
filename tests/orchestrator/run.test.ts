@@ -63,12 +63,24 @@ function agentReturning(result: AgentResult | (() => Promise<AgentResult>)): Age
 }
 
 function setup(
-  options: { issue?: Partial<RawIssue>; agent?: AgentRunner; sender?: string; branches?: string[] } = {},
+  options: {
+    issue?: Partial<RawIssue>;
+    agent?: AgentRunner;
+    sender?: string;
+    branches?: string[];
+    isPublic?: boolean | Error;
+  } = {},
 ) {
   const github = fakeGitHub(options.issue);
   const existing = options.branches ?? ["main", "develop"];
   const branches = {
     find: vi.fn(async (name: string) => (existing.includes(name) ? { name, url: `https://github.com/x/y/tree/${name}` } : undefined)),
+  };
+  const visibility = {
+    isPublic: vi.fn(async () => {
+      if (options.isPublic instanceof Error) throw options.isPublic;
+      return options.isPublic ?? false;
+    }),
   };
   const workspace = { writeTaskFile: vi.fn(async () => "/work/issue-7/TASK.md") };
   const agent = options.agent ?? agentReturning({ status: "success" });
@@ -81,10 +93,11 @@ function setup(
     agent,
     workspace,
     branches,
+    visibility,
     run: { url: "https://run/1", runner: "mac-agent" },
     log: () => {},
   };
-  return { deps, github, workspace, agent, branches };
+  return { deps, github, workspace, agent, branches, visibility };
 }
 
 /** Primera línea significativa de cada comentario (sin la marca). */
@@ -112,6 +125,36 @@ describe("runTask: validación", () => {
 
     await expect(runTask(deps, 7)).resolves.toEqual({ outcome: "skipped", reason: "not-ready" });
     expect(github.state.comments).toEqual([]);
+  });
+
+  it("se niega a ejecutar el agente en un repo público", async () => {
+    const { deps, github, agent, workspace } = setup({ isPublic: true });
+
+    const result = await runTask(deps, 7);
+
+    expect(result).toEqual({ outcome: "refused", reason: "public-repo" });
+    expect(agent.run).not.toHaveBeenCalled();
+    expect(workspace.writeTaskFile).not.toHaveBeenCalled();
+    expect(github.state.labels).toEqual(["agent:failed"]);
+    expect(github.state.moves).toEqual(["blocked"]);
+    expect(headlines(github.state.comments)).toEqual([expect.stringMatching(/repositorio es público/)]);
+  });
+
+  it("si no se puede consultar la visibilidad, falla sin tocar la tarea", async () => {
+    const { deps, github, agent } = setup({ isPublic: new Error("Bad credentials") });
+
+    await expect(runTask(deps, 7)).rejects.toThrow("Bad credentials");
+    expect(agent.run).not.toHaveBeenCalled();
+    const { labels, comments, moves } = github.state;
+    expect({ labels, comments, moves }).toEqual({ labels: ["agent:ready"], comments: [], moves: [] });
+  });
+
+  it("no consulta la visibilidad si la tarea se omite", async () => {
+    const { deps, visibility } = setup({ issue: { state: "closed" } });
+
+    await runTask(deps, 7);
+
+    expect(visibility.isPublic).not.toHaveBeenCalled();
   });
 
   it("marca como fallida una tarea con secciones obligatorias faltantes", async () => {

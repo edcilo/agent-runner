@@ -176,6 +176,15 @@ export const commentTemplates = {
         "Corrige el campo (o déjalo vacío para usar la rama configurada) y vuelve a poner la etiqueta `agent:ready`.",
     );
   },
+
+  publicRepo(run: RunContext): string {
+    return compose(
+      run,
+      "⛔ **La tarea no se puede ejecutar:** el repositorio es público y el agente solo trabaja en repositorios " +
+        "privados (corre en un runner self-hosted).\n\n" +
+        "Haz privado el repositorio y vuelve a poner la etiqueta `agent:ready`.",
+    );
+  },
 };
 
 /** Por qué no se puede usar la rama destino de una tarea. */

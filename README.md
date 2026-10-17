@@ -43,6 +43,8 @@ Para ver el estado de todo, usa `agent-runner status`.
 
 CLI en TypeScript que invoca el workflow [`agent-run.yml`](.github/workflows/agent-run.yml) en el self-hosted runner `mac-agent` cuando un issue recibe `agent:ready`. Lee la tarea, cambia etiquetas, mueve la tarjeta, genera `TASK.md`, ejecuta el agente y comenta el resultado (con el resumen del agente y su consumo).
 
+El agente **solo trabaja en repositorios privados**: antes de tomar la tarea, `run` consulta la visibilidad del repo y, si es público, la deja *Blocked* sin ejecutar al agente (código de salida 1). Si la consulta falla, termina con error sin tocar la tarea.
+
 ### Cómo trabaja el agente
 
 1. Sincroniza una **copia espejo** del repositorio en `~/.agent-runner/<owner>/<repo>/repo` (HTTPS, idéntica a `origin/<rama destino>`). La rama destino es el campo **Rama destino** de la tarea o, si está vacío, `pullRequest.base`; si la tarea indica una rama que no existe, queda *Blocked* sin ejecutar al agente.

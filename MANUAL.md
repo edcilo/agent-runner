@@ -146,6 +146,7 @@ El comentario de fallo siempre trae el **motivo** y **qué hacer**. Los casos m�
 |---|---|
 | **Faltan secciones** | Completa las secciones indicadas y vuelve a poner `agent:ready`. |
 | **Falló la preparación del entorno** (`setup_failed`) | Revisa la salida en el comentario y `sandbox.setup` en `.github/agent-runner.yml`. Si el sandbox quedó en mal estado, `agent-runner sandbox reset`. Vuelve a poner `agent:ready`. |
+| **El repositorio es público** | El agente solo trabaja en repositorios privados. Haz privado el repo y vuelve a poner `agent:ready`. |
 | **Rama destino inexistente o inválida** | Corrige el campo **Rama destino** (o déjalo vacío) y vuelve a poner `agent:ready`. |
 | **El PR apunta a otra rama** (`wrong_base`) | Cambia la base del PR (`gh pr edit <n> --base <rama>`) o vuelve a poner `agent:ready` para que el agente lo corrija. |
 | **PR en borrador** (la verificación no pasó) | Revisa el PR. Corrige o aclara la tarea y vuelve a poner `agent:ready` (retoma la rama). |

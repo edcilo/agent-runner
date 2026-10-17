@@ -41,9 +41,9 @@ interface ProgramOptions {
   setExitCode?: (code: number) => void;
 }
 
-/** 0: terminó bien o no había nada que hacer · 1: la tarea falló o está incompleta. */
+/** 0: terminó bien o no había nada que hacer · 1: la tarea falló, está incompleta o se rechazó. */
 export function exitCodeFor(result: RunResult): 0 | 1 {
-  return result.outcome === "failed" || result.outcome === "invalid" ? 1 : 0;
+  return result.outcome === "failed" || result.outcome === "invalid" || result.outcome === "refused" ? 1 : 0;
 }
 
 /** Errores de configuración o inesperados del orquestador. */

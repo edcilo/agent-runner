@@ -7,6 +7,7 @@ import {
   type TargetBranchProblem,
 } from "../github/comments.js";
 import type { BranchFinder } from "../github/branches.js";
+import type { RepoVisibility } from "../github/repo-files.js";
 import { fetchTask, type IssueGateway } from "../github/issues.js";
 import { applyAgentState, clearFlag, type LabelGateway } from "../github/labels.js";
 import { isValidBranchName, type Task } from "../github/task.js";
@@ -26,6 +27,8 @@ export interface RunDeps {
   workspace: Workspace;
   /** Para comprobar que existe la rama destino de la tarea. */
   branches: Pick<BranchFinder, "find">;
+  /** Red de seguridad además de `init` y `doctor`: el agente no corre en repos públicos. */
+  visibility: RepoVisibility;
   run: RunContext;
   log: (message: string) => void;
   /** Rama y PR de una ejecución anterior (solo con el agente real); se agregan a TASK.md. */
@@ -36,6 +39,7 @@ export type SkipReason = "closed" | "not-ready" | "author-not-allowed" | "sender
 
 export type RunResult =
   | { outcome: "skipped"; reason: SkipReason }
+  | { outcome: "refused"; reason: "public-repo" }
   | { outcome: "invalid"; missing: string[] }
   | { outcome: "invalid"; targetBranch: string; problem: TargetBranchProblem }
   | { outcome: "succeeded"; prUrl?: string; requeued?: true }
@@ -53,6 +57,15 @@ export async function runTask(
   if (skip) {
     log(`#${issueNumber}: se omite (${skip})`);
     return { outcome: "skipped", reason: skip };
+  }
+
+  // Si la consulta falla, el error se propaga antes de tocar la tarea (falla cerrado).
+  if (await deps.visibility.isPublic()) {
+    log(`#${issueNumber}: el repositorio es público; no se ejecuta el agente`);
+    await applyAgentState(deps.labels, issueNumber, task.labels, "failed", config.labels);
+    await deps.board.moveIssue(issueNumber, "blocked");
+    await deps.comments.createComment(issueNumber, commentTemplates.publicRepo(deps.run));
+    return { outcome: "refused", reason: "public-repo" };
   }
 
   if (task.missingSections.length > 0) {

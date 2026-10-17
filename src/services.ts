@@ -16,7 +16,7 @@ import { createSimulatedAgent, type AgentRunner } from "./orchestrator/agent.js"
 import { cleanupClosedTask, type CloseResult } from "./orchestrator/close.js";
 import { closeMergedTask, type MergedResult } from "./orchestrator/merged.js";
 import { createMaintenanceGateway } from "./github/maintenance-gateway.js";
-import { createRepoFiles } from "./github/repo-files.js";
+import { createRepoFiles, createRepoVisibility } from "./github/repo-files.js";
 import { readTokenExpiration } from "./github/token-expiry.js";
 import { collectStatus, formatStatus, type StatusReport } from "./orchestrator/status.js";
 import { readRecentRuns } from "./sandbox/run-log.js";
@@ -75,6 +75,7 @@ export function createRunDeps(
     agent: simulate ? createSimulatedAgent(simulate) : createRealAgent(config, octokit, log),
     workspace: createWorkspace(config.workDir),
     branches: createBranchFinder(octokit, repo),
+    visibility: createRepoVisibility(octokit, repo),
     run: runContextFromEnv(env),
     log,
     ...(simulate ? {} : { previousWork: createPreviousWorkLookup(octokit, repo) }),

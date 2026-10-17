@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createRepoFiles } from "../../src/github/repo-files.js";
+import { createRepoFiles, createRepoVisibility } from "../../src/github/repo-files.js";
 
 const repo = { owner: "edcilo", repo: "docker-sandbox-test" };
 const notFound = () => Object.assign(new Error("Not Found"), { status: 404 });
@@ -43,5 +43,26 @@ describe("createRepoFiles", () => {
     const octokit = { rest: { repos: { get: vi.fn(), getContent } } } as never;
 
     await expect(createRepoFiles(octokit, repo).read("x.yml", "main")).rejects.toThrow("Forbidden");
+  });
+});
+
+describe("createRepoVisibility", () => {
+  it.each([
+    [{ private: false, visibility: "public" }, true],
+    [{ private: true, visibility: "private" }, false],
+    [{ private: true, visibility: "internal" }, false],
+  ])("con %o, isPublic es %s", async (data, expected) => {
+    const get = vi.fn().mockResolvedValue({ data });
+    const octokit = { rest: { repos: { get } } } as never;
+
+    await expect(createRepoVisibility(octokit, repo).isPublic()).resolves.toBe(expected);
+    expect(get).toHaveBeenCalledWith(repo);
+  });
+
+  it("propaga los errores de la API (falla cerrado)", async () => {
+    const get = vi.fn().mockRejectedValue(new Error("Bad credentials"));
+    const octokit = { rest: { repos: { get } } } as never;
+
+    await expect(createRepoVisibility(octokit, repo).isPublic()).rejects.toThrow("Bad credentials");
   });
 });

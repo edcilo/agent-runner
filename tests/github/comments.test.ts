@@ -41,6 +41,7 @@ describe("commentTemplates", () => {
     t.invalidBranch(run, "develop", "not-found"),
     t.merged(run, { base: "develop", prUrl: "https://github.com/x/y/pull/20" }),
     t.waitingForSlot(run, 2, 30),
+    t.publicRepo(run),
   ];
 
   it("todas empiezan con la marca del orquestador", () => {
@@ -130,6 +131,16 @@ describe("waitingForSlot", () => {
     expect(body).toContain("⏳ En espera de un lugar libre");
     expect(body).toContain("2 agentes");
     expect(body).toContain("30 min");
+  });
+});
+
+describe("publicRepo", () => {
+  it("explica que el agente solo trabaja en repos privados y cómo continuar", () => {
+    const body = t.publicRepo(run);
+
+    expect(body).toMatch(/repositorio es público/);
+    expect(body).toMatch(/privado/);
+    expect(body).toContain("`agent:ready`");
   });
 });
 

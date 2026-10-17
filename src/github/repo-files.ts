@@ -22,3 +22,17 @@ export function createRepoFiles(octokit: Octokit, { owner, repo }: RepoRef): Rep
     },
   };
 }
+
+export interface RepoVisibility {
+  /** true solo si el repo es público (`internal` y `private` no lo son). Los errores se propagan. */
+  isPublic(): Promise<boolean>;
+}
+
+export function createRepoVisibility(octokit: Octokit, { owner, repo }: RepoRef): RepoVisibility {
+  return {
+    async isPublic() {
+      const { data } = await octokit.rest.repos.get({ owner, repo });
+      return !data.private;
+    },
+  };
+}

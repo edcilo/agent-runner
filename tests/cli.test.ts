@@ -224,6 +224,7 @@ describe("exitCodeFor", () => {
     [{ outcome: "skipped", reason: "not-ready" }, 0],
     [{ outcome: "failed", reason: "x" }, 1],
     [{ outcome: "invalid", missing: ["Contexto"] }, 1],
+    [{ outcome: "refused", reason: "public-repo" }, 1],
   ] as [RunResult, number][])("%j → %i", (result, code) => {
     expect(exitCodeFor(result)).toBe(code);
   });
