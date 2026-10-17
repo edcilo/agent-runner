@@ -49,7 +49,7 @@ export function exitCodeFor(result: RunResult): 0 | 1 {
 /** Errores de configuración o inesperados del orquestador. */
 const EXIT_ERROR = 2;
 
-function parseIssueNumber(value: string): number {
+function parsePositiveInt(value: string): number {
   if (!/^[1-9]\d*$/.test(value)) throw new InvalidArgumentError("debe ser un entero positivo.");
   return Number(value);
 }
@@ -93,7 +93,7 @@ export function createProgram({
   program
     .command("run")
     .description("Procesa un issue con agent:ready: etiquetas, tablero, agente y comentarios")
-    .requiredOption("--issue <number>", "número del issue", parseIssueNumber)
+    .requiredOption("--issue <number>", "número del issue", parsePositiveInt)
     .addOption(
       new Option("--simulate <outcome>", "simula el agente con este resultado (sin él se usa el agente real)").choices([
         "success",
@@ -101,13 +101,19 @@ export function createProgram({
       ]),
     )
     .option("--sender <login>", "usuario que puso la etiqueta (se valida contra la lista permitida)")
+    .option(
+      "--timeout-minutes <n>",
+      "timeout del agente para esta ejecución (diagnóstico); reemplaza agent.timeoutMinutes",
+      parsePositiveInt,
+    )
     .action(
       guarded(async (options: RunCommandOptions) => {
-        const { issue, simulate, sender } = options;
+        const { issue, simulate, sender, timeoutMinutes } = options;
         const result = await handlers.run({
           issue,
           ...(simulate === undefined ? {} : { simulate }),
           ...(sender === undefined ? {} : { sender }),
+          ...(timeoutMinutes === undefined ? {} : { timeoutMinutes }),
         });
         print(JSON.stringify(result, null, 2));
         return exitCodeFor(result);
@@ -117,7 +123,7 @@ export function createProgram({
   program
     .command("show")
     .description("Muestra (solo lectura) la tarea parseada y el TASK.md que recibiría el agente")
-    .requiredOption("--issue <number>", "número del issue", parseIssueNumber)
+    .requiredOption("--issue <number>", "número del issue", parsePositiveInt)
     .action(
       guarded(async ({ issue }: { issue: number }) => {
         print(await handlers.show({ issue }));
@@ -128,7 +134,7 @@ export function createProgram({
   program
     .command("close")
     .description("Quita las etiquetas agent:* de un issue cerrado (lo invoca agent-close.yml)")
-    .requiredOption("--issue <number>", "número del issue", parseIssueNumber)
+    .requiredOption("--issue <number>", "número del issue", parsePositiveInt)
     .action(
       guarded(async ({ issue }: { issue: number }) => {
         print(JSON.stringify(await handlers.close({ issue }), null, 2));
@@ -139,7 +145,7 @@ export function createProgram({
   program
     .command("merged")
     .description("Cierra el issue de un PR del agente mergeado en cualquier rama (lo invoca agent-merged.yml)")
-    .requiredOption("--pr <number>", "número del PR", parseIssueNumber)
+    .requiredOption("--pr <number>", "número del PR", parsePositiveInt)
     .action(
       guarded(async ({ pr }: { pr: number }) => {
         print(JSON.stringify(await handlers.merged({ pr }), null, 2));
@@ -150,7 +156,7 @@ export function createProgram({
   program
     .command("recover")
     .description("Tras un job cancelado o agotado: elimina el sandbox y marca como fallida la tarea interrumpida")
-    .requiredOption("--issue <number>", "número del issue", parseIssueNumber)
+    .requiredOption("--issue <number>", "número del issue", parsePositiveInt)
     .action(
       guarded(async ({ issue }: { issue: number }) => {
         print(JSON.stringify(await handlers.recover({ issue }), null, 2));

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { combineConfig, ConfigError, loadMacConfig, requireSandboxToken } from "../../src/config/config.js";
+import { combineConfig, ConfigError, loadMacConfig, requireSandboxToken, withTimeoutMinutes } from "../../src/config/config.js";
 import { parseRepoConfig } from "../../src/config/repo-config.js";
 
 const baseEnv = { GH_TOKEN: "ghp_test", AGENT_REPO: "edcilo/docker-sandbox-test" };
@@ -263,5 +263,20 @@ describe("requireSandboxToken", () => {
 
     expect(() => requireSandboxToken(config)).toThrow(ConfigError);
     expect(() => requireSandboxToken(config)).toThrow(/AGENT_SANDBOX_GH_TOKEN/);
+  });
+});
+
+describe("withTimeoutMinutes", () => {
+  const config = combineConfig(loadMacConfig(baseEnv), parseRepoConfig("allowlist: [edcilo]\nproject: 1"));
+
+  it("reemplaza el timeout del agente sin modificar la configuración original", () => {
+    const original = config.agent.timeoutMs;
+
+    expect(withTimeoutMinutes(config, 10).agent.timeoutMs).toBe(10 * 60_000);
+    expect(config.agent.timeoutMs).toBe(original);
+  });
+
+  it("sin valor devuelve la misma configuración", () => {
+    expect(withTimeoutMinutes(config, undefined)).toBe(config);
   });
 });

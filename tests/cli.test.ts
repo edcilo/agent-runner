@@ -61,6 +61,21 @@ describe("agent-runner run", () => {
     expect(handlers.run).toHaveBeenCalledWith({ issue: 7, simulate: "success" });
   });
 
+  it("pasa --timeout-minutes al handler (diagnóstico)", async () => {
+    const { parse, handlers } = setup();
+
+    await parse("run", "--issue", "7", "--timeout-minutes", "10");
+
+    expect(handlers.run).toHaveBeenCalledWith({ issue: 7, timeoutMinutes: 10 });
+  });
+
+  it.each(["0", "-1", "x"])("rechaza --timeout-minutes %s", async (value) => {
+    const { parse, handlers } = setup();
+
+    await expect(parse("run", "--issue", "7", "--timeout-minutes", value)).rejects.toThrow(/entero positivo/);
+    expect(handlers.run).not.toHaveBeenCalled();
+  });
+
   it("imprime el resultado", async () => {
     const { parse, output } = setup();
 

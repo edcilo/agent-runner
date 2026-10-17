@@ -176,6 +176,12 @@ export function combineConfig(mac: MacConfig, repo: RepoConfig): Config {
   };
 }
 
+/** La configuración con otro timeout del agente (`run --timeout-minutes`); sin valor, la misma. */
+export function withTimeoutMinutes(config: Config, minutes: number | undefined): Config {
+  if (minutes === undefined) return config;
+  return { ...config, agent: { ...config.agent, timeoutMs: minutes * 60_000 } };
+}
+
 /** Token del agente; obligatorio solo cuando se usa el agente real (no `--simulate`). */
 export function requireSandboxToken(config: Config): string {
   if (!config.agent.sandboxToken) {

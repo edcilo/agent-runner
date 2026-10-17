@@ -2,7 +2,7 @@ import { Octokit } from "octokit";
 import { readdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { combineConfig, LABELS, loadMacConfig, requireSandboxToken, type Config } from "./config/config.js";
+import { combineConfig, LABELS, loadMacConfig, requireSandboxToken, withTimeoutMinutes, type Config } from "./config/config.js";
 import { loadRepoConfig } from "./config/repo-config.js";
 import { selectModel } from "./config/models.js";
 import { createBoard, createProjectGateway } from "./github/board.js";
@@ -45,6 +45,8 @@ export interface RunCommandOptions {
   /** Sin valor se usa el agente real (Claude Code en Docker Sandbox). */
   simulate?: SimulatedOutcome;
   sender?: string;
+  /** Reemplaza `agent.timeoutMinutes` del config (pruebas de diagnóstico). */
+  timeoutMinutes?: number;
 }
 
 /** Variables de la Mac + `.github/agent-runner.yml` leído desde la rama por defecto del repositorio. */
@@ -152,8 +154,8 @@ function createRealAgent(config: Config, octokit: Octokit, log: (message: string
   );
 }
 
-export async function runCommand({ issue, simulate, sender }: RunCommandOptions): Promise<RunResult> {
-  const config = await loadConfig();
+export async function runCommand({ issue, simulate, sender, timeoutMinutes }: RunCommandOptions): Promise<RunResult> {
+  const config = withTimeoutMinutes(await loadConfig(), timeoutMinutes);
   // Se arma (y valida el token del agente) antes de tocar el issue.
   const deps = createRunDeps(config, simulate);
   return runTask(deps, issue, sender === undefined ? {} : { sender });

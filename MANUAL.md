@@ -134,7 +134,7 @@ Una tarea sencilla tarda de 1 a 3 minutos. Puedes seguirla en vivo en la pestañ
    - **Lo más directo:** agrega en el **issue** un comentario con lo que falta y vuelve a poner `agent:ready`. El agente retoma la misma rama y actualiza el mismo PR.
    - Los comentarios en el PR **no** los lee el agente.
 4. **¿Está bien?** **Squash and merge**. Automáticamente:
-   - el issue se cierra y la tarjeta pasa a *Done*;
+   - el issue se cierra y la tarjeta pasa a *Done*, también si el PR va a otra rama que la por defecto (`develop`): *Agent merged* lo cierra con el comentario "Mergeado en `<rama>`";
    - la rama se borra;
    - *Agent close* quita las etiquetas `agent:*`.
 

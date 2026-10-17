@@ -98,8 +98,9 @@ Tras cambiar el código basta `npm run build`; el link apunta a este directorio.
 # Solo lectura: resumen de la tarea y el TASK.md que recibiría el agente
 agent-runner show --issue <n>
 
-# Procesa un issue con agent:ready usando el agente real
-agent-runner run --issue <n> [--sender <login>]
+# Procesa un issue con agent:ready usando el agente real. --timeout-minutes reemplaza
+# agent.timeoutMinutes del config (para diagnóstico)
+agent-runner run --issue <n> [--sender <login>] [--timeout-minutes <m>]
 
 # Igual, pero simulando el resultado del agente (sin sandbox ni Claude)
 agent-runner run --issue <n> --simulate success|failure
@@ -108,7 +109,7 @@ agent-runner run --issue <n> --simulate success|failure
 agent-runner close --issue <n>
 
 # PR del agente mergeado en cualquier rama: cierra su issue con "Mergeado en `<rama>`"
-# (lo usará agent-merged.yml). Idempotente: si el issue ya está cerrado, no hace nada
+# (lo usa agent-merged.yml). Idempotente: si el issue ya está cerrado, no hace nada
 agent-runner merged --pr <n>
 
 # Tras un job cancelado o agotado: elimina el sandbox y marca la tarea interrumpida (idempotente)
@@ -257,13 +258,14 @@ tests/                   # mismos nombres que src/, con dobles en memoria (sin r
 | `agent-diagnose.yml` | `gh workflow run agent-diagnose.yml` | Entorno del runner, `sbx` y llavero (solo lectura) |
 | `agent-sandbox-test.yml` | `gh workflow run agent-sandbox-test.yml -f mode=github` | Token del agente en un sandbox: `gh`, push, PR en borrador y protecciones (con limpieza) |
 | | `… -f mode=claude` | Claude Code sin interacción en un sandbox |
-| | `… -f mode=agent -f issue=<n> [-f timeout_minutes=<m>]` | `agent-runner run` con el agente real sobre un issue (con timeout opcional) |
+| | `… -f mode=agent -f issue=<n> [-f timeout_minutes=<m>]` | `agent-runner run` con el agente real sobre un issue (sin `timeout_minutes`, el de `agent.timeoutMinutes`) |
 
 Los workflows automáticos son:
-- `agent-run.yml` (`agent:ready` → `run`, con un step `recover` si el job falla o se cancela);
+- `agent-run.yml` (`agent:ready` → `run`, con un step `recover` si el job falla o se cancela). No tiene valores del repo: `run` comprueba la lista permitida de `.github/agent-runner.yml` (autor y `--sender`) antes de cambiar nada. El job tiene 90 min: hasta 30 de espera de un lugar libre, el agente y la limpieza;
+- `agent-merged.yml` (PR de una rama `agent/issue-*` del mismo repo mergeado en cualquier rama → `merged`). Usa `pull_request`, así que en un repo público un PR desde un fork lo dispararía en la Mac: solo repos privados;
 - `agent-close.yml` (issue cerrado → `close`);
 - `agent-maintenance.yml` (cada hora, minuto 23 → `maintain`, y `status` en el resumen del run). También se lanza a mano: `gh workflow run agent-maintenance.yml` (por defecto en `dry_run`; `-f dry_run=false` para aplicar).
-  - Corre en el mismo runner, que ejecuta un job a la vez: mientras corre, ningún agente está trabajando.
+  - Corre en el runner del repo, que ejecuta un job a la vez: mientras corre, ningún agente de ese repo está trabajando.
   - GitHub puede tardar horas en activar el cron de un workflow nuevo.
 
 `agent-run.yml` ejecuta el orquestador con `exec` para que la cancelación del job le llegue directamente.
