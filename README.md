@@ -94,7 +94,7 @@ Con una copia local del repo también sirve `scripts/install.sh 0.1.1`. Al termi
 
 No se usa `npm i -g git+ssh://…#vX.Y.Z`: en una instalación global, npm prepara la dependencia git sin sus devDependencies y el script `prepare` falla (no encuentra `tsc`).
 
-`agent-runner` queda en el bin global de npm de nvm, que está en el `PATH` del runner (`~/actions-runner/.path`).
+`agent-runner` queda en el bin global de npm de nvm, que está en el `PATH` del runner (`.path` en el directorio del runner, que `config.sh` copia de la terminal donde se registró).
 
 **Versiones:**
 - cada versión tiene un tag exacto (`v0.1.1`), que es el que se instala;
@@ -122,6 +122,9 @@ No se usa `npm i -g git+ssh://…#vX.Y.Z`: en una instalación global, npm prepa
 #     protegidas, el modelo y setup/verify/image, con valores sugeridos según el stack (package.json y su
 #     lockfile, .nvmrc, go.mod, Cargo.toml; avisa si hay compose o Dockerfile). Vacío acepta la sugerencia
 #     y `-` la quita. Con --yes, o con las opciones, no pregunta.
+#  3. Runner y secrets: escribe ~/.agent-runner/<owner>/<repo>/install-runner.sh (o migrate-runner.sh si
+#     detecta el runner anterior del repo en ~/actions-runner) para que lo ejecutes desde tu terminal, y lista
+#     los `gh secret set` que faltan. init no cambia la Mac ni maneja valores de tokens.
 agent-runner init <owner/name> [--dry-run] [--yes] [--allowlist a,b] [--base <rama>] [--protected a,b]
                   [--model <id>] [--setup <cmd>] [--verify <cmd>] [--image <imagen>]
 
@@ -268,18 +271,20 @@ tests/                   # mismos nombres que src/, con dobles en memoria (sin r
 
 ### Operación del runner
 
-| Acción | Comando (desde `~/actions-runner`) |
+Cada repo tiene su runner `mac-agent` (etiqueta `agent`) en `~/.agent-runner/<owner>/<repo>/runner`, instalado con el script que genera `agent-runner init` (los binarios se descargan una vez por versión en `~/.agent-runner/runner-dist/` y se clonan con `cp -c`). El servicio de launchd se llama `actions.runner.<owner>-<repo>.mac-agent`.
+
+| Acción | Comando (desde el directorio del runner) |
 |---|---|
 | Estado | `./svc.sh status` |
 | Detener / arrancar | `./svc.sh stop` / `./svc.sh start` |
-| Logs en vivo | `tail -f ~/Library/Logs/actions.runner.edcilo-docker-sandbox-test.mac-agent/stdout.log` |
+| Logs en vivo | `tail -f ~/Library/Logs/actions.runner.<owner>-<repo>.mac-agent/stdout.log` |
 
-- **`SessionCreate = false`** en `~/Library/LaunchAgents/actions.runner.edcilo-docker-sandbox-test.mac-agent.plist`: sin esto el runner no accede al llavero y `sbx` no encuentra la credencial de Claude. `./svc.sh install` lo regenera con `true`; tras reinstalar el servicio, repite:
+- **`SessionCreate = false`** en el plist (`cat .service` da su ruta): sin esto el runner no accede al llavero y `sbx` no encuentra la credencial de Claude. El script de `init` instala el servicio con la plantilla del paquete (`templates/runner/`), que ya lo trae en `false`, y lo comprueba. Si reinstalas el servicio a mano con `./svc.sh install`, usa la misma plantilla:
   ```bash
-  plutil -replace SessionCreate -bool false ~/Library/LaunchAgents/actions.runner.edcilo-docker-sandbox-test.mac-agent.plist
-  ./svc.sh stop && ./svc.sh start
+  GITHUB_ACTIONS_RUNNER_SERVICE_TEMPLATE="$PWD/.agent-runner.plist.template" ./svc.sh install
+  plutil -extract SessionCreate raw "$(cat .service)"   # false
   ```
-- Si cambias de versión de Node con nvm, repite la instalación (`scripts/install.sh X.Y.Z`) y actualiza la ruta del bin en `~/actions-runner/.path`.
+- Si cambias de versión de Node con nvm, repite la instalación (`scripts/install.sh X.Y.Z`) y actualiza la ruta del bin en `.path` del runner.
 - El runner ejecuta el paquete instalado en el npm global, no una copia de trabajo: el código de una rama del agente nunca llega al runner sin una versión publicada.
 
 ### Workflows

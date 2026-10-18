@@ -338,8 +338,8 @@ function explainWorkflowScope(error: unknown): never {
 }
 
 export function createInitFilesGateway(octokit: Octokit, { owner, repo }: { owner: string; repo: string }): InitFilesGateway {
-  /** Un commit con `files` sobre `parent` (árbol base incluido); devuelve su sha. */
-  async function commitOnTop(parent: string, files: PlannedFile[], message: string): Promise<string> {
+  /** Árbol de `parent` con `files` aplicados; Git da el mismo sha al mismo contenido. */
+  async function treeOnTop(parent: string, files: PlannedFile[]): Promise<string> {
     const { data: parentCommit } = await octokit.rest.git.getCommit({ owner, repo, commit_sha: parent });
     const { data: tree } = await octokit.rest.git.createTree({
       owner,
@@ -347,8 +347,26 @@ export function createInitFilesGateway(octokit: Octokit, { owner, repo }: { owne
       base_tree: parentCommit.tree.sha,
       tree: files.map((file) => ({ path: file.path, mode: "100644", type: "blob", content: file.content })),
     });
-    const { data: commit } = await octokit.rest.git.createCommit({ owner, repo, message, tree: tree.sha, parents: [parent] });
+    return tree.sha;
+  }
+
+  /** Un commit con `files` sobre `parent` (árbol base incluido); devuelve su sha. */
+  async function commitOnTop(parent: string, files: PlannedFile[], message: string): Promise<string> {
+    const tree = await treeOnTop(parent, files);
+    const { data: commit } = await octokit.rest.git.createCommit({ owner, repo, message, tree, parents: [parent] });
     return commit.sha;
+  }
+
+  /** Árbol del último commit de `branch`, o undefined si la rama no existe. */
+  async function branchTree(branch: string): Promise<string | undefined> {
+    try {
+      const { data: ref } = await octokit.rest.git.getRef({ owner, repo, ref: `heads/${branch}` });
+      const { data: commit } = await octokit.rest.git.getCommit({ owner, repo, commit_sha: ref.object.sha });
+      return commit.tree.sha;
+    } catch (error) {
+      if ((error as { status?: number }).status === 404) return undefined;
+      throw error;
+    }
   }
 
   return {
@@ -380,14 +398,23 @@ export function createInitFilesGateway(octokit: Octokit, { owner, repo }: { owne
     async openPullRequest({ base, branch, files, title, body }) {
       try {
         const { data: baseRef } = await octokit.rest.git.getRef({ owner, repo, ref: `heads/${base}` });
-        const sha = await commitOnTop(baseRef.object.sha, files, title);
-        // Idempotente: si la rama ya existe (un init anterior sin mergear), se reemplaza.
-        try {
-          await octokit.rest.git.updateRef({ owner, repo, ref: `heads/${branch}`, sha, force: true });
-        } catch (error) {
-          const status = (error as { status?: number }).status;
-          if (status !== 404 && status !== 422) throw error;
-          await octokit.rest.git.createRef({ owner, repo, ref: `refs/heads/${branch}`, sha });
+        const tree = await treeOnTop(baseRef.object.sha, files);
+        const current = await branchTree(branch);
+        // Idempotente: con el mismo contenido no hay commit nuevo; si cambió (un init anterior sin
+        // mergear), la rama se reemplaza.
+        if (current !== tree) {
+          const { data: commit } = await octokit.rest.git.createCommit({
+            owner,
+            repo,
+            message: title,
+            tree,
+            parents: [baseRef.object.sha],
+          });
+          if (current === undefined) {
+            await octokit.rest.git.createRef({ owner, repo, ref: `refs/heads/${branch}`, sha: commit.sha });
+          } else {
+            await octokit.rest.git.updateRef({ owner, repo, ref: `heads/${branch}`, sha: commit.sha, force: true });
+          }
         }
         const { data: open } = await octokit.rest.pulls.list({ owner, repo, head: `${owner}:${branch}`, state: "open" });
         if (open[0]) return open[0].html_url;

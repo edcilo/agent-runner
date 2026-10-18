@@ -30,6 +30,9 @@ import {
   type InitAnswers,
 } from "./init/files.js";
 import { REPO_CONFIG_PATH, parseRepoConfig } from "./config/repo-config.js";
+import { formatInitRunner, initRunner, parseRunnerRelease, readPlistTemplate } from "./init/runner.js";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
 import { readTokenExpiration } from "./github/token-expiry.js";
 import { collectStatus, formatStatus, type StatusReport } from "./orchestrator/status.js";
 import { readRecentRuns } from "./sandbox/run-log.js";
@@ -375,7 +378,34 @@ export async function initCommand({ repo, dryRun, yes, answers: flags }: InitCom
     },
     { empty: github.empty, defaultBranch: branch, dryRun },
   );
-  return { text: `${formatInitGithub(github)}\n\n${formatInitFiles(result)}`, refused: false };
+  // Runner y secrets: init solo escribe el script; los cambios en la Mac los ejecuta la persona.
+  const runner = await initRunner(
+    {
+      home: process.env.AGENT_HOME ?? join(homedir(), ".agent-runner"),
+      legacyDir: join(homedir(), "actions-runner"),
+      async release() {
+        const { data } = await octokit.rest.repos.getLatestRelease({ owner: "actions", repo: "runner" });
+        return parseRunnerRelease(data.tag_name, data.body ?? "");
+      },
+      readFile: (path) => readFile(path, "utf8").catch(() => undefined),
+      async writeScript(path, content) {
+        await mkdir(dirname(path), { recursive: true });
+        await writeFile(path, content, { mode: 0o700 });
+      },
+      async secretNames() {
+        const { data } = await octokit.rest.actions.listRepoSecrets({ owner: mac.github.owner, repo: mac.github.repo });
+        return data.secrets.map((secret) => secret.name);
+      },
+      plistTemplate: readPlistTemplate,
+    },
+    repo,
+    { dryRun },
+  );
+
+  return {
+    text: [formatInitGithub(github), formatInitFiles(result), formatInitRunner(runner)].join("\n\n"),
+    refused: false,
+  };
 }
 
 /** `init` desde la terminal: pregunta (por stderr) solo si stdin es una terminal. */
