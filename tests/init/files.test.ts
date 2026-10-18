@@ -1,0 +1,238 @@
+import { describe, expect, it } from "vitest";
+import { parseRepoConfig } from "../../src/config/repo-config.js";
+import {
+  FLOW_FILES,
+  detectStack,
+  formatInitFiles,
+  initFiles,
+  planFiles,
+  renderRepoConfig,
+  resolveAnswers,
+  type InitAnswers,
+  type InitFilesGateway,
+  type PlanInput,
+} from "../../src/init/files.js";
+
+const tree = (files: Record<string, string>) => ({
+  names: Object.keys(files),
+  read: async (name: string) => files[name],
+});
+
+describe("detectStack", () => {
+  it("Node con npm: imagen node y npm install (reutiliza lo instalado)", async () => {
+    const stack = await detectStack(tree({ "package.json": '{"scripts":{"test":"vitest"}}', "package-lock.json": "{}" }));
+
+    expect(stack.image).toBe("node:24-alpine");
+    expect(stack.setup).toBe('docker run --rm -v "$PWD":/work -w /work node:24-alpine npm install --no-audit --no-fund');
+    expect(stack.setup).not.toMatch(/npm ci/);
+  });
+
+  it("toma la versión de Node de .nvmrc o de engines", async () => {
+    expect((await detectStack(tree({ "package.json": "{}", ".nvmrc": "v22.3.0\n" }))).image).toBe("node:22-alpine");
+    expect((await detectStack(tree({ "package.json": '{"engines":{"node":">=20"}}' }))).image).toBe("node:20-alpine");
+  });
+
+  it("pnpm con lockfile congelado", async () => {
+    const stack = await detectStack(tree({ "package.json": "{}", "pnpm-lock.yaml": "" }));
+
+    expect(stack.setup).toBe(
+      'docker run --rm -v "$PWD":/work -w /work node:24-alpine sh -c "corepack enable && pnpm install --frozen-lockfile"',
+    );
+  });
+
+  it("compose: sin sugerencia automática de verify, pero lo avisa", async () => {
+    const stack = await detectStack(tree({ "compose.yml": "services: {}" }));
+
+    expect(stack.verify).toBeUndefined();
+    expect(stack.notes.join("\n")).toMatch(/compose\.yml.*sandbox\.verify/);
+  });
+
+  it("Go y Rust: solo la imagen", async () => {
+    expect(await detectStack(tree({ "go.mod": "module x" }))).toEqual({ image: "golang:1-alpine", notes: [] });
+    expect(await detectStack(tree({ "Cargo.toml": "" }))).toEqual({ image: "rust:1", notes: [] });
+  });
+
+  it("repo vacío: nada", async () => {
+    expect(await detectStack(tree({}))).toEqual({ notes: [] });
+  });
+});
+
+const answers: InitAnswers = {
+  allowlist: ["edcilo"],
+  base: "develop",
+  protectedBranches: ["main", "develop"],
+  model: "claude-opus-5-5",
+  setup: 'docker run --rm -v "$PWD":/work -w /work node:24-alpine npm install --no-audit --no-fund',
+  image: "node:24-alpine",
+};
+
+describe("renderRepoConfig", () => {
+  it("genera un agent-runner.yml válido con los valores elegidos", () => {
+    const text = renderRepoConfig(answers, 7);
+
+    expect(parseRepoConfig(text)).toEqual({
+      allowlist: ["edcilo"],
+      project: 7,
+      pullRequest: { base: "develop" },
+      protectedBranches: ["main", "develop"],
+      agent: { model: "claude-opus-5-5", timeoutMinutes: 45, protectedPaths: [".github/"] },
+      sandbox: { setup: answers.setup, image: "node:24-alpine" },
+    });
+  });
+
+  it("sin entorno deja sandbox vacío", () => {
+    const text = renderRepoConfig({ ...answers, setup: undefined, image: undefined }, 7);
+
+    expect(parseRepoConfig(text).sandbox).toEqual({});
+  });
+});
+
+describe("resolveAnswers", () => {
+  const defaults: InitAnswers = { allowlist: ["edcilo"], base: "main", protectedBranches: ["main"], model: "claude-opus-5-5", image: "node:24-alpine" };
+
+  it("sin preguntas usa los valores por defecto y los de las opciones", async () => {
+    expect(await resolveAnswers(defaults, { base: "develop" })).toEqual({ ...defaults, base: "develop" });
+  });
+
+  it("pregunta lo que no vino en las opciones; vacío acepta el valor sugerido y '-' lo quita", async () => {
+    const asked: string[] = [];
+    const replies: Record<string, string> = { "Rama destino de los PR": "develop", "Ramas protegidas": "main, develop", Imagen: "-" };
+    const ask = async (question: string) => {
+      asked.push(question);
+      return replies[question] ?? "";
+    };
+
+    const result = await resolveAnswers(defaults, { model: "claude-sonnet-5-5" }, ask);
+
+    expect(asked).not.toContain("Modelo por defecto");
+    expect(result).toEqual({
+      allowlist: ["edcilo"],
+      base: "develop",
+      protectedBranches: ["main", "develop"],
+      model: "claude-sonnet-5-5",
+    });
+  });
+
+  it("rechaza un modelo desconocido", async () => {
+    await expect(resolveAnswers(defaults, { model: "gpt" })).rejects.toThrow(/modelo/i);
+  });
+});
+
+const baseInput: PlanInput = {
+  repo: "edcilo/web",
+  project: { number: 7, url: "https://github.com/users/edcilo/projects/7", title: "Agent – web" },
+  answers,
+  existing: {},
+  hasAgentsMd: false,
+};
+
+describe("planFiles", () => {
+  it("en un repo sin el flujo crea config, workflows, Issue Form y MANUAL", () => {
+    const files = planFiles(baseInput);
+
+    expect(files.map((f) => [f.path, f.action])).toEqual([
+      [".github/agent-runner.yml", "create"],
+      ...FLOW_FILES.map((path) => [path, "create"]),
+    ]);
+    const form = files.find((f) => f.path === ".github/ISSUE_TEMPLATE/agent-task.yml")!;
+    expect(form.content).toContain('projects: ["edcilo/7"]');
+    const manual = files.find((f) => f.path === "MANUAL.md")!;
+    expect(manual.content).toContain("[Agent – web](https://github.com/users/edcilo/projects/7)");
+    expect(manual.content).toContain("AGENT_REPO=edcilo/web");
+    expect(manual.content).not.toContain("{{");
+  });
+
+  it("conserva un agent-runner.yml existente y no reescribe lo que ya está igual", () => {
+    const first = planFiles(baseInput);
+    const existing = Object.fromEntries(first.map((f) => [f.path, f.content]));
+    existing[".github/agent-runner.yml"] = "allowlist: [otro]\nproject: 1\n";
+
+    const files = planFiles({ ...baseInput, existing });
+
+    expect(files.every((f) => f.action === "keep")).toBe(true);
+  });
+
+  it("actualiza un workflow distinto del de la plantilla", () => {
+    const files = planFiles({ ...baseInput, existing: { ".github/workflows/agent-run.yml": "viejo" } });
+
+    expect(files.find((f) => f.path === ".github/workflows/agent-run.yml")?.action).toBe("update");
+  });
+
+  it("no pisa un MANUAL.md propio del repo", () => {
+    const files = planFiles({ ...baseInput, existing: { "MANUAL.md": "# Manual de la app" } });
+
+    expect(files.find((f) => f.path === "MANUAL.md")).toMatchObject({ action: "keep", note: expect.stringMatching(/propio/) });
+  });
+
+  it("con AGENTS.md y sin CLAUDE.md agrega un CLAUDE.md que lo importa", () => {
+    const files = planFiles({ ...baseInput, hasAgentsMd: true });
+
+    expect(files.at(-1)).toMatchObject({ path: "CLAUDE.md", action: "create" });
+    expect(files.at(-1)?.content).toContain("@AGENTS.md");
+  });
+
+  it("no toca un CLAUDE.md existente", () => {
+    const files = planFiles({ ...baseInput, hasAgentsMd: true, existing: { "CLAUDE.md": "# reglas" } });
+
+    expect(files.find((f) => f.path === "CLAUDE.md")).toBeUndefined();
+  });
+});
+
+function fakeFilesGateway() {
+  const calls: string[] = [];
+  const gateway: InitFilesGateway = {
+    async commitDirect(files, message) {
+      calls.push(`commitDirect ${files.map((f) => f.path).join(",")} ${message}`);
+      return "https://github.com/edcilo/web/commit/abc";
+    },
+    async openPullRequest({ base, branch, files }) {
+      calls.push(`openPullRequest ${base} ${branch} ${files.map((f) => f.path).join(",")}`);
+      return "https://github.com/edcilo/web/pull/1";
+    },
+  };
+  return { gateway, calls };
+}
+
+describe("initFiles", () => {
+  it("repo vacío: commit directo con todo", async () => {
+    const { gateway, calls } = fakeFilesGateway();
+
+    const result = await initFiles(gateway, baseInput, { empty: true, defaultBranch: undefined, dryRun: false });
+
+    expect(result).toMatchObject({ mode: "direct", url: "https://github.com/edcilo/web/commit/abc" });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toContain(".github/agent-runner.yml,.github/workflows/agent-run.yml");
+  });
+
+  it("repo con rama por defecto: PR solo con lo que cambia", async () => {
+    const { gateway, calls } = fakeFilesGateway();
+    const existing = Object.fromEntries(planFiles(baseInput).map((f) => [f.path, f.content]));
+    existing[".github/workflows/agent-run.yml"] = "viejo";
+
+    const result = await initFiles(gateway, { ...baseInput, existing }, { empty: false, defaultBranch: "main", dryRun: false });
+
+    expect(result).toMatchObject({ mode: "pr", url: "https://github.com/edcilo/web/pull/1" });
+    expect(calls).toEqual(["openPullRequest main agent-runner/init .github/workflows/agent-run.yml"]);
+  });
+
+  it("sin cambios no abre nada", async () => {
+    const { gateway, calls } = fakeFilesGateway();
+    const existing = Object.fromEntries(planFiles(baseInput).map((f) => [f.path, f.content]));
+
+    const result = await initFiles(gateway, { ...baseInput, existing }, { empty: false, defaultBranch: "main", dryRun: false });
+
+    expect(result.mode).toBe("none");
+    expect(calls).toEqual([]);
+  });
+
+  it("con --dry-run solo describe", async () => {
+    const { gateway, calls } = fakeFilesGateway();
+
+    const result = await initFiles(gateway, baseInput, { empty: false, defaultBranch: "main", dryRun: true });
+
+    expect(result).toMatchObject({ mode: "pr", url: undefined });
+    expect(calls).toEqual([]);
+    expect(formatInitFiles(result)).toMatch(/PR/);
+    expect(formatInitFiles(result)).toContain("  | project: 7");
+  });
+});

@@ -117,7 +117,7 @@ export type InitGithubResult =
       empty: boolean;
       defaultBranch: string | undefined;
       /** undefined solo con --dry-run cuando el Project todavía no existe. */
-      project: { number: number; url: string } | undefined;
+      project: { number: number; url: string; title: string } | undefined;
       steps: InitStep[];
     };
 
@@ -244,7 +244,7 @@ export async function initGithub(
     dryRun,
     empty: repo.isEmpty,
     defaultBranch: repo.defaultBranch,
-    project: project ? { number: project.number, url: project.url } : undefined,
+    project: project ? { number: project.number, url: project.url, title: project.title } : undefined,
     steps,
   };
 }

@@ -1,0 +1,29 @@
+name: Agent maintenance
+
+# Mantenimiento del agente en el repo (workflow reutilizable de agent-runner, @v0).
+on:
+  schedule:
+    # Cada hora, al minuto 23 (fuera de la hora en punto, cuando GitHub tiene más carga).
+    - cron: "23 * * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Solo mostrar qué haría, sin cambiar nada"
+        type: boolean
+        default: true
+
+permissions: {}
+
+jobs:
+  maintain:
+    # Un solo mantenimiento a la vez; si se acumulan, basta con el más reciente.
+    concurrency:
+      group: agent-maintenance
+      cancel-in-progress: false
+    uses: edcilo/agent-runner/.github/workflows/maintenance.yml@v0
+    with:
+      # En una ejecución programada no hay inputs: cambios reales.
+      dry_run: ${{ inputs.dry_run == true }}
+    secrets:
+      AGENT_GH_TOKEN: ${{ secrets.AGENT_GH_TOKEN }}
+      AGENT_SANDBOX_GH_TOKEN: ${{ secrets.AGENT_SANDBOX_GH_TOKEN }}

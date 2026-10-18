@@ -1,0 +1,27 @@
+name: Agent run
+
+# Llama al workflow reutilizable de agent-runner (@v0). Aquí quedan el trigger, el filtro de la
+# etiqueta, el concurrency y los permisos; el job corre en el runner self-hosted del repo.
+on:
+  issues:
+    types: [labeled]
+
+# El GITHUB_TOKEN no se usa; todo pasa por AGENT_GH_TOKEN.
+permissions: {}
+
+jobs:
+  run:
+    # Solo la etiqueta agent:ready. La lista permitida está en .github/agent-runner.yml: el orquestador
+    # comprueba el autor del issue y quien puso la etiqueta (sender) antes de cambiar nada.
+    if: github.event.label.name == 'agent:ready'
+    # A nivel de job (no de workflow): solo compiten los jobs que pasan el `if`.
+    concurrency:
+      group: agent-issue-${{ github.event.issue.number }}
+      cancel-in-progress: false
+    uses: edcilo/agent-runner/.github/workflows/run.yml@v0
+    with:
+      issue: ${{ github.event.issue.number }}
+      sender: ${{ github.event.sender.login }}
+    secrets:
+      AGENT_GH_TOKEN: ${{ secrets.AGENT_GH_TOKEN }}
+      AGENT_SANDBOX_GH_TOKEN: ${{ secrets.AGENT_SANDBOX_GH_TOKEN }}

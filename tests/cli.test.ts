@@ -199,7 +199,7 @@ describe("agent-runner init", () => {
 
     await parse("init", "edcilo/web", "--dry-run");
 
-    expect(handlers.init).toHaveBeenCalledWith({ repo: "edcilo/web", dryRun: true });
+    expect(handlers.init).toHaveBeenCalledWith({ repo: "edcilo/web", dryRun: true, yes: false, answers: {} });
     expect(output).toContain("init edcilo/web");
     expect(exitCodes).toEqual([0]);
   });
@@ -209,7 +209,20 @@ describe("agent-runner init", () => {
 
     await parse("init", "edcilo/web");
 
-    expect(handlers.init).toHaveBeenCalledWith({ repo: "edcilo/web", dryRun: false });
+    expect(handlers.init).toHaveBeenCalledWith({ repo: "edcilo/web", dryRun: false, yes: false, answers: {} });
+  });
+
+  it("pasa las respuestas de las opciones (listas separadas por comas)", async () => {
+    const { parse, handlers } = setup();
+
+    await parse("init", "edcilo/web", "-y", "--base", "develop", "--protected", "main, develop", "--allowlist", "a,b", "--image", "node:24-alpine");
+
+    expect(handlers.init).toHaveBeenCalledWith({
+      repo: "edcilo/web",
+      dryRun: false,
+      yes: true,
+      answers: { base: "develop", protectedBranches: ["main", "develop"], allowlist: ["a", "b"], image: "node:24-alpine" },
+    });
   });
 
   it("un repo rechazado (público) sale con 1", async () => {

@@ -111,11 +111,19 @@ No se usa `npm i -g git+ssh://…#vX.Y.Z`: en una instalación global, npm prepa
 ### Comandos
 
 ```bash
-# Prepara un repo privado en GitHub (idempotente; solo necesita GH_TOKEN): etiquetas agent:* y model:*,
-# Project "Agent – <repo>" vinculado con las columnas de Status, borrar la rama al mergear y Squash merge.
-# Si .github/agent-runner.yml ya tiene `project: N`, usa ese Project. Rechaza repos públicos (código 1).
-# --dry-run solo muestra qué haría
-agent-runner init <owner/name> [--dry-run]
+# Activa el flujo en un repo privado (idempotente). Necesita GH_TOKEN con `repo`, `project` y `workflow`
+# (p. ej. GH_TOKEN=$(gh auth token)). Rechaza repos públicos (código 1). --dry-run solo muestra qué haría.
+#  1. GitHub: etiquetas agent:* y model:*, Project "Agent – <repo>" vinculado con las columnas de Status
+#     (si .github/agent-runner.yml ya tiene `project: N`, usa ese), borrar la rama al mergear y Squash merge.
+#  2. Archivos: .github/agent-runner.yml (si no existe; uno existente no se toca), los agent-*.yml que llaman
+#     a los workflows reutilizables, el Issue Form, MANUAL.md y, si hay AGENTS.md sin CLAUDE.md, un CLAUDE.md
+#     que lo importa. Van en un PR desde agent-runner/init, o en un commit directo si el repo está vacío.
+#     Sin config, pregunta (si stdin es una terminal) los usuarios permitidos, la rama destino, las ramas
+#     protegidas, el modelo y setup/verify/image, con valores sugeridos según el stack (package.json y su
+#     lockfile, .nvmrc, go.mod, Cargo.toml; avisa si hay compose o Dockerfile). Vacío acepta la sugerencia
+#     y `-` la quita. Con --yes, o con las opciones, no pregunta.
+agent-runner init <owner/name> [--dry-run] [--yes] [--allowlist a,b] [--base <rama>] [--protected a,b]
+                  [--model <id>] [--setup <cmd>] [--verify <cmd>] [--image <imagen>]
 
 # Solo lectura: resumen de la tarea y el TASK.md que recibiría el agente
 agent-runner show --issue <n>

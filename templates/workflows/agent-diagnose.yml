@@ -1,0 +1,12 @@
+name: Agent diagnose
+
+# Diagnóstico de solo lectura del entorno del runner (workflow reutilizable de agent-runner, @v0).
+# Se lanza a mano: gh workflow run agent-diagnose.yml
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  diagnose:
+    uses: edcilo/agent-runner/.github/workflows/diagnose.yml@v0

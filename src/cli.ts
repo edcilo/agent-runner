@@ -12,7 +12,7 @@ import type { StatusReport } from "./orchestrator/status.js";
 import type { RunResult } from "./orchestrator/run.js";
 import {
   closeCommand,
-  initCommand,
+  initCommandWithPrompts,
   maintainCommand,
   mergedCommand,
   recoverCommand,
@@ -21,6 +21,7 @@ import {
   sandboxResetCommand,
   showCommand,
   statusCommand,
+  type InitCommandOptions,
   type RunCommandOptions,
 } from "./services.js";
 
@@ -34,7 +35,7 @@ export interface CliHandlers {
   status(): Promise<{ text: string; json: StatusReport }>;
   sandboxReset(options: { repo?: string; force: boolean }): Promise<{ sandbox: string; removed: boolean }>;
   sandboxLs(): Promise<string>;
-  init(options: { repo: string; dryRun: boolean }): Promise<{ text: string; refused: boolean }>;
+  init(options: InitCommandOptions): Promise<{ text: string; refused: boolean }>;
 }
 
 interface ProgramOptions {
@@ -73,7 +74,7 @@ export function createProgram({
     status: statusCommand,
     sandboxReset: sandboxResetCommand,
     sandboxLs: () => sandboxLsCommand(),
-    init: initCommand,
+    init: initCommandWithPrompts,
   },
   print = (line) => console.log(line),
   printError = (line) => console.error(line),
@@ -140,17 +141,51 @@ export function createProgram({
       }),
     );
 
+  const commaList = (value: string) =>
+    value
+      .split(",")
+      .map((item) => item.trim())
+      .filter(Boolean);
+
   program
     .command("init")
-    .description("Prepara un repo privado en GitHub: etiquetas, Project con sus columnas y ajustes de merge")
+    .description(
+      "Prepara un repo privado: etiquetas, Project, ajustes y archivos del flujo (PR, o commit directo si está vacío)",
+    )
     .argument("<owner/name>", "repositorio", parseRepo)
     .option("--dry-run", "muestra qué haría, sin cambiar nada")
-    .action(async (repo: string, { dryRun }: { dryRun?: boolean }) =>
-      guarded(async () => {
-        const result = await handlers.init({ repo, dryRun: dryRun === true });
-        print(result.text);
-        return result.refused ? 1 : 0;
-      })(undefined),
+    .option("-y, --yes", "no pregunta: usa los valores sugeridos y las opciones")
+    .option("--allowlist <logins>", "usuarios permitidos, separados por comas", commaList)
+    .option("--base <rama>", "rama destino de los PR")
+    .option("--protected <ramas>", "ramas protegidas, separadas por comas", commaList)
+    .option("--model <id>", "modelo por defecto (p. ej. claude-opus-5-5)")
+    .option("--setup <comando>", "sandbox.setup")
+    .option("--verify <comando>", "sandbox.verify")
+    .option("--image <imagen>", "sandbox.image")
+    .action(
+      async (
+        repo: string,
+        options: {
+          dryRun?: boolean;
+          yes?: boolean;
+          allowlist?: string[];
+          base?: string;
+          protected?: string[];
+          model?: string;
+          setup?: string;
+          verify?: string;
+          image?: string;
+        },
+      ) =>
+        guarded(async () => {
+          const { dryRun, yes, protected: protectedBranches, ...rest } = options;
+          const answers = Object.fromEntries(
+            Object.entries({ ...rest, protectedBranches }).filter(([, value]) => value !== undefined),
+          );
+          const result = await handlers.init({ repo, dryRun: dryRun === true, yes: yes === true, answers });
+          print(result.text);
+          return result.refused ? 1 : 0;
+        })(undefined),
     );
 
   program

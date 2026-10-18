@@ -116,7 +116,7 @@ describe("initGithub", () => {
 
     expect(result.outcome).toBe("done");
     if (result.outcome !== "done") return;
-    expect(result.project).toEqual({ number: 7, url: "https://github.com/users/edcilo/projects/7" });
+    expect(result.project).toEqual({ number: 7, url: "https://github.com/users/edcilo/projects/7", title: "Agent – web" });
     expect(calls.filter((c) => c.startsWith("createLabel"))).toHaveLength(AGENT_LABEL_SPECS.length);
     expect(calls).toContain("createProject U_1 Agent – web R_1");
     expect(calls).not.toContain("linkProject P_new R_1");

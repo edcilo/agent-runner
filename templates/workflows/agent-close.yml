@@ -1,0 +1,22 @@
+name: Agent close
+
+# Al cerrarse un issue, quita sus etiquetas agent:* (workflow reutilizable de agent-runner, @v0).
+on:
+  issues:
+    types: [closed]
+
+permissions: {}
+
+jobs:
+  close:
+    # Solo issues con alguna etiqueta agent:*, para no ocupar el runner con otros issues.
+    if: contains(join(github.event.issue.labels.*.name, ','), 'agent:')
+    # Mismo grupo que agent-run: si el agente sigue trabajando en el issue, espera a que termine.
+    concurrency:
+      group: agent-issue-${{ github.event.issue.number }}
+      cancel-in-progress: false
+    uses: edcilo/agent-runner/.github/workflows/close.yml@v0
+    with:
+      issue: ${{ github.event.issue.number }}
+    secrets:
+      AGENT_GH_TOKEN: ${{ secrets.AGENT_GH_TOKEN }}

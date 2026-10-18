@@ -1,0 +1,79 @@
+name: Tarea para agente
+description: Tarea que implementará el agente (Claude Code) y entregará como Pull Request.
+projects: ["{{owner}}/{{project}}"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Describe la tarea con el mayor detalle posible: el agente solo conoce lo que escribas aquí y el código del repositorio.
+        Cuando la tarea esté revisada y completa, agrega la etiqueta `agent:ready` para que el agente la tome.
+
+  - type: textarea
+    id: objetivo
+    attributes:
+      label: Objetivo
+      description: Qué se debe lograr, en una o dos frases.
+      placeholder: Agregar un endpoint GET /health que responda 200 con el estado del servicio.
+    validations:
+      required: true
+
+  - type: textarea
+    id: contexto
+    attributes:
+      label: Contexto
+      description: Por qué se necesita, antecedentes, enlaces o decisiones previas relevantes.
+      placeholder: El balanceador necesita un endpoint para verificar que la instancia está viva.
+    validations:
+      required: true
+
+  - type: textarea
+    id: criterios
+    attributes:
+      label: Criterios de aceptación
+      description: Condiciones verificables que debe cumplir el resultado. Una por línea.
+      value: |
+        - [ ]
+    validations:
+      required: true
+
+  - type: textarea
+    id: archivos
+    attributes:
+      label: Archivos o módulos implicados
+      description: Rutas, módulos o componentes que probablemente haya que tocar (opcional).
+      placeholder: |
+        - src/server.ts
+        - src/routes/
+    validations:
+      required: false
+
+  - type: textarea
+    id: restricciones
+    attributes:
+      label: Restricciones
+      description: Lo que el agente NO debe hacer o límites a respetar (opcional).
+      placeholder: |
+        - No agregar dependencias nuevas.
+        - No modificar la configuración de CI.
+    validations:
+      required: false
+
+  - type: textarea
+    id: verificacion
+    attributes:
+      label: Cómo verificar
+      description: Comandos o pasos para comprobar que la tarea está completa.
+      placeholder: |
+        npm test
+        curl -i http://localhost:3000/health
+    validations:
+      required: true
+
+  - type: input
+    id: rama-destino
+    attributes:
+      label: Rama destino
+      description: Rama a la que irá el PR (opcional). Vacío = la rama configurada en `pullRequest.base` de `.github/agent-runner.yml`. Debe existir en el repositorio.
+      placeholder: develop
+    validations:
+      required: false

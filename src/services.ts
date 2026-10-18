@@ -1,5 +1,6 @@
 import { Octokit } from "octokit";
 import { readdir } from "node:fs/promises";
+import { createInterface } from "node:readline/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { combineConfig, LABELS, loadMacConfig, requireSandboxToken, withTimeoutMinutes, type Config } from "./config/config.js";
@@ -17,7 +18,18 @@ import { cleanupClosedTask, type CloseResult } from "./orchestrator/close.js";
 import { closeMergedTask, type MergedResult } from "./orchestrator/merged.js";
 import { createMaintenanceGateway } from "./github/maintenance-gateway.js";
 import { createRepoFiles, createRepoVisibility } from "./github/repo-files.js";
-import { createInitGithubGateway, formatInitGithub, initGithub } from "./init/github.js";
+import { createInitGithubGateway, formatInitGithub, initGithub, projectTitle } from "./init/github.js";
+import {
+  FLOW_FILES,
+  createInitFilesGateway,
+  detectStack,
+  formatInitFiles,
+  initFiles,
+  resolveAnswers,
+  type Ask,
+  type InitAnswers,
+} from "./init/files.js";
+import { REPO_CONFIG_PATH, parseRepoConfig } from "./config/repo-config.js";
 import { readTokenExpiration } from "./github/token-expiry.js";
 import { collectStatus, formatStatus, type StatusReport } from "./orchestrator/status.js";
 import { readRecentRuns } from "./sandbox/run-log.js";
@@ -283,13 +295,100 @@ export async function showCommand({ issue }: { issue: number }): Promise<string>
   return renderShow(task, config.allowlist);
 }
 
-/** `init owner/name`: lado de GitHub (etiquetas, Project, ajustes). Solo necesita GH_TOKEN. */
-export async function initCommand({ repo, dryRun }: { repo: string; dryRun: boolean }) {
+export interface InitCommandOptions {
+  repo: string;
+  dryRun: boolean;
+  /** Sin preguntas: valores sugeridos y opciones. */
+  yes: boolean;
+  answers: Partial<InitAnswers>;
+}
+
+/**
+ * `init owner/name`: lado de GitHub (etiquetas, Project, ajustes) y archivos del flujo (PR, o commit
+ * directo si el repo está vacío). Solo necesita GH_TOKEN, con el scope `workflow` para los workflows.
+ */
+export async function initCommand({ repo, dryRun, yes, answers: flags }: InitCommandOptions, ask?: Ask) {
   const mac = loadMacConfig({ ...process.env, AGENT_REPO: repo });
   const octokit = new Octokit({ auth: mac.github.token });
-  const gateway = createInitGithubGateway(octokit, mac.github, createRepoFiles(octokit, mac.github));
-  const result = await initGithub(gateway, repo, { dryRun });
-  return { text: formatInitGithub(result), refused: result.outcome === "refused" };
+  const files = createRepoFiles(octokit, mac.github);
+  const github = await initGithub(createInitGithubGateway(octokit, mac.github, files), repo, { dryRun });
+  if (github.outcome === "refused") return { text: formatInitGithub(github), refused: true };
+
+  // Estado actual de los archivos del flujo en la rama por defecto (nada si el repo está vacío).
+  const branch = github.defaultBranch;
+  const read = async (path: string) => (branch && !github.empty ? files.read(path, branch) : undefined);
+  const existing: Record<string, string | undefined> = {};
+  for (const path of [REPO_CONFIG_PATH, ...FLOW_FILES, "CLAUDE.md"]) existing[path] = await read(path);
+  const rootNames =
+    branch && !github.empty
+      ? await octokit.rest.repos
+          .getContent({ owner: mac.github.owner, repo: mac.github.repo, path: "", ref: branch })
+          .then(({ data }) => (Array.isArray(data) ? data.map((entry) => entry.name) : []))
+      : [];
+
+  // Con un agent-runner.yml existente se conservan sus valores y no se pregunta nada.
+  let answers: InitAnswers;
+  const config = existing[REPO_CONFIG_PATH];
+  if (config !== undefined) {
+    const current = parseRepoConfig(config, ` (rama ${branch})`);
+    answers = {
+      allowlist: current.allowlist,
+      base: current.pullRequest.base,
+      protectedBranches: current.protectedBranches,
+      model: current.agent.model,
+      ...current.sandbox,
+    };
+  } else {
+    const stack = await detectStack({ names: rootNames, read });
+    for (const note of stack.notes) console.error(`[agent-runner] ${note}`);
+    const { data: viewer } = await octokit.rest.users.getAuthenticated();
+    const base = branch ?? "main";
+    const { notes: _notes, ...suggested } = stack;
+    answers = await resolveAnswers(
+      { allowlist: [viewer.login], base, protectedBranches: [base], model: "claude-opus-5-5", ...suggested },
+      flags,
+      yes ? undefined : ask,
+    );
+    if (!answers.protectedBranches.includes(answers.base)) {
+      console.error(`[agent-runner] Aviso: la rama destino ${answers.base} no está en protectedBranches.`);
+    }
+    // `run` bloquea las tareas si la rama destino no existe; se avisa ahora, sin impedir init.
+    if (branch && !github.empty && answers.base !== branch) {
+      const exists = await createBranchFinder(octokit, mac.github).find(answers.base);
+      if (!exists) {
+        console.error(
+          `[agent-runner] Aviso: la rama ${answers.base} no existe en ${repo}. Créala antes de la primera tarea ` +
+            "o las tareas quedarán en Blocked.",
+        );
+      }
+    }
+  }
+
+  const result = await initFiles(
+    createInitFilesGateway(octokit, mac.github),
+    {
+      repo,
+      project: github.project ?? { number: 0, url: "(se crea al aplicar)", title: projectTitle(repo) },
+      answers,
+      existing,
+      hasAgentsMd: rootNames.includes("AGENTS.md"),
+    },
+    { empty: github.empty, defaultBranch: branch, dryRun },
+  );
+  return { text: `${formatInitGithub(github)}\n\n${formatInitFiles(result)}`, refused: false };
+}
+
+/** `init` desde la terminal: pregunta (por stderr) solo si stdin es una terminal. */
+export async function initCommandWithPrompts(options: InitCommandOptions) {
+  if (!process.stdin.isTTY) return initCommand(options);
+  const prompt = createInterface({ input: process.stdin, output: process.stderr });
+  try {
+    return await initCommand(options, (question, suggestion) =>
+      prompt.question(`${question}${suggestion ? ` [${suggestion}]` : ""}: `),
+    );
+  } finally {
+    prompt.close();
+  }
 }
 
 /** `sandbox reset`: con `repo`, actúa sobre ese repositorio en lugar de AGENT_REPO. */

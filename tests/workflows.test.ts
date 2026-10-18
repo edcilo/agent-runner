@@ -45,3 +45,36 @@ describe("workflows reutilizables", () => {
     }
   });
 });
+
+// Las plantillas que copia `init` llaman a los reutilizables: inputs y secrets deben coincidir.
+describe("plantillas de callers (templates/workflows)", () => {
+  const templates = new URL("../templates/workflows/", import.meta.url);
+  const callers = readdirSync(templates).filter((name) => name.endsWith(".yml"));
+
+  interface Caller {
+    jobs: Record<string, { uses?: string; with?: Record<string, unknown>; secrets?: Record<string, unknown> }>;
+  }
+  interface Reusable {
+    on: { workflow_call: { inputs?: Record<string, { required?: boolean }>; secrets?: Record<string, { required?: boolean }> } };
+  }
+
+  it("hay una por cada reutilizable", () => {
+    expect(callers.map((name) => name.replace(/^agent-/, "")).sort()).toEqual(files.sort());
+  });
+
+  it.each(callers)("%s llama a su reutilizable @v0 con los inputs y secrets que declara", (name) => {
+    const caller = parse(readFileSync(new URL(name, templates), "utf8")) as Caller;
+    for (const job of Object.values(caller.jobs)) {
+      const match = /^edcilo\/agent-runner\/\.github\/workflows\/([\w-]+\.yml)@v0$/.exec(job.uses ?? "");
+      expect(match, job.uses).not.toBeNull();
+      const call = (load(match![1]!) as unknown as Reusable).on.workflow_call ?? {};
+      for (const kind of ["inputs", "secrets"] as const) {
+        const declared = call[kind] ?? {};
+        const passed = Object.keys((kind === "inputs" ? job.with : job.secrets) ?? {});
+        expect(passed.filter((key) => !(key in declared))).toEqual([]);
+        const required = Object.entries(declared).filter(([, spec]) => spec.required).map(([key]) => key);
+        expect(required.filter((key) => !passed.includes(key))).toEqual([]);
+      }
+    }
+  });
+});
