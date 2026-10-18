@@ -1,0 +1,31 @@
+name: Agent merged
+
+# Workflow reutilizable: al mergear un PR del agente en cualquier rama, cierra su issue con un
+# comentario. GitHub solo lo cierra solo (`Closes #n`) cuando el PR va a la rama por defecto.
+# Lo llama el agent-merged.yml de cada repo, que filtra los PR mergeados desde agent/issue-* del
+# mismo repo; el orquestador lo vuelve a comprobar.
+on:
+  workflow_call:
+    inputs:
+      pr:
+        description: Número del PR mergeado
+        type: number
+        required: true
+    secrets:
+      AGENT_GH_TOKEN:
+        required: true
+
+permissions: {}
+
+jobs:
+  merged:
+    runs-on: [self-hosted, macOS, agent]
+    timeout-minutes: 5
+    env:
+      AGENT_RUNNER_REQUIRES: "0.1.1"
+      GH_TOKEN: ${{ secrets.AGENT_GH_TOKEN }}
+      AGENT_REPO: ${{ github.repository }}
+      PR_NUMBER: ${{ inputs.pr }}
+    steps:
+      - name: Cerrar el issue de la tarea
+        run: agent-runner --requires "$AGENT_RUNNER_REQUIRES" merged --pr "$PR_NUMBER"

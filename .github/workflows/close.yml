@@ -1,0 +1,29 @@
+name: Agent close
+
+# Workflow reutilizable: al cerrarse un issue, quita sus etiquetas agent:* y borra la rama huérfana
+# (la tarjeta ya pasa a Done con el workflow integrado del Project). Lo llama el agent-close.yml de cada repo.
+on:
+  workflow_call:
+    inputs:
+      issue:
+        description: Número del issue cerrado
+        type: number
+        required: true
+    secrets:
+      AGENT_GH_TOKEN:
+        required: true
+
+permissions: {}
+
+jobs:
+  close:
+    runs-on: [self-hosted, macOS, agent]
+    timeout-minutes: 5
+    env:
+      AGENT_RUNNER_REQUIRES: "0.1.1"
+      GH_TOKEN: ${{ secrets.AGENT_GH_TOKEN }}
+      AGENT_REPO: ${{ github.repository }}
+      ISSUE_NUMBER: ${{ inputs.issue }}
+    steps:
+      - name: Quitar etiquetas agent:*
+        run: agent-runner --requires "$AGENT_RUNNER_REQUIRES" close --issue "$ISSUE_NUMBER"

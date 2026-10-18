@@ -1,0 +1,47 @@
+name: Agent diagnose
+
+# Workflow reutilizable: diagnóstico de solo lectura del entorno del runner (Docker, sbx, herramientas).
+# Lo llama el agent-diagnose.yml de cada repo, que se lanza a mano: gh workflow run agent-diagnose.yml
+on:
+  workflow_call:
+
+permissions: {}
+
+jobs:
+  diagnose:
+    runs-on: [self-hosted, macOS, agent]
+    timeout-minutes: 5
+    steps:
+      - name: Contexto del proceso
+        run: |
+          echo "Usuario:   $(whoami) ($(id -u))"
+          echo "HOME:      $HOME"
+          echo "TMPDIR:    ${TMPDIR:-<vacío>}"
+          echo "Shell:     $SHELL"
+          echo "launchd:   $(launchctl managername 2>&1)"
+          echo "PATH:"; echo "$PATH" | tr ':' '\n' | sed 's/^/  /'
+          echo "Variables DOCKER_* / SBX_*:"; env | grep -E '^(DOCKER|SBX)_' | sed 's/^/  /' || echo "  (ninguna)"
+
+      - name: Herramientas
+        run: |
+          for bin in node agent-runner gh git docker sbx; do
+            printf '%-13s %s\n' "$bin" "$(command -v "$bin" || echo 'NO ENCONTRADO')"
+          done
+          docker context show
+          docker version --format 'Docker Server {{.Server.Version}}'
+
+      - name: sbx
+        run: |
+          echo "== sbx daemon status"; sbx daemon status
+          echo "== sbx ls"; sbx ls
+          echo "== sbx secret ls"; sbx secret ls
+          echo "== sbx diagnose"; sbx diagnose || true
+
+      - name: Llavero (sin leer valores)
+        run: |
+          echo "== llaveros visibles"; security list-keychains
+          echo "== llavero por defecto"; security default-keychain
+          echo "== estado del llavero de inicio de sesión"
+          security show-keychain-info ~/Library/Keychains/login.keychain-db 2>&1 || true
+          echo "== entrada de sbx para anthropic (solo atributos)"
+          security find-generic-password -s sandboxes -a docker/sandbox/default/anthropic ~/Library/Keychains/login.keychain-db 2>&1 | grep -E 'keychain:|"svce"|"acct"|error|could not' || true

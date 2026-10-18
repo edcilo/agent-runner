@@ -1,0 +1,53 @@
+name: Agent run
+
+# Workflow reutilizable: procesa un issue con agent:ready. Lo llama el agent-run.yml de cada repo,
+# que declara el trigger, el `if` de la etiqueta, el `concurrency` y los `permissions`.
+# El job corre en el runner self-hosted del repo que llama.
+on:
+  workflow_call:
+    inputs:
+      issue:
+        description: Número del issue
+        type: number
+        required: true
+      sender:
+        description: Usuario que puso la etiqueta (se valida contra la lista permitida)
+        type: string
+        required: true
+    secrets:
+      AGENT_GH_TOKEN:
+        required: true
+      AGENT_SANDBOX_GH_TOKEN:
+        required: true
+
+permissions: {}
+
+jobs:
+  run:
+    runs-on: [self-hosted, macOS, agent]
+    # Hasta 30 min de espera de un lugar libre (AGENT_SLOT_WAIT_MINUTES), el agente (agent.timeoutMinutes,
+    # 45 por defecto) y el resto para preparación y limpieza.
+    timeout-minutes: 90
+    env:
+      # Versión mínima del CLI de la Mac que necesita este workflow (ver README, "Versiones").
+      AGENT_RUNNER_REQUIRES: "0.1.1"
+      # Token del orquestador (etiquetas, tablero, comentarios, copia espejo).
+      GH_TOKEN: ${{ secrets.AGENT_GH_TOKEN }}
+      # Token del agente: solo se registra en sbx, limitado al sandbox de la ejecución.
+      AGENT_SANDBOX_GH_TOKEN: ${{ secrets.AGENT_SANDBOX_GH_TOKEN }}
+      AGENT_REPO: ${{ github.repository }}
+      ISSUE_NUMBER: ${{ inputs.issue }}
+      SENDER: ${{ inputs.sender }}
+    steps:
+      - name: Orquestador
+        run: |
+          agent-runner --version
+          # exec: el orquestador reemplaza al shell y recibe directamente la señal al cancelar el job
+          # (sin exec, bash la recibe y el orquestador sigue corriendo hasta terminar).
+          exec agent-runner --requires "$AGENT_RUNNER_REQUIRES" run --issue "$ISSUE_NUMBER" --sender "$SENDER"
+
+      # Si el job se cancela o el orquestador muere sin limpiar: elimina el sandbox y, si la tarea
+      # quedó en agent:working, la marca como fallida. Si el fallo ya se registró, no hace nada.
+      - name: Recuperar si se interrumpió
+        if: failure() || cancelled()
+        run: agent-runner --requires "$AGENT_RUNNER_REQUIRES" recover --issue "$ISSUE_NUMBER"

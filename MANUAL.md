@@ -53,7 +53,7 @@ El agente **solo sabe lo que escribas aquí** y lo que haya en el código del re
 - **Criterios con ejemplos concretos de entrada y salida:** "`slug.sh "Hola Mundo"` imprime `hola-mundo`" es mejor que "convierte bien el texto".
 - **Pide los tests en los criterios:** por ejemplo, "Existe `slug.test.sh` y termina con código 0".
 - **Una tarea, un PR.** Si la tarea es grande, divídela en varios issues: el agente tiene un límite de 45 min por ejecución.
-- **No pidas cambios en `.github/workflows/`:** el token del agente no puede modificarlos y el push fallaría. Las rutas de `agent.protectedPaths` (en este repositorio, el orquestador: `src/`, `tests/` y `docs/agent-workflow/`) solo las toca si la tarea lo pide explícitamente, y tendrías que revisar esos cambios con especial cuidado.
+- **No pidas cambios en `.github/workflows/`:** el token del agente no puede modificarlos y el push fallaría. Las rutas de `agent.protectedPaths` (por defecto, `.github/`) solo las toca si la tarea lo pide explícitamente, y tendrías que revisar esos cambios con especial cuidado.
 - **Si "Cómo verificar" no pasa,** el agente abre el PR **en borrador** y la tarea queda como fallida (*Blocked*).
 
 ### Ejemplo completo (issue #15)

@@ -1,0 +1,52 @@
+name: Agent maintenance
+
+# Workflow reutilizable: limpieza, tareas atascadas o expiradas, reintentos tras un límite de uso
+# y aviso de tokens por vencer; `status` en el resumen del run. Lo llama el agent-maintenance.yml
+# de cada repo (cron cada hora y lanzamiento manual).
+on:
+  workflow_call:
+    inputs:
+      dry_run:
+        description: Solo mostrar qué haría, sin cambiar nada
+        type: boolean
+        default: false
+    secrets:
+      AGENT_GH_TOKEN:
+        required: true
+      AGENT_SANDBOX_GH_TOKEN:
+        required: true
+
+permissions: {}
+
+jobs:
+  maintain:
+    # Mismo runner que los agentes del repo: ejecuta un job a la vez, así que mientras corre el
+    # mantenimiento ningún agente de este repo está trabajando (agent:working es huérfano). Solo toca
+    # el sandbox de este repo.
+    runs-on: [self-hosted, macOS, agent]
+    timeout-minutes: 15
+    env:
+      AGENT_RUNNER_REQUIRES: "0.1.1"
+      # Token del orquestador (issues, etiquetas, tablero, comentarios).
+      GH_TOKEN: ${{ secrets.AGENT_GH_TOKEN }}
+      # Solo para leer su fecha de vencimiento; el mantenimiento no lo registra en sbx.
+      AGENT_SANDBOX_GH_TOKEN: ${{ secrets.AGENT_SANDBOX_GH_TOKEN }}
+      AGENT_REPO: ${{ github.repository }}
+      DRY_RUN: ${{ inputs.dry_run }}
+    steps:
+      - name: Mantenimiento
+        run: |
+          agent-runner --version
+          if [ "$DRY_RUN" = "true" ]; then
+            exec agent-runner --requires "$AGENT_RUNNER_REQUIRES" maintain --dry-run
+          fi
+          exec agent-runner --requires "$AGENT_RUNNER_REQUIRES" maintain
+
+      - name: Estado
+        if: always()
+        run: |
+          {
+            echo '```'
+            agent-runner --requires "$AGENT_RUNNER_REQUIRES" status
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
