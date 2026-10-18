@@ -1,16 +1,30 @@
 name: Agent diagnose
 
-# Workflow reutilizable: diagnóstico de solo lectura del entorno del runner (Docker, sbx, herramientas).
-# Lo llama el agent-diagnose.yml de cada repo, que se lanza a mano: gh workflow run agent-diagnose.yml
+# Workflow reutilizable: diagnóstico del entorno del runner (Docker, sbx, herramientas) y, con
+# check_token, prueba del token del agente en un sandbox temporal. Lo llama el agent-diagnose.yml de
+# cada repo: a mano (gh workflow run agent-diagnose.yml) o desde `agent-runner doctor`.
 on:
   workflow_call:
+    inputs:
+      check_token:
+        description: Probar el token del agente en un sandbox temporal (gh, lectura y push en seco)
+        type: boolean
+        default: false
+    secrets:
+      # Solo para check_token.
+      AGENT_GH_TOKEN:
+        required: false
+      AGENT_SANDBOX_GH_TOKEN:
+        required: false
 
 permissions: {}
 
 jobs:
   diagnose:
     runs-on: [self-hosted, macOS, agent]
-    timeout-minutes: 5
+    timeout-minutes: 15
+    env:
+      AGENT_RUNNER_REQUIRES: "0.2.0"
     steps:
       - name: Contexto del proceso
         run: |
@@ -45,3 +59,13 @@ jobs:
           security show-keychain-info ~/Library/Keychains/login.keychain-db 2>&1 || true
           echo "== entrada de sbx para anthropic (solo atributos)"
           security find-generic-password -s sandboxes -a docker/sandbox/default/anthropic ~/Library/Keychains/login.keychain-db 2>&1 | grep -E 'keychain:|"svce"|"acct"|error|could not' || true
+
+      - name: Token del agente en un sandbox
+        if: inputs.check_token
+        env:
+          # Token del orquestador: copia espejo del repo. El del agente se registra en sbx por stdin,
+          # solo en el sandbox temporal, que se borra al terminar.
+          GH_TOKEN: ${{ secrets.AGENT_GH_TOKEN }}
+          AGENT_SANDBOX_GH_TOKEN: ${{ secrets.AGENT_SANDBOX_GH_TOKEN }}
+          AGENT_REPO: ${{ github.repository }}
+        run: exec agent-runner --requires "$AGENT_RUNNER_REQUIRES" sandbox check-token

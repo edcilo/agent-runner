@@ -11,7 +11,9 @@ import type { RecoverResult } from "./orchestrator/recover.js";
 import type { StatusReport } from "./orchestrator/status.js";
 import type { RunResult } from "./orchestrator/run.js";
 import {
+  checkTokenCommand,
   closeCommand,
+  doctorCommand,
   initCommandWithPrompts,
   maintainCommand,
   mergedCommand,
@@ -36,6 +38,8 @@ export interface CliHandlers {
   sandboxReset(options: { repo?: string; force: boolean }): Promise<{ sandbox: string; removed: boolean }>;
   sandboxLs(): Promise<string>;
   init(options: InitCommandOptions): Promise<{ text: string; refused: boolean }>;
+  doctor(options: { repo: string; sandboxTest: boolean }): Promise<{ text: string; exitCode: number }>;
+  checkToken(): Promise<{ text: string; ok: boolean }>;
 }
 
 interface ProgramOptions {
@@ -75,6 +79,8 @@ export function createProgram({
     sandboxReset: sandboxResetCommand,
     sandboxLs: () => sandboxLsCommand(),
     init: initCommandWithPrompts,
+    doctor: doctorCommand,
+    checkToken: checkTokenCommand,
   },
   print = (line) => console.log(line),
   printError = (line) => console.error(line),
@@ -189,6 +195,19 @@ export function createProgram({
     );
 
   program
+    .command("doctor")
+    .description("Comprueba la configuración de un repo (GitHub, archivos, secrets, runner y token del agente)")
+    .argument("<owner/name>", "repositorio", parseRepo)
+    .option("--skip-sandbox", "no lanza el diagnóstico que prueba el token del agente en un sandbox")
+    .action(async (repo: string, { skipSandbox }: { skipSandbox?: boolean }) =>
+      guarded(async () => {
+        const result = await handlers.doctor({ repo, sandboxTest: skipSandbox !== true });
+        print(result.text);
+        return result.exitCode;
+      })(undefined),
+    );
+
+  program
     .command("show")
     .description("Muestra (solo lectura) la tarea parseada y el TASK.md que recibiría el agente")
     .requiredOption("--issue <number>", "número del issue", parsePositiveInt)
@@ -267,6 +286,17 @@ export function createProgram({
         const result = await handlers.sandboxReset({ ...(repo === undefined ? {} : { repo }), force: force === true });
         print(JSON.stringify(result, null, 2));
         return 0;
+      }),
+    );
+
+  sandbox
+    .command("check-token")
+    .description("Prueba el token del agente en un sandbox temporal (lo ejecuta agent-diagnose.yml para doctor)")
+    .action(
+      guarded(async () => {
+        const result = await handlers.checkToken();
+        print(result.text);
+        return result.ok ? 0 : 1;
       }),
     );
 

@@ -23,6 +23,11 @@ describe("repoSandboxName", () => {
     expect(repoSandboxName("otra", long)).not.toBe(name);
   });
 
+  it("acepta otro prefijo, con el mismo recorte", () => {
+    expect(repoSandboxName("edcilo", "web", "doctor")).toBe("doctor-web");
+    expect(repoSandboxName("edcilo", "r".repeat(100), "doctor")).toHaveLength(63);
+  });
+
   it("no recorta un nombre que cabe justo", () => {
     const repo = "r".repeat(57);
 

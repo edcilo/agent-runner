@@ -1,0 +1,113 @@
+import type { InitGithubResult } from "../init/github.js";
+import {
+  accessCheck,
+  cliVersionCheck,
+  fileChecks,
+  githubChecks,
+  runnerLocalChecks,
+  runnerRemoteCheck,
+  secretChecks,
+  templateCheck,
+  tokenTestCheck,
+  type Check,
+  type FileChecksInput,
+  type RemoteRunner,
+  type RunnerLocalInput,
+  type TemplateImage,
+  type TokenTest,
+} from "./checks.js";
+
+/** `doctor owner/repo`: lee cada parte de la configuración y dice qué falta y cómo arreglarlo. No cambia nada, salvo lanzar el diagnóstico. */
+
+export interface RunState {
+  status: string;
+  conclusion: string | null;
+  failedSteps: string[];
+}
+
+export interface DoctorDeps {
+  repo: string;
+  /** Versión del CLI instalado. */
+  version: string;
+  /** `init` en simulación. */
+  github(): Promise<InitGithubResult>;
+  files(): Promise<{ input: FileChecksInput; template: string | undefined }>;
+  secretNames(): Promise<string[]>;
+  /** `access_level` de los workflows del paquete; undefined si no se pudo leer. */
+  accessLevel(): Promise<string | undefined>;
+  /** Workflows reutilizables del paquete en `@v0`, por ruta. */
+  packageWorkflows(): Promise<Record<string, string>>;
+  runnerLocal(): Promise<RunnerLocalInput>;
+  runners(): Promise<RemoteRunner[]>;
+  templates(): Promise<TemplateImage[]>;
+  /** Lanza `agent-diagnose.yml` con la prueba del token. */
+  dispatchDiagnose(): Promise<{ id: number; url: string }>;
+  runStatus(id: number): Promise<RunState>;
+  sleep(ms: number): Promise<void>;
+  now(): number;
+}
+
+export interface DoctorOptions {
+  sandboxTest: boolean;
+  timeoutMs: number;
+  pollMs: number;
+}
+
+const DIAGNOSE = ".github/workflows/agent-diagnose.yml";
+
+export async function runDoctor(deps: DoctorDeps, options: DoctorOptions): Promise<Check[]> {
+  const checks: Check[] = [];
+  /** Un error al leer una sección se informa como fallo de esa sección; doctor sigue con las demás. */
+  const section = async <T>(name: string, read: () => Promise<T>, toChecks: (value: T) => Check[]) => {
+    try {
+      const value = await read();
+      checks.push(...toChecks(value));
+      return value;
+    } catch (error) {
+      checks.push({ section: name, name: "Lectura", status: "fail", detail: (error as Error).message });
+      return undefined;
+    }
+  };
+
+  const github = await section("GitHub", deps.github, githubChecks);
+  if (github?.outcome === "refused") return checks;
+  const files = await section("Archivos", deps.files, ({ input }) => fileChecks(input));
+  await section("Secrets", deps.secretNames, (names) => secretChecks(deps.repo, names));
+  await section("Paquete", deps.accessLevel, (level) => [accessCheck(level)]);
+  await section("Paquete", deps.packageWorkflows, (workflows) => [cliVersionCheck(deps.version, workflows)]);
+  await section("Runner (Mac)", deps.runnerLocal, runnerLocalChecks);
+  await section("Runner (GitHub)", deps.runners, (runners) => [runnerRemoteCheck(runners)]);
+  if (files?.template !== undefined) {
+    await section("Sandbox", deps.templates, (images) => [templateCheck(files.template, images)!]);
+  }
+
+  checks.push(tokenTestCheck(await tokenTest(deps, options, checks, files?.input)));
+  return checks;
+}
+
+async function tokenTest(
+  deps: DoctorDeps,
+  { sandboxTest, timeoutMs, pollMs }: DoctorOptions,
+  checks: readonly Check[],
+  files: FileChecksInput | undefined,
+): Promise<TokenTest> {
+  if (!sandboxTest) return { kind: "skipped", reason: "--skip-sandbox" };
+  if (checks.some((check) => check.status === "fail")) {
+    return { kind: "skipped", reason: "primero corrige los problemas de arriba" };
+  }
+  // El caller viejo no acepta el input de la prueba: GitHub rechazaría el dispatch.
+  if (files?.planned.find((file) => file.path === DIAGNOSE)?.action !== "keep") {
+    return { kind: "skipped", reason: `${DIAGNOSE} no está al día` };
+  }
+
+  const run = await deps.dispatchDiagnose();
+  const deadline = deps.now() + timeoutMs;
+  for (;;) {
+    const state = await deps.runStatus(run.id);
+    if (state.status === "completed") {
+      return { kind: "run", conclusion: state.conclusion ?? "desconocido", url: run.url, failedSteps: state.failedSteps };
+    }
+    if (deps.now() >= deadline) return { kind: "timeout", url: run.url };
+    await deps.sleep(pollMs);
+  }
+}

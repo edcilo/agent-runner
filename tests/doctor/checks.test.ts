@@ -1,0 +1,305 @@
+import { describe, expect, it } from "vitest";
+import {
+  accessCheck,
+  cliVersionCheck,
+  doctorExitCode,
+  fileChecks,
+  formatDoctor,
+  githubChecks,
+  requiredCliVersion,
+  runnerLocalChecks,
+  runnerRemoteCheck,
+  secretChecks,
+  templateCheck,
+  tokenTestCheck,
+  type Check,
+} from "../../src/doctor/checks.js";
+import type { InitGithubResult } from "../../src/init/github.js";
+
+const REPO = "edcilo/web";
+const statuses = (checks: Check[]) => checks.map((check) => [check.name, check.status]);
+
+describe("githubChecks", () => {
+  const done = (steps: Extract<InitGithubResult, { outcome: "done" }>["steps"]): InitGithubResult => ({
+    outcome: "done",
+    repo: REPO,
+    dryRun: true,
+    empty: false,
+    defaultBranch: "main",
+    project: { number: 3, url: "https://github.com/users/edcilo/projects/3", title: "Agent – web" },
+    steps,
+  });
+
+  it("un repo público falla y no sigue", () => {
+    const checks = githubChecks({ outcome: "refused", reason: "public-repo", repo: REPO });
+    expect(statuses(checks)).toEqual([["Repo privado", "fail"]]);
+    expect(checks[0]!.fix).toMatch(/privado/);
+  });
+
+  it("cada paso de init pendiente es un fallo que se arregla con init", () => {
+    const checks = githubChecks(
+      done([
+        { kind: "labels", action: "none", detail: "7 etiquetas al día" },
+        { kind: "project", action: "none", detail: '"Agent – web" ya existe (#3)' },
+        { kind: "link", action: "update", detail: "vincular al repo" },
+        { kind: "columns", action: "none", detail: "6 columnas al día" },
+        { kind: "settings", action: "update", detail: "borrar la rama al mergear y Squash merge permitido" },
+      ]),
+    );
+    expect(statuses(checks)).toEqual([
+      ["Repo privado", "ok"],
+      ["Etiquetas", "ok"],
+      ["Project", "ok"],
+      ["Vínculo", "fail"],
+      ["Columnas", "ok"],
+      ["Ajustes", "fail"],
+    ]);
+    expect(checks[3]!.fix).toBe(`agent-runner init ${REPO}`);
+  });
+});
+
+describe("fileChecks", () => {
+  it("sin agent-runner.yml en la rama por defecto falla", () => {
+    const checks = fileChecks({ repo: REPO, defaultBranch: "main", config: { found: false }, planned: [], initPr: undefined });
+    expect(statuses(checks)).toEqual([["Config", "fail"]]);
+    expect(checks[0]!.fix).toBe(`agent-runner init ${REPO}`);
+  });
+
+  it("un config inválido falla con el error", () => {
+    const checks = fileChecks({
+      repo: REPO,
+      defaultBranch: "main",
+      config: { found: true, error: "pullRequest.base: requerido" },
+      planned: [],
+      initPr: undefined,
+    });
+    expect(checks[0]).toMatchObject({ name: "Config", status: "fail", detail: expect.stringMatching(/pullRequest.base/) });
+  });
+
+  it("archivos faltantes fallan, desactualizados avisan, y el PR de init abierto se menciona", () => {
+    const checks = fileChecks({
+      repo: REPO,
+      defaultBranch: "main",
+      config: { found: true, base: "develop", baseExists: true },
+      planned: [
+        { path: ".github/agent-runner.yml", content: "", action: "keep" },
+        { path: ".github/workflows/agent-run.yml", content: "", action: "create" },
+        { path: ".github/workflows/agent-diagnose.yml", content: "", action: "update" },
+        { path: "MANUAL.md", content: "", action: "keep" },
+      ],
+      initPr: "https://github.com/edcilo/web/pull/4",
+    });
+    expect(statuses(checks)).toEqual([
+      ["Config", "ok"],
+      ["Rama destino", "ok"],
+      ["Archivos del flujo", "fail"],
+    ]);
+    expect(checks[2]!.detail).toMatch(/faltan: .github\/workflows\/agent-run.yml/);
+    expect(checks[2]!.detail).toMatch(/desactualizados: .github\/workflows\/agent-diagnose.yml/);
+    expect(checks[2]!.fix).toMatch(/pull\/4/);
+  });
+
+  it("solo desactualizados es un aviso; todo al día es ok", () => {
+    const base = { repo: REPO, defaultBranch: "main", config: { found: true as const, base: "main", baseExists: true }, initPr: undefined };
+    const outdated = fileChecks({ ...base, planned: [{ path: "MANUAL.md", content: "", action: "update" }] });
+    expect(outdated[2]).toMatchObject({ status: "warn", fix: `agent-runner init ${REPO}` });
+    const fine = fileChecks({ ...base, planned: [{ path: "MANUAL.md", content: "", action: "keep" }] });
+    expect(fine[2]!.status).toBe("ok");
+  });
+
+  it("la rama destino inexistente falla", () => {
+    const checks = fileChecks({
+      repo: REPO,
+      defaultBranch: "main",
+      config: { found: true, base: "develop", baseExists: false },
+      planned: [],
+      initPr: undefined,
+    });
+    expect(checks[1]).toMatchObject({ name: "Rama destino", status: "fail" });
+  });
+});
+
+describe("secretChecks", () => {
+  it("cada secret faltante falla con su comando gh secret set", () => {
+    const checks = secretChecks(REPO, ["AGENT_GH_TOKEN"]);
+    expect(statuses(checks)).toEqual([
+      ["AGENT_GH_TOKEN", "ok"],
+      ["AGENT_SANDBOX_GH_TOKEN", "fail"],
+    ]);
+    expect(checks[1]!.fix).toBe(`gh secret set AGENT_SANDBOX_GH_TOKEN --repo ${REPO}`);
+  });
+});
+
+describe("accessCheck", () => {
+  it("acepta el acceso a nivel usuario", () => {
+    expect(accessCheck("user").status).toBe("ok");
+  });
+
+  it("otro nivel falla con el comando para corregirlo", () => {
+    const check = accessCheck("none");
+    expect(check.status).toBe("fail");
+    expect(check.fix).toMatch(/access_level=user/);
+  });
+
+  it("si no se pudo leer, avisa", () => {
+    expect(accessCheck(undefined).status).toBe("warn");
+  });
+});
+
+describe("cliVersionCheck", () => {
+  const workflows = {
+    "run.yml": 'env:\n      AGENT_RUNNER_REQUIRES: "0.1.1"\n',
+    "diagnose.yml": 'env:\n      AGENT_RUNNER_REQUIRES: "0.2.0"\n',
+  };
+
+  it("toma la mayor versión requerida por los workflows", () => {
+    expect(requiredCliVersion(workflows)).toBe("0.2.0");
+    expect(requiredCliVersion({})).toBeUndefined();
+  });
+
+  it("un CLI más viejo falla con el comando de instalación", () => {
+    const check = cliVersionCheck("0.1.2", workflows);
+    expect(check.status).toBe("fail");
+    expect(check.fix).toMatch(/install\.sh .*\| sh -s -- 0\.2\.0$/);
+  });
+
+  it("un CLI igual o más nuevo está bien", () => {
+    expect(cliVersionCheck("0.2.0", workflows).status).toBe("ok");
+  });
+});
+
+describe("runnerLocalChecks", () => {
+  const dir = "/Users/x/.agent-runner/edcilo/web/runner";
+  const plist = (session: "true" | "false") =>
+    `<plist><dict><key>Label</key><string>x</string><key>SessionCreate</key>\n    <${session}/></dict></plist>`;
+  const good = {
+    repo: REPO,
+    dir,
+    runnerFile: '﻿{"gitHubUrl":"https://github.com/edcilo/web"}',
+    legacy: false,
+    servicePath: "/Users/x/Library/LaunchAgents/actions.runner.edcilo-web.mac-agent.plist",
+    plist: plist("false"),
+    loaded: true,
+    missingBins: [],
+  };
+
+  it("todo bien", () => {
+    expect(statuses(runnerLocalChecks(good))).toEqual([
+      ["Instalación", "ok"],
+      ["Servicio", "ok"],
+      ["SessionCreate", "ok"],
+      ["PATH del runner", "ok"],
+    ]);
+  });
+
+  it("sin runner: falla e indica init; con el runner viejo, indica la migración", () => {
+    const missing = runnerLocalChecks({ ...good, runnerFile: undefined });
+    expect(statuses(missing)).toEqual([["Instalación", "fail"]]);
+    expect(missing[0]!.fix).toMatch(/agent-runner init edcilo\/web/);
+    const legacy = runnerLocalChecks({ ...good, runnerFile: undefined, legacy: true });
+    expect(legacy[0]!.detail).toMatch(/actions-runner/);
+    expect(legacy[0]!.fix).toMatch(/migrate-runner\.sh/);
+  });
+
+  it("un runner registrado en otro repo falla", () => {
+    const checks = runnerLocalChecks({ ...good, runnerFile: '{"gitHubUrl":"https://github.com/edcilo/otro"}' });
+    expect(checks[0]).toMatchObject({ status: "fail", detail: expect.stringMatching(/edcilo\/otro/) });
+  });
+
+  it("sin servicio instalado falla y no sigue con SessionCreate", () => {
+    expect(statuses(runnerLocalChecks({ ...good, servicePath: undefined, plist: undefined }))).toEqual([
+      ["Instalación", "ok"],
+      ["Servicio", "fail"],
+    ]);
+  });
+
+  it("servicio detenido, SessionCreate en true y binarios fuera del PATH fallan", () => {
+    const checks = runnerLocalChecks({ ...good, loaded: false, plist: plist("true"), missingBins: ["sbx", "docker"] });
+    expect(statuses(checks)).toEqual([
+      ["Instalación", "ok"],
+      ["Servicio", "fail"],
+      ["SessionCreate", "fail"],
+      ["PATH del runner", "fail"],
+    ]);
+    expect(checks[1]!.fix).toBe(`cd ${dir} && ./svc.sh start`);
+    expect(checks[2]!.fix).toMatch(/plutil -replace SessionCreate -bool false/);
+    expect(checks[3]!.detail).toMatch(/sbx, docker/);
+  });
+});
+
+describe("runnerRemoteCheck", () => {
+  it("mac-agent online con la etiqueta agent", () => {
+    const check = runnerRemoteCheck([{ name: "mac-agent", status: "online", busy: true, labels: ["self-hosted", "agent"] }]);
+    expect(check).toMatchObject({ status: "ok", detail: expect.stringMatching(/ocupado/) });
+  });
+
+  it("no registrado, offline o sin etiqueta fallan", () => {
+    expect(runnerRemoteCheck([]).status).toBe("fail");
+    expect(runnerRemoteCheck([{ name: "mac-agent", status: "offline", busy: false, labels: ["agent"] }]).status).toBe("fail");
+    expect(runnerRemoteCheck([{ name: "mac-agent", status: "online", busy: false, labels: ["self-hosted"] }]).status).toBe(
+      "fail",
+    );
+  });
+});
+
+describe("templateCheck", () => {
+  const base = { repository: "docker.io/docker/sandbox-templates", tag: "claude-code-docker", created_at: "2026-09-23T18:15:37Z" };
+
+  it("sin plantilla propia no hay nada que comprobar", () => {
+    expect(templateCheck(undefined, [base])).toBeUndefined();
+  });
+
+  it("plantilla no cargada en sbx falla", () => {
+    expect(templateCheck("agent-node:1", [base])!.status).toBe("fail");
+  });
+
+  it("si la base es más nueva que la plantilla, avisa que hay que reconstruirla", () => {
+    const old = { repository: "agent-node", tag: "1", created_at: "2026-09-01T00:00:00Z" };
+    expect(templateCheck("agent-node:1", [base, old])!.status).toBe("warn");
+    const fresh = { ...old, created_at: "2026-10-01T00:00:00Z" };
+    expect(templateCheck("agent-node:1", [base, fresh])!.status).toBe("ok");
+  });
+
+  it("encuentra la plantilla también con el prefijo docker.io/library", () => {
+    const image = { repository: "docker.io/library/agent-node", tag: "1", created_at: "2026-10-01T00:00:00Z" };
+    expect(templateCheck("agent-node:1", [base, image])!.status).toBe("ok");
+  });
+});
+
+describe("tokenTestCheck", () => {
+  it("omitida", () => {
+    expect(tokenTestCheck({ kind: "skipped", reason: "--skip-sandbox" })).toMatchObject({ status: "skip" });
+  });
+
+  it("run exitoso o fallido, con los pasos que fallaron", () => {
+    const url = "https://github.com/edcilo/web/actions/runs/1";
+    expect(tokenTestCheck({ kind: "run", conclusion: "success", url, failedSteps: [] }).status).toBe("ok");
+    const failed = tokenTestCheck({ kind: "run", conclusion: "failure", url, failedSteps: ["Token del agente"] });
+    expect(failed).toMatchObject({ status: "fail", detail: expect.stringMatching(/Token del agente/) });
+    expect(failed.fix).toContain(url);
+  });
+
+  it("si el run no terminó a tiempo, avisa", () => {
+    expect(tokenTestCheck({ kind: "timeout", url: "u" }).status).toBe("warn");
+  });
+});
+
+describe("formatDoctor y doctorExitCode", () => {
+  const checks: Check[] = [
+    { section: "GitHub", name: "Repo privado", status: "ok", detail: "privado" },
+    { section: "Runner", name: "Servicio", status: "fail", detail: "detenido", fix: "./svc.sh start" },
+    { section: "Runner", name: "PATH", status: "warn", detail: "x" },
+  ];
+
+  it("agrupa por sección y muestra cómo arreglar", () => {
+    const text = formatDoctor(REPO, checks);
+    expect(text).toContain("GitHub\n  ✓ Repo privado: privado");
+    expect(text).toContain("  ✗ Servicio: detenido\n      → ./svc.sh start");
+    expect(text).toMatch(/1 problema/);
+  });
+
+  it("sale con 1 si algo falla; los avisos no cuentan", () => {
+    expect(doctorExitCode(checks)).toBe(1);
+    expect(doctorExitCode(checks.filter((check) => check.status !== "fail"))).toBe(0);
+  });
+});

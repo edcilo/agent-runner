@@ -1,12 +1,22 @@
 name: Agent diagnose
 
-# Diagnóstico de solo lectura del entorno del runner (workflow reutilizable de agent-runner, @v0).
-# Se lanza a mano: gh workflow run agent-diagnose.yml
+# Diagnóstico del entorno del runner (workflow reutilizable de agent-runner, @v0). Se lanza a mano
+# (gh workflow run agent-diagnose.yml) o con `agent-runner doctor`, que activa check_token.
 on:
   workflow_dispatch:
+    inputs:
+      check_token:
+        description: "Probar el token del agente en un sandbox temporal"
+        type: boolean
+        default: false
 
 permissions: {}
 
 jobs:
   diagnose:
     uses: edcilo/agent-runner/.github/workflows/diagnose.yml@v0
+    with:
+      check_token: ${{ inputs.check_token == true }}
+    secrets:
+      AGENT_GH_TOKEN: ${{ secrets.AGENT_GH_TOKEN }}
+      AGENT_SANDBOX_GH_TOKEN: ${{ secrets.AGENT_SANDBOX_GH_TOKEN }}

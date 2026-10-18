@@ -1,5 +1,5 @@
 import { Octokit } from "octokit";
-import { readdir } from "node:fs/promises";
+import { access, constants, readdir } from "node:fs/promises";
 import { createInterface } from "node:readline/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -18,21 +18,23 @@ import { cleanupClosedTask, type CloseResult } from "./orchestrator/close.js";
 import { closeMergedTask, type MergedResult } from "./orchestrator/merged.js";
 import { createMaintenanceGateway } from "./github/maintenance-gateway.js";
 import { createRepoFiles, createRepoVisibility } from "./github/repo-files.js";
-import { createInitGithubGateway, formatInitGithub, initGithub, projectTitle } from "./init/github.js";
+import { createInitGithubGateway, formatInitGithub, initGithub, projectTitle, type InitGithubResult } from "./init/github.js";
 import {
   FLOW_FILES,
+  INIT_BRANCH,
   createInitFilesGateway,
   detectStack,
   formatInitFiles,
   initFiles,
+  planFiles,
   resolveAnswers,
   type Ask,
   type InitAnswers,
 } from "./init/files.js";
-import { REPO_CONFIG_PATH, parseRepoConfig } from "./config/repo-config.js";
+import { REPO_CONFIG_PATH, parseRepoConfig, type RepoConfig, type RepoFiles } from "./config/repo-config.js";
 import { formatInitRunner, initRunner, parseRunnerRelease, readPlistTemplate } from "./init/runner.js";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
+import { basename, dirname } from "node:path";
 import { readTokenExpiration } from "./github/token-expiry.js";
 import { collectStatus, formatStatus, type StatusReport } from "./orchestrator/status.js";
 import { readRecentRuns } from "./sandbox/run-log.js";
@@ -52,7 +54,11 @@ import { createMirrorDeps, syncMirror } from "./sandbox/mirror.js";
 import { createRunLog } from "./sandbox/run-log.js";
 import { createSbxClient } from "./sandbox/sbx.js";
 import { createLockfLocker, createSlots, waitForSlot } from "./sandbox/slots.js";
-import { createCommandRunner } from "./system/command.js";
+import { createCommandRunner, runChecked } from "./system/command.js";
+import { doctorExitCode, formatDoctor, type TemplateImage } from "./doctor/checks.js";
+import { runDoctor, type DoctorDeps } from "./doctor/doctor.js";
+import { checkAgentToken, formatTokenCheck } from "./doctor/token-check.js";
+import { PACKAGE_REPO, VERSION } from "./version.js";
 
 export type SimulatedOutcome = "success" | "failure";
 
@@ -298,6 +304,32 @@ export async function showCommand({ issue }: { issue: number }): Promise<string>
   return renderShow(task, config.allowlist);
 }
 
+/** Archivos del flujo y nombres de la raíz en la rama por defecto (nada si el repo está vacío). */
+async function readFlowState(
+  octokit: Octokit,
+  repo: { owner: string; repo: string },
+  files: RepoFiles,
+  branch: string | undefined,
+) {
+  const read = async (path: string) => (branch ? files.read(path, branch) : undefined);
+  const existing: Record<string, string | undefined> = {};
+  for (const path of [REPO_CONFIG_PATH, ...FLOW_FILES, "CLAUDE.md"]) existing[path] = await read(path);
+  const rootNames = branch
+    ? await octokit.rest.repos
+        .getContent({ ...repo, path: "", ref: branch })
+        .then(({ data }) => (Array.isArray(data) ? data.map((entry) => entry.name) : []))
+    : [];
+  return { existing, rootNames, read };
+}
+
+const answersFromConfig = (current: RepoConfig): InitAnswers => ({
+  allowlist: current.allowlist,
+  base: current.pullRequest.base,
+  protectedBranches: current.protectedBranches,
+  model: current.agent.model,
+  ...current.sandbox,
+});
+
 export interface InitCommandOptions {
   repo: string;
   dryRun: boolean;
@@ -317,30 +349,14 @@ export async function initCommand({ repo, dryRun, yes, answers: flags }: InitCom
   const github = await initGithub(createInitGithubGateway(octokit, mac.github, files), repo, { dryRun });
   if (github.outcome === "refused") return { text: formatInitGithub(github), refused: true };
 
-  // Estado actual de los archivos del flujo en la rama por defecto (nada si el repo está vacío).
   const branch = github.defaultBranch;
-  const read = async (path: string) => (branch && !github.empty ? files.read(path, branch) : undefined);
-  const existing: Record<string, string | undefined> = {};
-  for (const path of [REPO_CONFIG_PATH, ...FLOW_FILES, "CLAUDE.md"]) existing[path] = await read(path);
-  const rootNames =
-    branch && !github.empty
-      ? await octokit.rest.repos
-          .getContent({ owner: mac.github.owner, repo: mac.github.repo, path: "", ref: branch })
-          .then(({ data }) => (Array.isArray(data) ? data.map((entry) => entry.name) : []))
-      : [];
+  const { existing, rootNames, read } = await readFlowState(octokit, mac.github, files, github.empty ? undefined : branch);
 
   // Con un agent-runner.yml existente se conservan sus valores y no se pregunta nada.
   let answers: InitAnswers;
   const config = existing[REPO_CONFIG_PATH];
   if (config !== undefined) {
-    const current = parseRepoConfig(config, ` (rama ${branch})`);
-    answers = {
-      allowlist: current.allowlist,
-      base: current.pullRequest.base,
-      protectedBranches: current.protectedBranches,
-      model: current.agent.model,
-      ...current.sandbox,
-    };
+    answers = answersFromConfig(parseRepoConfig(config, ` (rama ${branch})`));
   } else {
     const stack = await detectStack({ names: rootNames, read });
     for (const note of stack.notes) console.error(`[agent-runner] ${note}`);
@@ -460,4 +476,181 @@ export async function sandboxLsCommand(env: Record<string, string | undefined> =
 async function subdirs(dir: string): Promise<string[]> {
   const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
   return entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name);
+}
+
+const DOCTOR_TIMEOUT_MS = 15 * 60_000;
+const DOCTOR_POLL_MS = 10_000;
+/** Herramientas que el runner debe encontrar con el PATH de `.path`. */
+const RUNNER_BINS = ["node", "agent-runner", "gh", "git", "docker", "sbx"];
+
+/** `doctor owner/name`: solo lectura, salvo el diagnóstico con la prueba del token del agente. */
+export async function doctorCommand({ repo, sandboxTest }: { repo: string; sandboxTest: boolean }) {
+  const mac = loadMacConfig({ ...process.env, AGENT_REPO: repo });
+  const octokit = new Octokit({ auth: mac.github.token });
+  const ref = mac.github;
+  const files = createRepoFiles(octokit, ref);
+  const runner = createCommandRunner();
+  const home = process.env.AGENT_HOME ?? join(homedir(), ".agent-runner");
+  const runnerDir = join(home, ref.owner, ref.repo, "runner");
+  const readText = (path: string) => readFile(path, "utf8").catch(() => undefined);
+
+  let github: Promise<InitGithubResult> | undefined;
+  const readGithub = () => (github ??= initGithub(createInitGithubGateway(octokit, ref, files), repo, { dryRun: true }));
+  const defaultBranch = async () => {
+    const result = await readGithub();
+    return result.outcome === "done" && !result.empty ? result.defaultBranch : undefined;
+  };
+
+  const deps: DoctorDeps = {
+    repo,
+    version: VERSION,
+    github: readGithub,
+    async files() {
+      const result = await readGithub();
+      const branch = await defaultBranch();
+      const { existing, rootNames } = await readFlowState(octokit, ref, files, branch);
+      const { data: pulls } = await octokit.rest.pulls.list({ ...ref, state: "open", head: `${ref.owner}:${INIT_BRANCH}` });
+      const base = { repo, defaultBranch: branch, initPr: pulls[0]?.html_url, planned: [] };
+      const text = existing[REPO_CONFIG_PATH];
+      if (text === undefined) return { input: { ...base, config: { found: false as const } }, template: undefined };
+      let config: RepoConfig;
+      try {
+        config = parseRepoConfig(text, ` (rama ${branch})`);
+      } catch (error) {
+        return { input: { ...base, config: { found: true as const, error: (error as Error).message } }, template: undefined };
+      }
+      const target = config.pullRequest.base;
+      const baseExists = target === branch || (await createBranchFinder(octokit, ref).find(target)) !== undefined;
+      const project = result.outcome === "done" ? result.project : undefined;
+      const planned = planFiles({
+        repo,
+        project: project ?? { number: config.project, url: "", title: projectTitle(repo) },
+        answers: answersFromConfig(config),
+        existing,
+        hasAgentsMd: rootNames.includes("AGENTS.md"),
+      });
+      return {
+        input: { ...base, planned, config: { found: true as const, base: target, baseExists } },
+        template: config.sandbox.template,
+      };
+    },
+    async secretNames() {
+      const { data } = await octokit.rest.actions.listRepoSecrets(ref);
+      return data.secrets.map((secret) => secret.name);
+    },
+    async accessLevel() {
+      const [owner, name] = PACKAGE_REPO.split("/") as [string, string];
+      return octokit
+        .request("GET /repos/{owner}/{repo}/actions/permissions/access", { owner, repo: name })
+        .then(({ data }) => (data as { access_level?: string }).access_level)
+        .catch(() => undefined);
+    },
+    async packageWorkflows() {
+      const [owner, name] = PACKAGE_REPO.split("/") as [string, string];
+      const { data } = await octokit.rest.repos.getContent({ owner, repo: name, path: ".github/workflows", ref: "v0" });
+      const workflows: Record<string, string> = {};
+      for (const entry of Array.isArray(data) ? data : []) {
+        if (!entry.name.endsWith(".yml")) continue;
+        const { data: file } = await octokit.rest.repos.getContent({ owner, repo: name, path: entry.path, ref: "v0" });
+        if ("content" in file) workflows[entry.path] = Buffer.from(file.content, "base64").toString("utf8");
+      }
+      return workflows;
+    },
+    async runnerLocal() {
+      const legacyText = await readText(join(homedir(), "actions-runner", ".runner"));
+      const servicePath = (await readText(join(runnerDir, ".service")))?.trim() || undefined;
+      const plist = servicePath ? await readText(servicePath) : undefined;
+      const loaded = servicePath
+        ? (await runner.run("launchctl", ["list", basename(servicePath, ".plist")], { timeoutMs: 10_000 })).exitCode === 0
+        : false;
+      const pathEntries = ((await readText(join(runnerDir, ".path"))) ?? "").trim().split(":").filter(Boolean);
+      const missingBins: string[] = [];
+      for (const bin of RUNNER_BINS) {
+        const found = await Promise.any(pathEntries.map((dir) => access(join(dir, bin), constants.X_OK))).then(
+          () => true,
+          () => false,
+        );
+        if (!found) missingBins.push(bin);
+      }
+      return {
+        repo,
+        dir: runnerDir,
+        runnerFile: await readText(join(runnerDir, ".runner")),
+        legacy: legacyText?.includes(`"https://github.com/${repo}"`) ?? false,
+        servicePath,
+        plist,
+        loaded,
+        missingBins,
+      };
+    },
+    async runners() {
+      const { data } = await octokit.rest.actions.listSelfHostedRunnersForRepo(ref);
+      return data.runners.map((r) => ({ name: r.name, status: r.status, busy: r.busy, labels: r.labels.map((l) => l.name) }));
+    },
+    async templates() {
+      const { stdout } = await runChecked(runner, "sbx", ["template", "ls", "--json"], { timeoutMs: 30_000 });
+      return (JSON.parse(stdout) as { images?: TemplateImage[] }).images ?? [];
+    },
+    async dispatchDiagnose() {
+      const { data } = await octokit.request("POST /repos/{owner}/{repo}/actions/workflows/{workflow_id}/dispatches", {
+        ...ref,
+        workflow_id: "agent-diagnose.yml",
+        ref: (await defaultBranch()) ?? "main",
+        inputs: { check_token: true },
+        return_run_details: true,
+      });
+      const run = data as unknown as { workflow_run_id: number; html_url: string };
+      return { id: run.workflow_run_id, url: run.html_url };
+    },
+    async runStatus(id) {
+      const { data: run } = await octokit.rest.actions.getWorkflowRun({ ...ref, run_id: id });
+      if (run.status !== "completed") return { status: run.status ?? "queued", conclusion: null, failedSteps: [] };
+      const { data } = await octokit.rest.actions.listJobsForWorkflowRun({ ...ref, run_id: id });
+      const failedSteps = data.jobs.flatMap((job) =>
+        (job.steps ?? []).filter((step) => step.conclusion === "failure").map((step) => step.name),
+      );
+      return { status: run.status, conclusion: run.conclusion, failedSteps };
+    },
+    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    now: () => Date.now(),
+  };
+
+  const checks = await runDoctor(deps, { sandboxTest, timeoutMs: DOCTOR_TIMEOUT_MS, pollMs: DOCTOR_POLL_MS });
+  return { text: formatDoctor(repo, checks), exitCode: doctorExitCode(checks) };
+}
+
+/** Rama inexistente para el push en seco de la prueba del token. */
+const TOKEN_CHECK_BRANCH = "agent/doctor-check";
+
+/**
+ * `sandbox check-token`: la parte de doctor que necesita el secret del agente; la ejecuta
+ * agent-diagnose.yml en el runner (AGENT_REPO, GH_TOKEN y AGENT_SANDBOX_GH_TOKEN por el entorno).
+ */
+export async function checkTokenCommand(): Promise<{ text: string; ok: boolean }> {
+  const config = await loadConfig();
+  const token = requireSandboxToken(config);
+  const { owner, repo } = config.github;
+  const runner = createCommandRunner();
+  const result = await checkAgentToken(
+    {
+      syncMirror: () =>
+        syncMirror(createMirrorDeps(runner), {
+          path: config.agent.mirrorDir,
+          owner,
+          repo,
+          token: config.github.token,
+          branch: config.agent.baseBranch,
+        }),
+      sbx: createSbxClient(runner),
+      expiresAt: () => readTokenExpiration(new Octokit({ auth: token })),
+      now: () => Date.now(),
+    },
+    {
+      sandboxName: repoSandboxName(owner, repo, "doctor"),
+      token,
+      branch: TOKEN_CHECK_BRANCH,
+      template: config.sandbox.template,
+    },
+  );
+  return { text: formatTokenCheck(result), ok: result.ok };
 }

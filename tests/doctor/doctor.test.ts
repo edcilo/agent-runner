@@ -1,0 +1,150 @@
+import { describe, expect, it } from "vitest";
+import { runDoctor, type DoctorDeps } from "../../src/doctor/doctor.js";
+import type { InitGithubResult } from "../../src/init/github.js";
+
+const REPO = "edcilo/web";
+const github: InitGithubResult = {
+  outcome: "done",
+  repo: REPO,
+  dryRun: true,
+  empty: false,
+  defaultBranch: "main",
+  project: { number: 3, url: "u", title: "Agent – web" },
+  steps: [{ kind: "labels", action: "none", detail: "7 etiquetas al día" }],
+};
+
+function fakeDeps(overrides: Partial<DoctorDeps> = {}) {
+  const calls: string[] = [];
+  let polls = 0;
+  const deps: DoctorDeps = {
+    repo: REPO,
+    version: "0.2.0",
+    github: async () => github,
+    files: async () => ({
+      input: {
+        repo: REPO,
+        defaultBranch: "main",
+        config: { found: true, base: "main", baseExists: true },
+        planned: [{ path: ".github/workflows/agent-diagnose.yml", content: "", action: "keep" }],
+        initPr: undefined,
+      },
+      template: undefined,
+    }),
+    secretNames: async () => ["AGENT_GH_TOKEN", "AGENT_SANDBOX_GH_TOKEN"],
+    accessLevel: async () => "user",
+    packageWorkflows: async () => ({ "run.yml": 'AGENT_RUNNER_REQUIRES: "0.2.0"' }),
+    runnerLocal: async () => ({
+      repo: REPO,
+      dir: "/r",
+      runnerFile: '{"gitHubUrl":"https://github.com/edcilo/web"}',
+      legacy: false,
+      servicePath: "/p.plist",
+      plist: "<key>SessionCreate</key><false/>",
+      loaded: true,
+      missingBins: [],
+    }),
+    runners: async () => [{ name: "mac-agent", status: "online", busy: false, labels: ["agent"] }],
+    templates: async () => [],
+    dispatchDiagnose: async () => {
+      calls.push("dispatch");
+      return { id: 7, url: "https://github.com/edcilo/web/actions/runs/7" };
+    },
+    runStatus: async () => {
+      polls++;
+      return polls < 3
+        ? { status: "in_progress", conclusion: null, failedSteps: [] }
+        : { status: "completed", conclusion: "success", failedSteps: [] };
+    },
+    sleep: async () => undefined,
+    now: () => polls * 1000,
+    ...overrides,
+  };
+  return { deps, calls };
+}
+
+const options = { sandboxTest: true, timeoutMs: 60_000, pollMs: 1000 };
+
+describe("runDoctor", () => {
+  it("con todo bien, lanza la prueba del token y espera a que termine", async () => {
+    const { deps, calls } = fakeDeps();
+    const checks = await runDoctor(deps, options);
+    expect(checks.filter((check) => check.status !== "ok")).toEqual([]);
+    expect(calls).toEqual(["dispatch"]);
+    expect(checks.at(-1)).toMatchObject({ name: "Token del agente", status: "ok" });
+  });
+
+  it("un repo público corta el resto", async () => {
+    const { deps, calls } = fakeDeps({ github: async () => ({ outcome: "refused", reason: "public-repo", repo: REPO }) });
+    const checks = await runDoctor(deps, options);
+    expect(checks.map((check) => check.name)).toEqual(["Repo privado"]);
+    expect(calls).toEqual([]);
+  });
+
+  it("un error al leer una sección es un fallo de esa sección y sigue con las demás", async () => {
+    const { deps } = fakeDeps({ runners: () => Promise.reject(new Error("HTTP 500")) });
+    const checks = await runDoctor(deps, options);
+    expect(checks.find((check) => check.section === "Runner (GitHub)")).toMatchObject({
+      status: "fail",
+      detail: expect.stringMatching(/HTTP 500/),
+    });
+    expect(checks.at(-1)).toMatchObject({ name: "Token del agente", status: "skip" });
+  });
+
+  it("con --skip-sandbox no lanza la prueba", async () => {
+    const { deps, calls } = fakeDeps();
+    const checks = await runDoctor(deps, { ...options, sandboxTest: false });
+    expect(calls).toEqual([]);
+    expect(checks.at(-1)).toMatchObject({ status: "skip", detail: expect.stringMatching(/--skip-sandbox/) });
+  });
+
+  it("no lanza la prueba si agent-diagnose.yml está desactualizado", async () => {
+    const { deps, calls } = fakeDeps({
+      files: async () => ({
+        input: {
+          repo: REPO,
+          defaultBranch: "main",
+          config: { found: true, base: "main", baseExists: true },
+          planned: [{ path: ".github/workflows/agent-diagnose.yml", content: "", action: "update" }],
+          initPr: undefined,
+        },
+        template: undefined,
+      }),
+    });
+    const checks = await runDoctor(deps, options);
+    expect(calls).toEqual([]);
+    expect(checks.at(-1)).toMatchObject({ status: "skip", detail: expect.stringMatching(/agent-diagnose.yml/) });
+  });
+
+  it("comprueba la plantilla propia si el config la declara", async () => {
+    const { deps } = fakeDeps({
+      files: async () => ({
+        input: {
+          repo: REPO,
+          defaultBranch: "main",
+          config: { found: true, base: "main", baseExists: true },
+          planned: [],
+          initPr: undefined,
+        },
+        template: "agent-node:1",
+      }),
+    });
+    const checks = await runDoctor(deps, { ...options, sandboxTest: false });
+    expect(checks.find((check) => check.name === "Plantilla agent-node:1")).toMatchObject({ status: "fail" });
+  });
+
+  it("si el run no termina a tiempo, avisa con su URL", async () => {
+    const { deps } = fakeDeps({ runStatus: async () => ({ status: "queued", conclusion: null, failedSteps: [] }) });
+    let time = 0;
+    deps.now = () => (time += 10_000);
+    const checks = await runDoctor(deps, options);
+    expect(checks.at(-1)).toMatchObject({ status: "warn", fix: expect.stringContaining("/runs/7") });
+  });
+
+  it("un run fallido lista los pasos que fallaron", async () => {
+    const { deps } = fakeDeps({
+      runStatus: async () => ({ status: "completed", conclusion: "failure", failedSteps: ["Token del agente en un sandbox"] }),
+    });
+    const checks = await runDoctor(deps, options);
+    expect(checks.at(-1)).toMatchObject({ status: "fail", detail: expect.stringMatching(/Token del agente en un sandbox/) });
+  });
+});

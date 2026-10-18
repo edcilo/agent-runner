@@ -128,6 +128,20 @@ No se usa `npm i -g git+ssh://…#vX.Y.Z`: en una instalación global, npm prepa
 agent-runner init <owner/name> [--dry-run] [--yes] [--allowlist a,b] [--base <rama>] [--protected a,b]
                   [--model <id>] [--setup <cmd>] [--verify <cmd>] [--image <imagen>]
 
+# Comprueba que un repo esté listo y dice qué falta y cómo arreglarlo (código 1 si algo falla). Mismo GH_TOKEN
+# que init. Revisa: lo de init (en simulación), el config, la rama destino y que los archivos del flujo estén
+# al día, los secrets, el acceso a los workflows de agent-runner y la versión que piden (@v0), el runner en la
+# Mac (instalación, servicio cargado, SessionCreate=false y herramientas en su .path), el runner en GitHub
+# (online, etiqueta agent) y la plantilla propia de sbx si se usa. Al final lanza agent-diagnose.yml con
+# check_token (prueba el token del agente en un sandbox temporal del runner) y espera el resultado; no se
+# lanza si hay problemas antes. --skip-sandbox la omite.
+agent-runner doctor <owner/name> [--skip-sandbox]
+
+# La prueba del token que lanza doctor (la ejecuta agent-diagnose.yml): sandbox temporal doctor-<repo> con el
+# token del agente por el proxy de sbx, gh auth status, git ls-remote y git push --dry-run; luego lo borra.
+# Necesita AGENT_REPO, GH_TOKEN y AGENT_SANDBOX_GH_TOKEN.
+agent-runner sandbox check-token
+
 # Solo lectura: resumen de la tarea y el TASK.md que recibiría el agente
 agent-runner show --issue <n>
 
@@ -297,7 +311,7 @@ Los workflows viven en este repo como **reutilizables** (`on: workflow_call`, en
 | `merged.yml` | `agent-merged.yml` (`pull_request: closed`, PR mergeado desde `agent/issue-*` del mismo repo) | `merged`: cierra el issue en cualquier rama destino. Usa `pull_request`, así que en un repo público un PR desde un fork lo dispararía en la Mac: solo repos privados |
 | `close.yml` | `agent-close.yml` (`issues: closed`, con alguna etiqueta `agent:*`) | `close` |
 | `maintenance.yml` | `agent-maintenance.yml` (cron cada hora, minuto 23, y a mano: `gh workflow run agent-maintenance.yml`, por defecto en `dry_run`; `-f dry_run=false` para aplicar) | `maintain`, y `status` en el resumen del run. Corre en el runner del repo, que ejecuta un job a la vez: mientras corre, ningún agente de ese repo está trabajando. GitHub puede tardar horas en activar el cron de un workflow nuevo |
-| `diagnose.yml` | `agent-diagnose.yml` (a mano: `gh workflow run agent-diagnose.yml`) | Entorno del runner, `sbx` y llavero (solo lectura) |
+| `diagnose.yml` | `agent-diagnose.yml` (a mano: `gh workflow run agent-diagnose.yml`, o `doctor`) | Entorno del runner, `sbx` y llavero (solo lectura); con `check_token`, la prueba del token del agente en un sandbox temporal |
 
 Ejemplo de `agent-run.yml` en un repo:
 
@@ -321,7 +335,7 @@ jobs:
       AGENT_SANDBOX_GH_TOKEN: ${{ secrets.AGENT_SANDBOX_GH_TOKEN }}
 ```
 
-- **Secrets explícitos**, no `secrets: inherit`: cada reutilizable recibe solo los tokens que usa (`diagnose.yml`, ninguno).
+- **Secrets explícitos**, no `secrets: inherit`: cada reutilizable recibe solo los tokens que usa (`diagnose.yml`, los dos y solo para `check_token`).
 - **Acceso:** como este repo es privado, sus workflows solo se pueden llamar con el acceso a nivel usuario activado (*Settings → Actions → General → Access*, o `gh api -X PUT repos/edcilo/agent-runner/actions/permissions/access -f access_level=user`). Sin él, GitHub rechaza el evento sin crear un run y la tarea "no hace nada".
 - **Versión mínima del CLI:** cada job declara `AGENT_RUNNER_REQUIRES` y llama a `agent-runner --requires "$AGENT_RUNNER_REQUIRES" …`. Si un cambio de los workflows necesita un CLI nuevo, sube ese valor en la misma versión. `tests/workflows.test.ts` comprueba que todas las llamadas lo pasen y que la versión no sea posterior a la de `package.json`.
 

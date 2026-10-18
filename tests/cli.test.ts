@@ -18,6 +18,8 @@ function setup(handlers: Partial<CliHandlers> = {}) {
     sandboxLs: vi.fn().mockResolvedValue("SANDBOX  ESTADO\nagent-x  stopped"),
     merged: vi.fn().mockResolvedValue({ outcome: "closed", issue: 12, base: "develop" }),
     init: vi.fn().mockResolvedValue({ text: "init edcilo/web", refused: false }),
+    doctor: vi.fn().mockResolvedValue({ text: "doctor edcilo/web\nTodo listo.", exitCode: 0 }),
+    checkToken: vi.fn().mockResolvedValue({ text: "✓ gh en el sandbox: autenticado", ok: true }),
     ...handlers,
   };
   const program = createProgram({
@@ -238,6 +240,47 @@ describe("agent-runner init", () => {
 
     await expect(parse("init", "web")).rejects.toThrow(/owner\/name/);
     expect(handlers.init).not.toHaveBeenCalled();
+  });
+});
+
+describe("agent-runner doctor", () => {
+  it("lanza la prueba del sandbox por defecto e imprime el reporte", async () => {
+    const { parse, handlers, output, exitCodes } = setup();
+
+    await parse("doctor", "edcilo/web");
+
+    expect(handlers.doctor).toHaveBeenCalledWith({ repo: "edcilo/web", sandboxTest: true });
+    expect(output.join("\n")).toContain("Todo listo.");
+    expect(exitCodes).toEqual([0]);
+  });
+
+  it("--skip-sandbox omite la prueba; un problema sale con 1", async () => {
+    const { parse, handlers, exitCodes } = setup({ doctor: vi.fn().mockResolvedValue({ text: "1 problema.", exitCode: 1 }) });
+
+    await parse("doctor", "edcilo/web", "--skip-sandbox");
+
+    expect(handlers.doctor).toHaveBeenCalledWith({ repo: "edcilo/web", sandboxTest: false });
+    expect(exitCodes).toEqual([1]);
+  });
+
+  it("rechaza un repo sin el formato owner/name", async () => {
+    const { parse, handlers } = setup();
+
+    await expect(parse("doctor", "web")).rejects.toThrow(/owner\/name/);
+    expect(handlers.doctor).not.toHaveBeenCalled();
+  });
+});
+
+describe("agent-runner sandbox check-token", () => {
+  it("imprime cada paso y sale con 1 si alguno falla", async () => {
+    const { parse, output, exitCodes } = setup({
+      checkToken: vi.fn().mockResolvedValue({ text: "✗ Escritura (git push --dry-run): 403", ok: false }),
+    });
+
+    await parse("sandbox", "check-token");
+
+    expect(output.join("\n")).toContain("403");
+    expect(exitCodes).toEqual([1]);
   });
 });
 
