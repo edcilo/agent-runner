@@ -111,6 +111,12 @@ No se usa `npm i -g git+ssh://…#vX.Y.Z`: en una instalación global, npm prepa
 ### Comandos
 
 ```bash
+# Prepara un repo privado en GitHub (idempotente; solo necesita GH_TOKEN): etiquetas agent:* y model:*,
+# Project "Agent – <repo>" vinculado con las columnas de Status, borrar la rama al mergear y Squash merge.
+# Si .github/agent-runner.yml ya tiene `project: N`, usa ese Project. Rechaza repos públicos (código 1).
+# --dry-run solo muestra qué haría
+agent-runner init <owner/name> [--dry-run]
+
 # Solo lectura: resumen de la tarea y el TASK.md que recibiría el agente
 agent-runner show --issue <n>
 
@@ -152,7 +158,7 @@ Los mensajes de progreso van a stderr (`[agent-runner] …`) y el resultado (JSO
 | Código de salida | Cuándo |
 |---|---|
 | `0` | Terminó bien (`succeeded`) o no había nada que hacer (`skipped`) |
-| `1` | La tarea falló (`failed`) o está incompleta (`invalid`) |
+| `1` | La tarea falló (`failed`), está incompleta (`invalid`) o el repo es público (`run`, `init`) |
 | `2` | Error de configuración, de uso o inesperado |
 
 ### Configuración del repositorio (`.github/agent-runner.yml`)

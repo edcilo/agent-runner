@@ -17,6 +17,7 @@ function setup(handlers: Partial<CliHandlers> = {}) {
     sandboxReset: vi.fn().mockResolvedValue({ sandbox: "agent-x", removed: true }),
     sandboxLs: vi.fn().mockResolvedValue("SANDBOX  ESTADO\nagent-x  stopped"),
     merged: vi.fn().mockResolvedValue({ outcome: "closed", issue: 12, base: "develop" }),
+    init: vi.fn().mockResolvedValue({ text: "init edcilo/web", refused: false }),
     ...handlers,
   };
   const program = createProgram({
@@ -189,6 +190,41 @@ describe("agent-runner merged", () => {
     const { parse } = setup();
 
     await expect(parse("merged", "--pr", "x")).rejects.toThrow(/entero positivo/);
+  });
+});
+
+describe("agent-runner init", () => {
+  it("pasa el repo y --dry-run al handler e imprime el resumen", async () => {
+    const { parse, handlers, output, exitCodes } = setup();
+
+    await parse("init", "edcilo/web", "--dry-run");
+
+    expect(handlers.init).toHaveBeenCalledWith({ repo: "edcilo/web", dryRun: true });
+    expect(output).toContain("init edcilo/web");
+    expect(exitCodes).toEqual([0]);
+  });
+
+  it("sin --dry-run aplica los cambios", async () => {
+    const { parse, handlers } = setup();
+
+    await parse("init", "edcilo/web");
+
+    expect(handlers.init).toHaveBeenCalledWith({ repo: "edcilo/web", dryRun: false });
+  });
+
+  it("un repo rechazado (público) sale con 1", async () => {
+    const { parse, exitCodes } = setup({ init: vi.fn().mockResolvedValue({ text: "es público", refused: true }) });
+
+    await parse("init", "edcilo/web");
+
+    expect(exitCodes).toEqual([1]);
+  });
+
+  it("rechaza un repo sin el formato owner/name", async () => {
+    const { parse, handlers } = setup();
+
+    await expect(parse("init", "web")).rejects.toThrow(/owner\/name/);
+    expect(handlers.init).not.toHaveBeenCalled();
   });
 });
 

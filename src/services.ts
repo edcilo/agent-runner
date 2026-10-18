@@ -17,6 +17,7 @@ import { cleanupClosedTask, type CloseResult } from "./orchestrator/close.js";
 import { closeMergedTask, type MergedResult } from "./orchestrator/merged.js";
 import { createMaintenanceGateway } from "./github/maintenance-gateway.js";
 import { createRepoFiles, createRepoVisibility } from "./github/repo-files.js";
+import { createInitGithubGateway, formatInitGithub, initGithub } from "./init/github.js";
 import { readTokenExpiration } from "./github/token-expiry.js";
 import { collectStatus, formatStatus, type StatusReport } from "./orchestrator/status.js";
 import { readRecentRuns } from "./sandbox/run-log.js";
@@ -280,6 +281,15 @@ export async function showCommand({ issue }: { issue: number }): Promise<string>
   const octokit = new Octokit({ auth: config.github.token });
   const task = await fetchTask(createIssueGateway(octokit, config.github), issue);
   return renderShow(task, config.allowlist);
+}
+
+/** `init owner/name`: lado de GitHub (etiquetas, Project, ajustes). Solo necesita GH_TOKEN. */
+export async function initCommand({ repo, dryRun }: { repo: string; dryRun: boolean }) {
+  const mac = loadMacConfig({ ...process.env, AGENT_REPO: repo });
+  const octokit = new Octokit({ auth: mac.github.token });
+  const gateway = createInitGithubGateway(octokit, mac.github, createRepoFiles(octokit, mac.github));
+  const result = await initGithub(gateway, repo, { dryRun });
+  return { text: formatInitGithub(result), refused: result.outcome === "refused" };
 }
 
 /** `sandbox reset`: con `repo`, actúa sobre ese repositorio en lugar de AGENT_REPO. */

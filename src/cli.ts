@@ -12,6 +12,7 @@ import type { StatusReport } from "./orchestrator/status.js";
 import type { RunResult } from "./orchestrator/run.js";
 import {
   closeCommand,
+  initCommand,
   maintainCommand,
   mergedCommand,
   recoverCommand,
@@ -33,6 +34,7 @@ export interface CliHandlers {
   status(): Promise<{ text: string; json: StatusReport }>;
   sandboxReset(options: { repo?: string; force: boolean }): Promise<{ sandbox: string; removed: boolean }>;
   sandboxLs(): Promise<string>;
+  init(options: { repo: string; dryRun: boolean }): Promise<{ text: string; refused: boolean }>;
 }
 
 interface ProgramOptions {
@@ -50,6 +52,11 @@ export function exitCodeFor(result: RunResult): 0 | 1 {
 /** Errores de configuración o inesperados del orquestador. */
 const EXIT_ERROR = 2;
 
+function parseRepo(value: string): string {
+  if (!/^[\w.-]+\/[\w.-]+$/.test(value)) throw new InvalidArgumentError("debe tener el formato owner/name.");
+  return value;
+}
+
 function parsePositiveInt(value: string): number {
   if (!/^[1-9]\d*$/.test(value)) throw new InvalidArgumentError("debe ser un entero positivo.");
   return Number(value);
@@ -66,6 +73,7 @@ export function createProgram({
     status: statusCommand,
     sandboxReset: sandboxResetCommand,
     sandboxLs: () => sandboxLsCommand(),
+    init: initCommand,
   },
   print = (line) => console.log(line),
   printError = (line) => console.error(line),
@@ -130,6 +138,19 @@ export function createProgram({
         print(JSON.stringify(result, null, 2));
         return exitCodeFor(result);
       }),
+    );
+
+  program
+    .command("init")
+    .description("Prepara un repo privado en GitHub: etiquetas, Project con sus columnas y ajustes de merge")
+    .argument("<owner/name>", "repositorio", parseRepo)
+    .option("--dry-run", "muestra qué haría, sin cambiar nada")
+    .action(async (repo: string, { dryRun }: { dryRun?: boolean }) =>
+      guarded(async () => {
+        const result = await handlers.init({ repo, dryRun: dryRun === true });
+        print(result.text);
+        return result.refused ? 1 : 0;
+      })(undefined),
     );
 
   program
