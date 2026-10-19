@@ -74,6 +74,6 @@ body:
     attributes:
       label: Rama destino
       description: Rama a la que irá el PR (opcional). Vacío = la rama configurada en `pullRequest.base` de `.github/agent-runner.yml`. Debe existir en el repositorio.
-      placeholder: develop
+      placeholder: {{baseYaml}}
     validations:
       required: false

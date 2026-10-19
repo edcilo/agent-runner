@@ -182,6 +182,19 @@ export function withTimeoutMinutes(config: Config, minutes: number | undefined):
   return { ...config, agent: { ...config.agent, timeoutMs: minutes * 60_000 } };
 }
 
+/**
+ * Comandos que corren en la Mac (`init`, `doctor`): sin GH_TOKEN en el entorno usan la sesión de `gh`
+ * (`gh auth token`). En Actions GH_TOKEN siempre viene del secret, así que no se consulta a gh.
+ */
+export async function withGhCliToken(
+  env: Record<string, string | undefined>,
+  ghAuthToken: () => Promise<string | undefined>,
+): Promise<Record<string, string | undefined>> {
+  if (env.GH_TOKEN?.trim()) return env;
+  const token = (await ghAuthToken())?.trim();
+  return token ? { ...env, GH_TOKEN: token } : env;
+}
+
 /** Token del agente; obligatorio solo cuando se usa el agente real (no `--simulate`). */
 export function requireSandboxToken(config: Config): string {
   if (!config.agent.sandboxToken) {

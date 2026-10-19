@@ -113,8 +113,9 @@ No se usa `npm i -g git+ssh://…#vX.Y.Z`: en una instalación global, npm prepa
 ### Comandos
 
 ```bash
-# Activa el flujo en un repo privado (idempotente). Necesita GH_TOKEN con `repo`, `project` y `workflow`
-# (p. ej. GH_TOKEN=$(gh auth token)). Rechaza repos públicos (código 1). --dry-run solo muestra qué haría.
+# Activa el flujo en un repo privado (idempotente). Necesita un token con `repo`, `project` y `workflow`: GH_TOKEN
+# o, si no está definido, la sesión de `gh` (`gh auth token`). Rechaza repos públicos (código 1). --dry-run solo
+# muestra qué haría.
 #  1. GitHub: etiquetas agent:* y model:*, Project "Agent – <repo>" vinculado con las columnas de Status
 #     (si .github/agent-runner.yml ya tiene `project: N`, usa ese), borrar la rama al mergear y Squash merge.
 #  2. Archivos: .github/agent-runner.yml (si no existe; uno existente no se toca), los agent-*.yml que llaman
@@ -123,16 +124,17 @@ No se usa `npm i -g git+ssh://…#vX.Y.Z`: en una instalación global, npm prepa
 #     Sin config, pregunta (si stdin es una terminal) los usuarios permitidos, la rama destino, las ramas
 #     protegidas, el modelo y setup/verify/image, con valores sugeridos según el stack (package.json y su
 #     lockfile, .nvmrc, go.mod, Cargo.toml; avisa si hay compose o Dockerfile). Vacío acepta la sugerencia
-#     y `-` la quita. Con --yes, o con las opciones, no pregunta.
+#     y `-` la quita. Con --yes, o con las opciones, no pregunta. El placeholder de "Rama destino" en el Issue
+#     Form es la rama destino configurada.
 #  3. Runner y secrets: escribe ~/.agent-runner/<owner>/<repo>/install-runner.sh (o migrate-runner.sh si
 #     detecta el runner anterior del repo en ~/actions-runner) para que lo ejecutes desde tu terminal, y lista
 #     los `gh secret set` que faltan. init no cambia la Mac ni maneja valores de tokens.
 agent-runner init <owner/name> [--dry-run] [--yes] [--allowlist a,b] [--base <rama>] [--protected a,b]
                   [--model <id>] [--setup <cmd>] [--verify <cmd>] [--image <imagen>]
 
-# Comprueba que un repo esté listo y dice qué falta y cómo arreglarlo (código 1 si algo falla). Mismo GH_TOKEN
-# que init. Revisa: lo de init (en simulación), el config, la rama destino y que los archivos del flujo estén
-# al día, los secrets, el acceso a los workflows de agent-runner y la versión que piden (@v0), el runner en la
+# Comprueba que un repo esté listo y dice qué falta y cómo arreglarlo (código 1 si algo falla). Mismo token
+# que init (GH_TOKEN o la sesión de `gh`). Revisa: lo de init (en simulación), el config, la rama destino y
+# que los archivos del flujo estén al día, los secrets, el acceso a los workflows de agent-runner y la versión que piden (@v0), el runner en la
 # Mac (instalación, servicio cargado, SessionCreate=false y herramientas en su .path), el runner en GitHub
 # (online, etiqueta agent) y la plantilla propia de sbx si se usa. Al final lanza agent-diagnose.yml con
 # check_token (prueba el token del agente en un sandbox temporal del runner) y espera el resultado; no se
@@ -212,7 +214,7 @@ Sin `verify` ni `image`, el agente usa lo que ya hay en el sandbox. En ningún c
 
 | Variable | Obligatoria | Por defecto |
 |---|---|---|
-| `GH_TOKEN` | Sí | — |
+| `GH_TOKEN` | Sí | — (`init` y `doctor` usan la sesión de `gh` si no está definido) |
 | `AGENT_REPO` | Sí | — (`owner/name`; en los workflows, `github.repository`) |
 | `AGENT_HOME` | No | `~/.agent-runner`. Por repositorio: `<owner>/<repo>/repo` (copia espejo), `work` (`TASK.md`) y `logs` (logs completos, permisos `0600`) |
 | `AGENT_SANDBOX_GH_TOKEN` | Con el agente real | — |

@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { combineConfig, ConfigError, loadMacConfig, requireSandboxToken, withTimeoutMinutes } from "../../src/config/config.js";
+import {
+  combineConfig,
+  ConfigError,
+  loadMacConfig,
+  requireSandboxToken,
+  withGhCliToken,
+  withTimeoutMinutes,
+} from "../../src/config/config.js";
 import { parseRepoConfig } from "../../src/config/repo-config.js";
 
 const baseEnv = { GH_TOKEN: "ghp_test", AGENT_REPO: "edcilo/docker-sandbox-test" };
@@ -278,5 +285,34 @@ describe("withTimeoutMinutes", () => {
 
   it("sin valor devuelve la misma configuración", () => {
     expect(withTimeoutMinutes(config, undefined)).toBe(config);
+  });
+});
+
+describe("withGhCliToken", () => {
+  const env = { AGENT_REPO: "edcilo/web" };
+
+  it("con GH_TOKEN en el entorno no consulta a gh", async () => {
+    let calls = 0;
+    const result = await withGhCliToken({ ...env, GH_TOKEN: "ghp_env" }, async () => {
+      calls++;
+      return "gho_cli";
+    });
+
+    expect(result.GH_TOKEN).toBe("ghp_env");
+    expect(calls).toBe(0);
+  });
+
+  it.each([undefined, "", "  "])("sin GH_TOKEN (%j) usa el token de gh", async (value) => {
+    const result = await withGhCliToken({ ...env, GH_TOKEN: value }, async () => "gho_cli\n");
+
+    expect(result).toEqual({ ...env, GH_TOKEN: "gho_cli" });
+    expect(loadMacConfig(result).github.token).toBe("gho_cli");
+  });
+
+  it("si gh no tiene sesión, deja el entorno igual y loadMacConfig avisa", async () => {
+    const result = await withGhCliToken(env, async () => undefined);
+
+    expect(result).toEqual(env);
+    expect(() => loadMacConfig(result)).toThrow(/GH_TOKEN/);
   });
 });

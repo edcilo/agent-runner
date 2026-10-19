@@ -3,7 +3,15 @@ import { access, constants, readdir } from "node:fs/promises";
 import { createInterface } from "node:readline/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { combineConfig, LABELS, loadMacConfig, requireSandboxToken, withTimeoutMinutes, type Config } from "./config/config.js";
+import {
+  combineConfig,
+  LABELS,
+  loadMacConfig,
+  requireSandboxToken,
+  withGhCliToken,
+  withTimeoutMinutes,
+  type Config,
+} from "./config/config.js";
 import { loadRepoConfig } from "./config/repo-config.js";
 import { selectModel } from "./config/models.js";
 import { createBoard, createProjectGateway } from "./github/board.js";
@@ -330,6 +338,17 @@ const answersFromConfig = (current: RepoConfig): InitAnswers => ({
   ...current.sandbox,
 });
 
+/** Entorno de `init` y `doctor` en la Mac: AGENT_REPO del argumento y, sin GH_TOKEN, la sesión de `gh`. */
+async function macEnv(repo: string) {
+  return withGhCliToken({ ...process.env, AGENT_REPO: repo }, async () => {
+    // El token sale por stdout y no se registra; sin gh o sin sesión, loadMacConfig avisa que falta GH_TOKEN.
+    const result = await createCommandRunner()
+      .run("gh", ["auth", "token"])
+      .catch(() => undefined);
+    return result?.exitCode === 0 ? result.stdout : undefined;
+  });
+}
+
 export interface InitCommandOptions {
   repo: string;
   dryRun: boolean;
@@ -343,7 +362,7 @@ export interface InitCommandOptions {
  * directo si el repo está vacío). Solo necesita GH_TOKEN, con el scope `workflow` para los workflows.
  */
 export async function initCommand({ repo, dryRun, yes, answers: flags }: InitCommandOptions, ask?: Ask) {
-  const mac = loadMacConfig({ ...process.env, AGENT_REPO: repo });
+  const mac = loadMacConfig(await macEnv(repo));
   const octokit = new Octokit({ auth: mac.github.token });
   const files = createRepoFiles(octokit, mac.github);
   const github = await initGithub(createInitGithubGateway(octokit, mac.github, files), repo, { dryRun });
@@ -485,7 +504,7 @@ const RUNNER_BINS = ["node", "agent-runner", "gh", "git", "docker", "sbx"];
 
 /** `doctor owner/name`: solo lectura, salvo el diagnóstico con la prueba del token del agente. */
 export async function doctorCommand({ repo, sandboxTest }: { repo: string; sandboxTest: boolean }) {
-  const mac = loadMacConfig({ ...process.env, AGENT_REPO: repo });
+  const mac = loadMacConfig(await macEnv(repo));
   const octokit = new Octokit({ auth: mac.github.token });
   // Solo owner y repo: mac.github lleva el token, que no debe ir en los parámetros de una petición.
   const ref = { owner: mac.github.owner, repo: mac.github.repo };

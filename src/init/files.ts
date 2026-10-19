@@ -219,6 +219,8 @@ export function planFiles({ repo, project, answers, existing, hasAgentsMd }: Pla
     project: String(project.number),
     projectTitle: project.title,
     projectUrl: project.url,
+    // Placeholder de "Rama destino" en el Issue Form: la base real, entre comillas (válida en YAML).
+    baseYaml: JSON.stringify(answers.base),
     allowlist: answers.allowlist.map((login) => `\`${login}\``).join(", "),
     timeoutMinutes: String(TIMEOUT_MINUTES),
   };

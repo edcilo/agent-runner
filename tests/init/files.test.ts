@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { parse } from "yaml";
 import { parseRepoConfig } from "../../src/config/repo-config.js";
 import {
   FLOW_FILES,
@@ -140,6 +141,20 @@ describe("planFiles", () => {
     expect(manual.content).toContain("[Agent – web](https://github.com/users/edcilo/projects/7)");
     expect(manual.content).toContain("AGENT_REPO=edcilo/web");
     expect(manual.content).not.toContain("{{");
+  });
+
+  it("el placeholder de Rama destino es la base configurada", () => {
+    const form = (base: string) =>
+      planFiles({ ...baseInput, answers: { ...answers, base } }).find((f) => f.path === ".github/ISSUE_TEMPLATE/agent-task.yml")!
+        .content;
+
+    const placeholder = (base: string) =>
+      (parse(form(base)) as { body: { id?: string; attributes: { placeholder?: string } }[] }).body.find(
+        (field) => field.id === "rama-destino",
+      )!.attributes.placeholder;
+
+    expect(placeholder("main")).toBe("main");
+    expect(placeholder("release/2.0")).toBe("release/2.0");
   });
 
   it("conserva un agent-runner.yml existente y no reescribe lo que ya está igual", () => {
