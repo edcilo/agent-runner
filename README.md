@@ -87,10 +87,12 @@ El agente **solo trabaja en repositorios privados**: antes de tomar la tarea, `r
 En la Mac, con una versión fija desde este repo privado. El instalador (`scripts/install.sh`) clona el tag por SSH, compila, empaqueta con `npm pack` e instala el paquete en el bin global de npm (una copia, no un symlink):
 
 ```bash
-gh api repos/edcilo/agent-runner/contents/scripts/install.sh -H 'Accept: application/vnd.github.raw' | sh -s -- 0.1.1
+f=$(mktemp) && gh api repos/edcilo/agent-runner/contents/scripts/install.sh -H 'Accept: application/vnd.github.raw' > "$f" && sh "$f" 0.2.0
 ```
 
-Con una copia local del repo también sirve `scripts/install.sh 0.1.1`. Al terminar comprueba que `agent-runner --version` sea la versión pedida.
+Se descarga a un archivo antes de ejecutarlo: con `gh api … | sh`, una descarga fallida deja a `sh` sin nada que ejecutar y sale con 0 sin instalar. Si el script llega cortado, falla con "install.sh está incompleto".
+
+Con una copia local del repo también sirve `scripts/install.sh 0.2.0`. Al terminar comprueba que `agent-runner --version` sea la versión pedida.
 
 No se usa `npm i -g git+ssh://…#vX.Y.Z`: en una instalación global, npm prepara la dependencia git sin sus devDependencies y el script `prepare` falla (no encuentra `tsc`).
 

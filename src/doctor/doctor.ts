@@ -6,6 +6,7 @@ import {
   githubChecks,
   runnerLocalChecks,
   runnerRemoteCheck,
+  sbxCheck,
   secretChecks,
   templateCheck,
   tokenTestCheck,
@@ -40,6 +41,8 @@ export interface DoctorDeps {
   runnerLocal(): Promise<RunnerLocalInput>;
   runners(): Promise<RemoteRunner[]>;
   templates(): Promise<TemplateImage[]>;
+  /** Salida de `sbx diagnose` (stdout y stderr). */
+  sbxDiagnose(): Promise<string>;
   /** Lanza `agent-diagnose.yml` con la prueba del token. */
   dispatchDiagnose(): Promise<{ id: number; url: string }>;
   runStatus(id: number): Promise<RunState>;
@@ -77,6 +80,7 @@ export async function runDoctor(deps: DoctorDeps, options: DoctorOptions): Promi
   await section("Paquete", deps.packageWorkflows, (workflows) => [cliVersionCheck(deps.version, workflows)]);
   await section("Runner (Mac)", deps.runnerLocal, runnerLocalChecks);
   await section("Runner (GitHub)", deps.runners, (runners) => [runnerRemoteCheck(runners)]);
+  await section("Sandbox", deps.sbxDiagnose, (output) => [sbxCheck(output)]);
   if (files?.template !== undefined) {
     await section("Sandbox", deps.templates, (images) => [templateCheck(files.template, images)!]);
   }

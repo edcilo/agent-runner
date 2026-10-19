@@ -307,7 +307,7 @@ export async function showCommand({ issue }: { issue: number }): Promise<string>
 /** Archivos del flujo y nombres de la raíz en la rama por defecto (nada si el repo está vacío). */
 async function readFlowState(
   octokit: Octokit,
-  repo: { owner: string; repo: string },
+  { owner, repo }: { owner: string; repo: string },
   files: RepoFiles,
   branch: string | undefined,
 ) {
@@ -316,7 +316,7 @@ async function readFlowState(
   for (const path of [REPO_CONFIG_PATH, ...FLOW_FILES, "CLAUDE.md"]) existing[path] = await read(path);
   const rootNames = branch
     ? await octokit.rest.repos
-        .getContent({ ...repo, path: "", ref: branch })
+        .getContent({ owner, repo, path: "", ref: branch })
         .then(({ data }) => (Array.isArray(data) ? data.map((entry) => entry.name) : []))
     : [];
   return { existing, rootNames, read };
@@ -487,7 +487,8 @@ const RUNNER_BINS = ["node", "agent-runner", "gh", "git", "docker", "sbx"];
 export async function doctorCommand({ repo, sandboxTest }: { repo: string; sandboxTest: boolean }) {
   const mac = loadMacConfig({ ...process.env, AGENT_REPO: repo });
   const octokit = new Octokit({ auth: mac.github.token });
-  const ref = mac.github;
+  // Solo owner y repo: mac.github lleva el token, que no debe ir en los parámetros de una petición.
+  const ref = { owner: mac.github.owner, repo: mac.github.repo };
   const files = createRepoFiles(octokit, ref);
   const runner = createCommandRunner();
   const home = process.env.AGENT_HOME ?? join(homedir(), ".agent-runner");
@@ -590,6 +591,11 @@ export async function doctorCommand({ repo, sandboxTest }: { repo: string; sandb
     async templates() {
       const { stdout } = await runChecked(runner, "sbx", ["template", "ls", "--json"], { timeoutMs: 30_000 });
       return (JSON.parse(stdout) as { images?: TemplateImage[] }).images ?? [];
+    },
+    async sbxDiagnose() {
+      // sbx diagnose sale con error si algo falla; lo que importa es su salida.
+      const { stdout, stderr } = await runner.run("sbx", ["diagnose"], { timeoutMs: 60_000 });
+      return `${stdout}\n${stderr}`;
     },
     async dispatchDiagnose() {
       const { data } = await octokit.request("POST /repos/{owner}/{repo}/actions/workflows/{workflow_id}/dispatches", {

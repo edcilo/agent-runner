@@ -291,6 +291,27 @@ export function runnerRemoteCheck(runners: readonly RemoteRunner[]): Check {
   return { ...base, status: "ok", detail: runner.busy ? "online (ocupado con un job)" : "online" };
 }
 
+// --- sbx en la Mac ---
+
+/** `sbx diagnose`: cada `✗` es un fallo; sin sesión de Docker (vence), ninguna tarea crea su sandbox. */
+export function sbxCheck(diagnose: string): Check {
+  const base = { section: "Sandbox", name: "sbx" };
+  const results = diagnose.split("\n").filter((line) => /^\s*[✓!✗⊘]\s/.test(line));
+  if (results.length === 0) {
+    return { ...base, status: "warn", detail: "sbx diagnose no devolvió resultados", fix: "Ejecuta sbx diagnose" };
+  }
+  const failed = results.filter((line) => line.trim().startsWith("✗")).map((line) => line.trim().slice(1).trim());
+  if (failed.length === 0) return { ...base, status: "ok", detail: "sbx diagnose sin errores" };
+  return {
+    ...base,
+    status: "fail",
+    detail: failed.join("; "),
+    fix: failed.some((line) => line.startsWith("Authentication"))
+      ? "sbx login (la sesión de Docker vence; ejecútalo desde tu terminal)"
+      : "Revisa sbx diagnose",
+  };
+}
+
 // --- Plantilla propia de sbx ---
 
 export interface TemplateImage {

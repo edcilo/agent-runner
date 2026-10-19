@@ -33,7 +33,7 @@ describe("requiredVersionProblem", () => {
     expect(message).toContain("0.2.0");
     expect(message).toContain("0.1.0");
     expect(message).toContain(
-      "gh api repos/edcilo/agent-runner/contents/scripts/install.sh -H 'Accept: application/vnd.github.raw' | sh -s -- 0.2.0",
+      `f=$(mktemp) && gh api repos/edcilo/agent-runner/contents/scripts/install.sh -H 'Accept: application/vnd.github.raw' > "$f" && sh "$f" 0.2.0`,
     );
   });
 

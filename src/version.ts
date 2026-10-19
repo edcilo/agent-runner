@@ -8,9 +8,13 @@ export const VERSION = (
 /** Repo privado del paquete: workflows reutilizables e instalador. */
 export const PACKAGE_REPO = "edcilo/agent-runner";
 
-/** Descarga `scripts/install.sh` del repo privado con `gh` y lo ejecuta con la versión indicada. */
+/**
+ * Descarga `scripts/install.sh` del repo privado con `gh` y lo ejecuta con la versión indicada. Se
+ * descarga a un archivo antes de ejecutarlo: con `gh api … | sh`, una descarga fallida deja a `sh`
+ * sin nada que ejecutar y sale con 0 sin instalar.
+ */
 export const installCommand = (version: string) =>
-  `gh api repos/${PACKAGE_REPO}/contents/scripts/install.sh -H 'Accept: application/vnd.github.raw' | sh -s -- ${version}`;
+  `f=$(mktemp) && gh api repos/${PACKAGE_REPO}/contents/scripts/install.sh -H 'Accept: application/vnd.github.raw' > "$f" && sh "$f" ${version}`;
 const SEMVER = /^(\d+)\.(\d+)\.(\d+)$/;
 
 /** Negativo si `a` es anterior a `b`, 0 si son iguales, positivo si es posterior (solo `X.Y.Z`). */

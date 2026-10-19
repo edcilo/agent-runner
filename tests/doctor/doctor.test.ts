@@ -45,6 +45,7 @@ function fakeDeps(overrides: Partial<DoctorDeps> = {}) {
     }),
     runners: async () => [{ name: "mac-agent", status: "online", busy: false, labels: ["agent"] }],
     templates: async () => [],
+    sbxDiagnose: async () => "  ✓ Daemon — healthy\n  ✓ Authentication — authenticated",
     dispatchDiagnose: async () => {
       calls.push("dispatch");
       return { id: 7, url: "https://github.com/edcilo/web/actions/runs/7" };
@@ -113,6 +114,13 @@ describe("runDoctor", () => {
     const checks = await runDoctor(deps, options);
     expect(calls).toEqual([]);
     expect(checks.at(-1)).toMatchObject({ status: "skip", detail: expect.stringMatching(/agent-diagnose.yml/) });
+  });
+
+  it("sin sesión de Docker en sbx falla y no lanza la prueba del token", async () => {
+    const { deps, calls } = fakeDeps({ sbxDiagnose: async () => "  ✗ Authentication — not signed in" });
+    const checks = await runDoctor(deps, options);
+    expect(checks.find((check) => check.name === "sbx")).toMatchObject({ status: "fail", fix: expect.stringMatching(/sbx login/) });
+    expect(calls).toEqual([]);
   });
 
   it("comprueba la plantilla propia si el config la declara", async () => {

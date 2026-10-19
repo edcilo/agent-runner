@@ -9,6 +9,7 @@ import {
   requiredCliVersion,
   runnerLocalChecks,
   runnerRemoteCheck,
+  sbxCheck,
   secretChecks,
   templateCheck,
   tokenTestCheck,
@@ -160,7 +161,7 @@ describe("cliVersionCheck", () => {
   it("un CLI más viejo falla con el comando de instalación", () => {
     const check = cliVersionCheck("0.1.2", workflows);
     expect(check.status).toBe("fail");
-    expect(check.fix).toMatch(/install\.sh .*\| sh -s -- 0\.2\.0$/);
+    expect(check.fix).toMatch(/install\.sh .*&& sh "\$f" 0\.2\.0$/);
   });
 
   it("un CLI igual o más nuevo está bien", () => {
@@ -239,6 +240,35 @@ describe("runnerRemoteCheck", () => {
     expect(runnerRemoteCheck([{ name: "mac-agent", status: "online", busy: false, labels: ["self-hosted"] }]).status).toBe(
       "fail",
     );
+  });
+});
+
+describe("sbxCheck", () => {
+  const diagnose = (auth: string) =>
+    [
+      "  ✓ CLI binary — found",
+      "  ! Binary version — update available: v0.48.0 (running v0.47.0)",
+      "  ✓ Daemon — healthy",
+      `  ${auth}`,
+    ].join("\n");
+
+  it("sin ✗ en sbx diagnose está bien (los avisos no fallan)", () => {
+    expect(sbxCheck(diagnose("✓ Authentication — authenticated"))).toMatchObject({ name: "sbx", status: "ok" });
+  });
+
+  it("sin sesión de Docker falla y pide sbx login", () => {
+    const check = sbxCheck(diagnose("✗ Authentication — not signed in"));
+    expect(check).toMatchObject({ status: "fail", detail: expect.stringMatching(/Authentication — not signed in/) });
+    expect(check.fix).toMatch(/sbx login/);
+  });
+
+  it("otro ✗ falla con sbx diagnose como arreglo", () => {
+    const check = sbxCheck("  ✗ Daemon — not running");
+    expect(check).toMatchObject({ status: "fail", fix: expect.stringMatching(/sbx diagnose/) });
+  });
+
+  it("una salida sin resultados reconocibles avisa", () => {
+    expect(sbxCheck("command not found").status).toBe("warn");
   });
 });
 
