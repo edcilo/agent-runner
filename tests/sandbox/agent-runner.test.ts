@@ -7,6 +7,8 @@ import { buildSetupCommand } from "../../src/sandbox/prompts.js";
 import type { SbxClient } from "../../src/sandbox/sbx.js";
 import type { CommandResult } from "../../src/system/command.js";
 
+const IDENTITY = { name: "agent-runner", email: "1234+edcilo@users.noreply.github.com" };
+
 const task = { number: 12, labels: [] } as unknown as Task;
 const WORKSPACE = "/repos/docker-sandbox-test";
 const NAME = "agent-docker-sandbox-test";
@@ -100,6 +102,7 @@ function setup(
       ),
     } as SandboxAgentDeps["pulls"],
     modelFor: vi.fn(() => "claude-opus-5-5"),
+    gitIdentity: vi.fn(async () => IDENTITY),
     mainGuard: {
       snapshot: vi.fn(async (branches: string[]) => (
         calls.push(`snapshot ${branches.join(",")}`),
@@ -185,6 +188,19 @@ describe("createSandboxAgent: límite global de agentes", () => {
   });
 });
 
+describe("createSandboxAgent: identidad de git", () => {
+  const input = { task, taskFile: "/work/issue-12/TASK.md" };
+
+  it("si no se puede leer la identidad del token del agente, falla sin tomar lugar ni tocar el sandbox", async () => {
+    const { deps, sbx } = setup();
+    vi.mocked(deps.gitIdentity).mockRejectedValue(new Error("Bad credentials"));
+
+    await expect(createSandboxAgent(deps, options).run(input)).rejects.toThrow("Bad credentials");
+    expect(deps.acquireSlot).not.toHaveBeenCalled();
+    expect(sbx.create).not.toHaveBeenCalled();
+  });
+});
+
 describe("createSandboxAgent: sandbox.setup", () => {
   const input = { task, taskFile: "/work/issue-12/TASK.md" };
   const withSetup = { ...options, sandbox: { setup: "npm install" } };
@@ -194,7 +210,12 @@ describe("createSandboxAgent: sandbox.setup", () => {
 
     await expect(createSandboxAgent(deps, withSetup).run(input)).resolves.toMatchObject({ status: "success" });
 
-    const order = ["git config --global user.email agent-runner@users.noreply.github.com", "setup npm install", "copy /home/agent/task/TASK.md", "claude"];
+    const order = [
+      "git config --global user.email 1234+edcilo@users.noreply.github.com",
+      "setup npm install",
+      "copy /home/agent/task/TASK.md",
+      "claude",
+    ];
     expect(order.map((step) => calls.indexOf(step))).toEqual([...order.map((step) => calls.indexOf(step))].sort((a, b) => a - b));
     expect(calls).toContain("setup npm install");
   });
@@ -311,7 +332,7 @@ describe("createSandboxAgent", () => {
       `create ${NAME}`,
       `token ${NAME}`,
       "git config --global user.name agent-runner",
-      "git config --global user.email agent-runner@users.noreply.github.com",
+      "git config --global user.email 1234+edcilo@users.noreply.github.com",
       "copy /home/agent/task/TASK.md",
       "snapshot main",
       "claude",
@@ -371,7 +392,7 @@ describe("createSandboxAgent", () => {
         "list",
         `token ${NAME}`,
         "git config --global user.name agent-runner",
-        "git config --global user.email agent-runner@users.noreply.github.com",
+        "git config --global user.email 1234+edcilo@users.noreply.github.com",
         "reset",
         "copy /home/agent/task/TASK.md",
       ]);
@@ -420,7 +441,7 @@ describe("createSandboxAgent", () => {
         `create ${NAME}`,
         `token ${NAME}`,
         "git config --global user.name agent-runner",
-        "git config --global user.email agent-runner@users.noreply.github.com",
+        "git config --global user.email 1234+edcilo@users.noreply.github.com",
       ]);
       expect(calls).toContain("claude");
     });
@@ -550,8 +571,10 @@ describe("createSandboxAgent", () => {
       sha: "abcdef1234",
       url: "https://github.com/edcilo/docker-sandbox-test/commit/abcdef1234",
       message: "fix: directo a main",
-      authorEmail: "agent-runner@users.noreply.github.com",
-      committerEmail: "agent-runner@users.noreply.github.com",
+      authorName: "agent-runner",
+      authorEmail: "1234+edcilo@users.noreply.github.com",
+      committerName: "agent-runner",
+      committerEmail: "1234+edcilo@users.noreply.github.com",
     };
 
     it("verifica la base contra el SHA que tenía antes de ejecutar al agente", async () => {
@@ -559,7 +582,7 @@ describe("createSandboxAgent", () => {
 
       await createSandboxAgent(deps, options).run({ task, taskFile: "t" });
 
-      expect(deps.mainGuard.check).toHaveBeenCalledWith("main", "main-sha");
+      expect(deps.mainGuard.check).toHaveBeenCalledWith("main", "main-sha", IDENTITY);
     });
 
     it("vigila la base y todas las ramas protegidas, sin repetir", async () => {
@@ -571,8 +594,8 @@ describe("createSandboxAgent", () => {
       });
 
       expect(deps.mainGuard.snapshot).toHaveBeenCalledWith(["develop", "main"]);
-      expect(deps.mainGuard.check).toHaveBeenCalledWith("develop", "develop-sha");
-      expect(deps.mainGuard.check).toHaveBeenCalledWith("main", "main-sha");
+      expect(deps.mainGuard.check).toHaveBeenCalledWith("develop", "develop-sha", IDENTITY);
+      expect(deps.mainGuard.check).toHaveBeenCalledWith("main", "main-sha", IDENTITY);
     });
 
     it("no verifica una rama protegida que no existía", async () => {
@@ -716,7 +739,9 @@ describe("createSandboxAgent", () => {
 
     it("registra el resultado ya clasificado (por ejemplo, main_push)", async () => {
       const { deps } = setup({
-        mainCommits: [{ sha: "abcdef1", url: "u", message: "m", authorEmail: "a", committerEmail: "a" }],
+        mainCommits: [
+          { sha: "abcdef1", url: "u", message: "m", authorName: "n", authorEmail: "a", committerName: "n", committerEmail: "a" },
+        ],
       });
 
       await createSandboxAgent(deps, options).run({ task, taskFile: "t" });

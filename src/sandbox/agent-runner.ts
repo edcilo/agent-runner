@@ -9,13 +9,7 @@ import { extractProgress, parseClaudeOutput, type AgentUsage } from "./claude-ou
 import { classifyClaudeFailure, FAILURE_HINTS } from "./failures.js";
 import { buildReleaseCommand, buildResetCommand, recreateReason, type SandboxState } from "./lifecycle.js";
 import type { Mirror } from "./mirror.js";
-import {
-  AGENT_GIT_IDENTITY,
-  agentBranch,
-  buildClaudeCommand,
-  buildSetupCommand,
-  type PromptContext,
-} from "./prompts.js";
+import { agentBranch, buildClaudeCommand, buildSetupCommand, type GitIdentity, type PromptContext } from "./prompts.js";
 import type { RunLog, RunRecord } from "./run-log.js";
 import type { SbxClient } from "./sbx.js";
 import type { SlotLease } from "./slots.js";
@@ -54,6 +48,8 @@ export interface SandboxAgentDeps {
   syncMirror(branch: string): Promise<Mirror>;
   pulls: PullRequestFinder;
   modelFor(task: Task): string;
+  /** Identidad de git del agente (noreply de la cuenta dueña de su token). */
+  gitIdentity(): Promise<GitIdentity>;
   /** Capa 3: detecta commits del agente en la rama base. */
   mainGuard: MainGuard;
   /** Para enlazar la rama del agente en los fallos. */
@@ -99,6 +95,8 @@ export function createSandboxAgent(deps: SandboxAgentDeps, options: SandboxAgent
         taskFile: REMOTE_TASK_FILE,
       };
       const model = deps.modelFor(task);
+      // Antes del lugar y del sandbox: con un token inválido la tarea falla sin tocar nada.
+      const identity = await deps.gitIdentity();
 
       // El lugar se toma justo antes de usar el sandbox y se suelta después de detenerlo.
       const lease = await deps.acquireSlot(task.number);
@@ -114,7 +112,7 @@ export function createSandboxAgent(deps: SandboxAgentDeps, options: SandboxAgent
       }
 
       try {
-        await prepareSandbox(deps, options, { name, workspace: mirror.path, issue: task.number, base });
+        await prepareSandbox(deps, options, { name, workspace: mirror.path, issue: task.number, base, identity });
         const setupFailure = await runSetup(deps, name, mirror.path, options.sandbox.setup, task.number);
         if (setupFailure) return setupFailure;
         await sbx.copyIn(name, taskFile, REMOTE_TASK_FILE);
@@ -145,7 +143,7 @@ export function createSandboxAgent(deps: SandboxAgentDeps, options: SandboxAgent
         // sin poder comprobar la rama base, la tarea no se da por buena.
         const pushed: { branch: string; commits: BranchCommit[] }[] = [];
         for (const [branch, sha] of Object.entries(before)) {
-          const commits = await deps.mainGuard.check(branch, sha);
+          const commits = await deps.mainGuard.check(branch, sha, identity);
           if (commits.length > 0) pushed.push({ branch, commits });
         }
         if (pushed.length > 0) {
@@ -194,7 +192,13 @@ export function createSandboxAgent(deps: SandboxAgentDeps, options: SandboxAgent
 async function prepareSandbox(
   deps: SandboxAgentDeps,
   options: SandboxAgentOptions,
-  { name, workspace, issue, base }: { name: string; workspace: string; issue: number; base: string },
+  {
+    name,
+    workspace,
+    issue,
+    base,
+    identity,
+  }: { name: string; workspace: string; issue: number; base: string; identity: GitIdentity },
 ): Promise<void> {
   const { sbx, sandboxState, log } = deps;
   const create = async () => {
@@ -204,7 +208,7 @@ async function prepareSandbox(
       ...(options.template ? { template: options.template } : {}),
     });
     await sbx.setGitHubToken(name, options.sandboxToken);
-    await configureGitIdentity(sbx, name);
+    await configureGitIdentity(sbx, name, identity);
   };
 
   if (!(await sbx.list()).includes(name)) {
@@ -225,7 +229,7 @@ async function prepareSandbox(
 
   // El token va antes del reinicio: `git fetch` de origin (GitHub) lo necesita.
   await sbx.setGitHubToken(name, options.sandboxToken);
-  await configureGitIdentity(sbx, name);
+  await configureGitIdentity(sbx, name, identity);
   const reset = await sbx.exec(name, buildResetCommand(workspace, base), { timeoutMs: RESET_TIMEOUT_MS });
   if (reset.exitCode !== 0) {
     log(`#${issue}: se recrea ${name}: el reinicio falló (${reset.exitCode}): ${reset.stderr.trim().slice(0, 300)}`);
@@ -269,10 +273,10 @@ async function releaseSandbox(sbx: SbxClient, name: string, log: (message: strin
   await sbx.stop(name).catch((error: unknown) => log(`no se pudo detener ${name}: ${(error as Error).message}`));
 }
 
-async function configureGitIdentity(sbx: SbxClient, name: string): Promise<void> {
+async function configureGitIdentity(sbx: SbxClient, name: string, identity: GitIdentity): Promise<void> {
   for (const [key, value] of [
-    ["user.name", AGENT_GIT_IDENTITY.name],
-    ["user.email", AGENT_GIT_IDENTITY.email],
+    ["user.name", identity.name],
+    ["user.email", identity.email],
   ] as const) {
     const result = await sbx.exec(name, ["git", "config", "--global", key, value], { timeoutMs: 30_000 });
     if (result.exitCode !== 0) throw new Error(`No se pudo configurar git ${key} en el sandbox: ${result.stderr}`);

@@ -18,11 +18,19 @@ export interface PromptContext {
   taskFile: string;
 }
 
-/** Identidad de git de los commits del agente; la configura el orquestador. */
-export const AGENT_GIT_IDENTITY = {
-  name: "agent-runner",
-  email: "agent-runner@users.noreply.github.com",
-} as const;
+export interface GitIdentity {
+  name: string;
+  email: string;
+}
+
+/**
+ * Identidad de git de los commits del agente; la configura el orquestador. El correo es el noreply de la
+ * cuenta dueña del token del agente (`<id>+<login>@users.noreply.github.com`): GitHub los atribuye a esa
+ * cuenta y no a un tercero. El nombre `agent-runner` los distingue de los commits de la persona (capa 3).
+ */
+export function agentGitIdentity({ id, login }: { id: number; login: string }): GitIdentity {
+  return { name: "agent-runner", email: `${id}+${login}@users.noreply.github.com` };
+}
 
 export function agentBranch(issueNumber: number): string {
   return `agent/issue-${issueNumber}`;

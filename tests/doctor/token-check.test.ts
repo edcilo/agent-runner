@@ -1,12 +1,20 @@
 import { describe, expect, it } from "vitest";
 import { checkAgentToken, formatTokenCheck, type TokenCheckDeps } from "../../src/doctor/token-check.js";
+import type { GitIdentity } from "../../src/sandbox/prompts.js";
 import type { CommandResult } from "../../src/system/command.js";
 
 const DAY = 86_400_000;
 const NOW = Date.parse("2026-10-18T00:00:00Z");
 const ok: CommandResult = { exitCode: 0, stdout: "", stderr: "", timedOut: false };
 
-function fakeDeps(overrides: { exec?: (args: string[]) => CommandResult; expiresAt?: number | undefined; create?: () => Promise<void> } = {}) {
+function fakeDeps(
+  overrides: {
+    exec?: (args: string[]) => CommandResult;
+    expiresAt?: number | undefined;
+    create?: () => Promise<void>;
+    identity?: () => Promise<GitIdentity>;
+  } = {},
+) {
   const calls: string[] = [];
   const deps: TokenCheckDeps = {
     syncMirror: async () => {
@@ -30,6 +38,7 @@ function fakeDeps(overrides: { exec?: (args: string[]) => CommandResult; expires
       },
     },
     expiresAt: async () => ("expiresAt" in overrides ? overrides.expiresAt : NOW + 80 * DAY),
+    identity: overrides.identity ?? (async () => ({ name: "agent-runner", email: "1234+edcilo@users.noreply.github.com" })),
     now: () => NOW,
   };
   return { deps, calls };
@@ -44,6 +53,7 @@ describe("checkAgentToken", () => {
     expect(result.ok).toBe(true);
     expect(result.steps.map((step) => [step.name, step.ok])).toEqual([
       ["Vencimiento", true],
+      ["Identidad de los commits", true],
       ["gh en el sandbox", true],
       ["Lectura (git ls-remote)", true],
       ["Escritura (git push --dry-run)", true],
@@ -75,6 +85,23 @@ describe("checkAgentToken", () => {
     expect(expired.steps[0]).toMatchObject({ ok: false, detail: expect.stringMatching(/venció/) });
     const forever = await checkAgentToken(fakeDeps({ expiresAt: undefined }).deps, options);
     expect(forever.steps[0]).toMatchObject({ ok: true, detail: "sin vencimiento" });
+  });
+
+  it("muestra la identidad de los commits y falla si el token no puede leer su cuenta", async () => {
+    const good = await checkAgentToken(fakeDeps().deps, options);
+    expect(good.steps[1]).toEqual({
+      name: "Identidad de los commits",
+      ok: true,
+      detail: "agent-runner <1234+edcilo@users.noreply.github.com>",
+    });
+
+    const bad = await checkAgentToken(fakeDeps({ identity: () => Promise.reject(new Error("Bad credentials")) }).deps, options);
+    expect(bad.ok).toBe(false);
+    expect(bad.steps[1]).toMatchObject({
+      name: "Identidad de los commits",
+      ok: false,
+      detail: expect.stringMatching(/Bad credentials/),
+    });
   });
 
   it("si no se puede crear el sandbox, falla e intenta borrarlo igual", async () => {

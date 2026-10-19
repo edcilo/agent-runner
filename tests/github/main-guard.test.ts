@@ -1,14 +1,24 @@
 import { describe, expect, it, vi } from "vitest";
 import { createMainGuard, findAgentCommits, type BranchCommit } from "../../src/github/main-guard.js";
 
-const AGENT = "agent-runner@users.noreply.github.com";
+const AGENT = "1234+edcilo@users.noreply.github.com";
+const IDENTITY = { name: "agent-runner", email: AGENT };
+
+/** Autor y committer como `correo` (nombre agent-runner si es el del agente) o `nombre <correo>`. */
+const person = (value: string) => {
+  const match = /^(.*) <(.*)>$/.exec(value);
+  if (match) return { name: match[1]!, email: match[2]! };
+  return { name: value.toLowerCase() === AGENT.toLowerCase() ? "agent-runner" : "edcilo", email: value };
+};
 
 const commit = (sha: string, author: string, committer: string): BranchCommit => ({
   sha,
   url: `https://github.com/edcilo/docker-sandbox-test/commit/${sha}`,
   message: `mensaje ${sha}`,
-  authorEmail: author,
-  committerEmail: committer,
+  authorName: person(author).name,
+  authorEmail: person(author).email,
+  committerName: person(committer).name,
+  committerEmail: person(committer).email,
 });
 
 describe("findAgentCommits", () => {
@@ -19,7 +29,7 @@ describe("findAgentCommits", () => {
       commit("c3", "person@example.com", AGENT),
     ];
 
-    expect(findAgentCommits(commits, AGENT).map((c) => c.sha)).toEqual(["a1", "c3"]);
+    expect(findAgentCommits(commits, IDENTITY).map((c) => c.sha)).toEqual(["a1", "c3"]);
   });
 
   it("no cuenta un merge humano con el agente como co-autor", () => {
@@ -28,11 +38,20 @@ describe("findAgentCommits", () => {
       message: "feat: x (#9)\n\nCo-authored-by: agent-runner <agent-runner@users.noreply.github.com>",
     };
 
-    expect(findAgentCommits([merge], AGENT)).toEqual([]);
+    expect(findAgentCommits([merge], IDENTITY)).toEqual([]);
+  });
+
+  it("no cuenta los commits de la persona con el mismo correo noreply y otro nombre", () => {
+    const commits = [
+      commit("f6", `edcilo <${AGENT}>`, `edcilo <${AGENT}>`),
+      commit("g7", `Eduardo <${AGENT}>`, "noreply@github.com"),
+    ];
+
+    expect(findAgentCommits(commits, IDENTITY)).toEqual([]);
   });
 
   it("compara correos sin distinguir mayúsculas", () => {
-    expect(findAgentCommits([commit("e5", AGENT.toUpperCase(), "x")], AGENT)).toHaveLength(1);
+    expect(findAgentCommits([commit("e5", AGENT.toUpperCase(), "x")], IDENTITY)).toHaveLength(1);
   });
 });
 
@@ -52,7 +71,7 @@ describe("createMainGuard.snapshot", () => {
     });
     const octokit = { rest: { repos: { getBranch, compareCommits: vi.fn() } } } as never;
 
-    await expect(createMainGuard(octokit, repo, AGENT).snapshot(["main", "release", "develop"])).resolves.toEqual({
+    await expect(createMainGuard(octokit, repo).snapshot(["main", "release", "develop"])).resolves.toEqual({
       main: "main-sha",
       develop: "develop-sha",
     });
@@ -62,7 +81,7 @@ describe("createMainGuard.snapshot", () => {
     const getBranch = vi.fn().mockRejectedValue(Object.assign(new Error("Forbidden"), { status: 403 }));
     const octokit = { rest: { repos: { getBranch, compareCommits: vi.fn() } } } as never;
 
-    await expect(createMainGuard(octokit, repo, AGENT).snapshot(["main"])).rejects.toThrow("Forbidden");
+    await expect(createMainGuard(octokit, repo).snapshot(["main"])).rejects.toThrow("Forbidden");
   });
 });
 
@@ -70,7 +89,7 @@ describe("createMainGuard", () => {
   it("no compara si main no cambió", async () => {
     const { octokit, getBranch, compareCommits } = octokitWith({ head: "base111" });
 
-    await expect(createMainGuard(octokit, repo, AGENT).check("main", "base111")).resolves.toEqual([]);
+    await expect(createMainGuard(octokit, repo).check("main", "base111", IDENTITY)).resolves.toEqual([]);
     expect(getBranch).toHaveBeenCalledWith({ ...repo, branch: "main" });
     expect(compareCommits).not.toHaveBeenCalled();
   });
@@ -82,17 +101,25 @@ describe("createMainGuard", () => {
         {
           sha: "agent01",
           html_url: "https://github.com/x/commit/agent01",
-          commit: { message: "fix: directo\n\ncuerpo", author: { email: AGENT }, committer: { email: AGENT } },
+          commit: {
+            message: "fix: directo\n\ncuerpo",
+            author: { name: "agent-runner", email: AGENT },
+            committer: { name: "agent-runner", email: AGENT },
+          },
         },
         {
           sha: "human02",
           html_url: "https://github.com/x/commit/human02",
-          commit: { message: "feat: merge (#9)", author: { email: "person@example.com" }, committer: { email: "noreply@github.com" } },
+          commit: {
+            message: "feat: merge (#9)",
+            author: { name: "edcilo", email: "person@example.com" },
+            committer: { name: "GitHub", email: "noreply@github.com" },
+          },
         },
       ],
     });
 
-    const commits = await createMainGuard(octokit, repo, AGENT).check("main", "base111");
+    const commits = await createMainGuard(octokit, repo).check("main", "base111", IDENTITY);
 
     expect(compareCommits).toHaveBeenCalledWith({ ...repo, base: "base111", head: "new222" });
     expect(commits).toEqual([
@@ -100,7 +127,9 @@ describe("createMainGuard", () => {
         sha: "agent01",
         url: "https://github.com/x/commit/agent01",
         message: "fix: directo",
+        authorName: "agent-runner",
         authorEmail: AGENT,
+        committerName: "agent-runner",
         committerEmail: AGENT,
       },
     ]);
@@ -112,6 +141,6 @@ describe("createMainGuard", () => {
       compare: [{ sha: "x", html_url: "u", commit: { message: "m", author: null, committer: null } }],
     });
 
-    await expect(createMainGuard(octokit, repo, AGENT).check("main", "base111")).resolves.toEqual([]);
+    await expect(createMainGuard(octokit, repo).check("main", "base111", IDENTITY)).resolves.toEqual([]);
   });
 });

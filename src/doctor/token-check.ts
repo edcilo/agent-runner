@@ -1,4 +1,5 @@
 import type { Mirror } from "../sandbox/mirror.js";
+import type { GitIdentity } from "../sandbox/prompts.js";
 import type { SbxClient } from "../sandbox/sbx.js";
 
 /**
@@ -13,6 +14,8 @@ export interface TokenCheckDeps {
   sbx: Pick<SbxClient, "create" | "setGitHubToken" | "exec" | "remove">;
   /** Vencimiento del token (undefined si no vence). */
   expiresAt(): Promise<number | undefined>;
+  /** Identidad de los commits del agente (lee la cuenta dueña del token, como en cada tarea). */
+  identity(): Promise<GitIdentity>;
   now(): number;
 }
 
@@ -50,6 +53,17 @@ export async function checkAgentToken(deps: TokenCheckDeps, options: TokenCheckO
       : daysLeft < 0
         ? { name: "Vencimiento", ok: false, detail: `venció el ${new Date(expiresAt!).toISOString().slice(0, 10)}` }
         : { name: "Vencimiento", ok: true, detail: `vence en ${daysLeft} días` },
+  );
+
+  steps.push(
+    await deps.identity().then(
+      ({ name, email }) => ({ name: "Identidad de los commits", ok: true, detail: `${name} <${email}>` }),
+      (error: unknown) => ({
+        name: "Identidad de los commits",
+        ok: false,
+        detail: `no se pudo leer la cuenta del token: ${(error as Error).message}`,
+      }),
+    ),
   );
 
   const name = options.sandboxName;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  AGENT_GIT_IDENTITY,
+  agentGitIdentity,
   agentBranch,
   buildClaudeCommand,
   buildSetupCommand,
@@ -27,11 +27,11 @@ describe("agentBranch", () => {
   });
 });
 
-describe("AGENT_GIT_IDENTITY", () => {
-  it("usa una identidad propia con correo noreply de GitHub", () => {
-    expect(AGENT_GIT_IDENTITY).toEqual({
+describe("agentGitIdentity", () => {
+  it("firma como agent-runner con el correo noreply de la cuenta dueña del token del agente", () => {
+    expect(agentGitIdentity({ id: 1234, login: "edcilo" })).toEqual({
       name: "agent-runner",
-      email: "agent-runner@users.noreply.github.com",
+      email: "1234+edcilo@users.noreply.github.com",
     });
   });
 });

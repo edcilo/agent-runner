@@ -57,7 +57,7 @@ import { createSandboxAgent } from "./sandbox/agent-runner.js";
 import { createSandboxState } from "./sandbox/lifecycle.js";
 import { formatSandboxList, listSandboxes, resetSandbox } from "./orchestrator/sandbox-admin.js";
 import { repoPaths, repoSandboxName } from "./config/paths.js";
-import { AGENT_GIT_IDENTITY, agentBranch } from "./sandbox/prompts.js";
+import { agentBranch, agentGitIdentity } from "./sandbox/prompts.js";
 import { createMirrorDeps, syncMirror } from "./sandbox/mirror.js";
 import { createRunLog } from "./sandbox/run-log.js";
 import { createSbxClient } from "./sandbox/sbx.js";
@@ -139,7 +139,12 @@ function createRealAgent(config: Config, octokit: Octokit, log: (message: string
         syncMirror(createMirrorDeps(runner), { path: agent.mirrorDir, owner, repo, token, branch }),
       pulls: createPullRequestFinder(octokit, { owner, repo }),
       modelFor: (task) => selectModel(task.labels, agent.model, log),
-      mainGuard: createMainGuard(octokit, { owner, repo }, AGENT_GIT_IDENTITY.email),
+      // La cuenta dueña del token del agente firma sus commits (correo noreply); con el token del agente.
+      gitIdentity: async () => {
+        const { data } = await new Octokit({ auth: requireSandboxToken(config) }).rest.users.getAuthenticated();
+        return agentGitIdentity(data);
+      },
+      mainGuard: createMainGuard(octokit, { owner, repo }),
       branches: createBranchFinder(octokit, { owner, repo }),
       runLog: createRunLog(agent.logsDir),
       sandboxState: createSandboxState(agent.sandboxStateFile),
@@ -668,6 +673,7 @@ export async function checkTokenCommand(): Promise<{ text: string; ok: boolean }
         }),
       sbx: createSbxClient(runner),
       expiresAt: () => readTokenExpiration(new Octokit({ auth: token })),
+      identity: async () => agentGitIdentity((await new Octokit({ auth: token }).rest.users.getAuthenticated()).data),
       now: () => Date.now(),
     },
     {
