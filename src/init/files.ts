@@ -49,7 +49,8 @@ export async function detectStack(root: RootFiles): Promise<StackInfo> {
     } else {
       stack.image = `node:${await nodeMajor(root)}-alpine`;
       const install = has("pnpm-lock.yaml")
-        ? 'sh -c "corepack enable && pnpm install --frozen-lockfile"'
+        ? // El store va en node_modules: sin --store-dir, pnpm lo crea en la raíz del volumen (el repo).
+          'sh -c "corepack enable && pnpm install --frozen-lockfile --store-dir node_modules/.pnpm-store"'
         : has("yarn.lock")
           ? 'sh -c "corepack enable && yarn install"'
           : "npm install --no-audit --no-fund";

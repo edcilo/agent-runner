@@ -33,11 +33,13 @@ describe("detectStack", () => {
     expect((await detectStack(tree({ "package.json": '{"engines":{"node":">=20"}}' }))).image).toBe("node:20-alpine");
   });
 
-  it("pnpm con lockfile congelado", async () => {
+  it("pnpm con lockfile congelado y el store dentro de node_modules (no en el repo)", async () => {
     const stack = await detectStack(tree({ "package.json": "{}", "pnpm-lock.yaml": "" }));
 
+    // Sin --store-dir, pnpm crea .pnpm-store/ en la raíz del volumen montado: dentro del repo y sin ignorar.
     expect(stack.setup).toBe(
-      'docker run --rm -v "$PWD":/work -w /work node:24-alpine sh -c "corepack enable && pnpm install --frozen-lockfile"',
+      'docker run --rm -v "$PWD":/work -w /work node:24-alpine sh -c "corepack enable && ' +
+        'pnpm install --frozen-lockfile --store-dir node_modules/.pnpm-store"',
     );
   });
 
