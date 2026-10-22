@@ -211,7 +211,7 @@ Versionada con el código. El orquestador la lee **siempre desde la rama por def
 
 Sin `verify` ni `image`, el agente usa lo que ya hay en el sandbox. En ningún caso adivina el stack ni instala lenguajes por su cuenta: si no puede verificar, abre el PR en borrador.
 
-### Configuración de la Mac (variables de entorno)
+### Configuración de la Mac (variables de entorno y `config.env`)
 
 | Variable | Obligatoria | Por defecto |
 |---|---|---|
@@ -228,6 +228,16 @@ Sin `verify` ni `image`, el agente usa lo que ya hay en el sandbox. En ningún c
 | `AGENT_MAX_CONCURRENT` | No | `2` (agentes a la vez en la Mac, sumando todos los repos; lugares en `<AGENT_HOME>/slots/`) |
 | `AGENT_SLOT_WAIT_MINUTES` | No | `30` (espera máxima por un lugar libre antes de fallar con `busy`) |
 | `AGENT_TOKEN_EXPIRY_WARN_DAYS` | No | `14` (aviso de tokens por vencer) |
+
+**Dónde se ponen:**
+- `GH_TOKEN`, `AGENT_SANDBOX_GH_TOKEN` y `AGENT_REPO` las ponen los workflows (secrets y `github.repository`).
+- Los ajustes de operación (`AGENT_MAX_CONCURRENT` y los demás `AGENT_*`, salvo `AGENT_HOME`) van en **`~/.agent-runner/config.env`** (`<AGENT_HOME>/config.env`), el archivo global de la Mac, una línea `KEY=VALUE` cada uno:
+  ```bash
+  # ~/.agent-runner/config.env
+  AGENT_MAX_CONCURRENT=1
+  ```
+  Lo leen todos los runners en cada tarea, así que un cambio aplica desde la siguiente sin reiniciar nada. Solo admite esas claves: nunca tokens. Un valor inválido hace fallar al comando nombrando el archivo y la línea.
+- Una variable de entorno gana sobre `config.env`, por ejemplo una línea en `~/.agent-runner/<owner>/<repo>/runner/.env` (requiere reiniciar ese runner con `./svc.sh stop && ./svc.sh start`). Sirve para una excepción de un repo, pero no para los ajustes globales (`AGENT_MAX_CONCURRENT`, `AGENT_SLOT_WAIT_MINUTES`): cada runner aplica su valor sobre los mismos lugares, y con valores distintos el límite deja de ser global. `doctor` muestra `config.env` y avisa si el `.env` del runner define alguno de esos ajustes.
 
 Solo se lee `GH_TOKEN`, nunca `GITHUB_TOKEN`. Los errores de configuración nunca muestran el valor recibido. Sin `AGENT_SANDBOX_GH_TOKEN`, el agente real se niega a arrancar antes de tocar el issue.
 

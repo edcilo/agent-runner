@@ -195,6 +195,69 @@ export async function withGhCliToken(
   return token ? { ...env, GH_TOKEN: token } : env;
 }
 
+/**
+ * Ajustes de operación que admite `<AGENT_HOME>/config.env`, el archivo global de la Mac. Nunca tokens
+ * ni el repo (vienen de los workflows), ni AGENT_HOME (define dónde está el archivo).
+ */
+export const MAC_CONFIG_KEYS = [
+  "AGENT_MAX_CONCURRENT",
+  "AGENT_SLOT_WAIT_MINUTES",
+  "AGENT_MAX_TURNS",
+  "AGENT_KEEP_SANDBOX",
+  "AGENT_RETENTION_DAYS",
+  "AGENT_SANDBOX_MAX_AGE_DAYS",
+  "AGENT_READY_EXPIRY_HOURS",
+  "AGENT_USAGE_LIMIT_MAX_RETRIES",
+  "AGENT_TOKEN_EXPIRY_WARN_DAYS",
+] as const;
+
+const MAC_CONFIG_KEY_SET = new Set<string>(MAC_CONFIG_KEYS);
+
+export function macConfigPath(env: Record<string, string | undefined>): string {
+  return join(env.AGENT_HOME?.trim() || join(env.HOME ?? homedir(), ".agent-runner"), "config.env");
+}
+
+/** `KEY=VALUE` por línea, con `#` para comentarios y comillas opcionales. Los errores nunca muestran el valor. */
+export function parseMacConfigFile(text: string): Record<string, string> {
+  const values: Record<string, string> = {};
+  text.split("\n").forEach((raw, index) => {
+    const line = raw.trim();
+    if (!line || line.startsWith("#")) return;
+    const equals = line.indexOf("=");
+    if (equals < 1) throw new ConfigError(`línea ${index + 1}: se esperaba KEY=VALUE`);
+    const key = line.slice(0, equals).trim();
+    if (!MAC_CONFIG_KEY_SET.has(key)) {
+      throw new ConfigError(`línea ${index + 1}: ${key} no se admite (solo ${MAC_CONFIG_KEYS.join(", ")})`);
+    }
+    values[key] = line
+      .slice(equals + 1)
+      .trim()
+      .replace(/^(["'])(.*)\1$/, "$2");
+  });
+  return values;
+}
+
+/**
+ * Agrega los valores de `config.env` (global de la Mac, lo leen todos los runners en cada tarea) al
+ * entorno. Una variable de entorno con valor gana sobre el archivo; sin archivo, el entorno queda igual.
+ */
+export function withMacConfigFile(
+  env: Record<string, string | undefined>,
+  read: (path: string) => string | undefined,
+): Record<string, string | undefined> {
+  const path = macConfigPath(env);
+  const text = read(path);
+  if (text === undefined) return env;
+  let file: Record<string, string>;
+  try {
+    file = parseMacConfigFile(text);
+  } catch (error) {
+    throw new ConfigError(`Configuración inválida en ${path}: ${(error as Error).message}`);
+  }
+  const fromEnv = Object.fromEntries(Object.entries(env).filter(([, value]) => value?.trim()));
+  return { ...file, ...fromEnv };
+}
+
 /** Token del agente; obligatorio solo cuando se usa el agente real (no `--simulate`). */
 export function requireSandboxToken(config: Config): string {
   if (!config.agent.sandboxToken) {

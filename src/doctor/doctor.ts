@@ -4,6 +4,7 @@ import {
   cliVersionCheck,
   fileChecks,
   githubChecks,
+  macConfigChecks,
   runnerLocalChecks,
   runnerRemoteCheck,
   sbxCheck,
@@ -12,6 +13,7 @@ import {
   tokenTestCheck,
   type Check,
   type FileChecksInput,
+  type MacConfigInput,
   type RemoteRunner,
   type RunnerLocalInput,
   type TemplateImage,
@@ -39,6 +41,8 @@ export interface DoctorDeps {
   /** Workflows reutilizables del paquete en `@v0`, por ruta. */
   packageWorkflows(): Promise<Record<string, string>>;
   runnerLocal(): Promise<RunnerLocalInput>;
+  /** `config.env` global de la Mac y el `.env` del runner. */
+  macConfig(): Promise<MacConfigInput>;
   runners(): Promise<RemoteRunner[]>;
   templates(): Promise<TemplateImage[]>;
   /** Salida de `sbx diagnose` (stdout y stderr). */
@@ -79,6 +83,7 @@ export async function runDoctor(deps: DoctorDeps, options: DoctorOptions): Promi
   await section("Paquete", deps.accessLevel, (level) => [accessCheck(level)]);
   await section("Paquete", deps.packageWorkflows, (workflows) => [cliVersionCheck(deps.version, workflows)]);
   await section("Runner (Mac)", deps.runnerLocal, runnerLocalChecks);
+  await section("Runner (Mac)", deps.macConfig, macConfigChecks);
   await section("Runner (GitHub)", deps.runners, (runners) => [runnerRemoteCheck(runners)]);
   await section("Sandbox", deps.sbxDiagnose, (output) => [sbxCheck(output)]);
   if (files?.template !== undefined) {

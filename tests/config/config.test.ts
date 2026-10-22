@@ -3,8 +3,11 @@ import {
   combineConfig,
   ConfigError,
   loadMacConfig,
+  macConfigPath,
+  parseMacConfigFile,
   requireSandboxToken,
   withGhCliToken,
+  withMacConfigFile,
   withTimeoutMinutes,
 } from "../../src/config/config.js";
 import { parseRepoConfig } from "../../src/config/repo-config.js";
@@ -314,5 +317,80 @@ describe("withGhCliToken", () => {
 
     expect(result).toEqual(env);
     expect(() => loadMacConfig(result)).toThrow(/GH_TOKEN/);
+  });
+});
+
+describe("parseMacConfigFile", () => {
+  it("lee KEY=VALUE e ignora comentarios, líneas vacías y comillas", () => {
+    const text = '# límite global\n\nAGENT_MAX_CONCURRENT=1\nAGENT_SLOT_WAIT_MINUTES = "45"\nAGENT_KEEP_SANDBOX=\'true\'\n';
+
+    expect(parseMacConfigFile(text)).toEqual({
+      AGENT_MAX_CONCURRENT: "1",
+      AGENT_SLOT_WAIT_MINUTES: "45",
+      AGENT_KEEP_SANDBOX: "true",
+    });
+  });
+
+  it("rechaza tokens y el repo sin mostrar el valor", () => {
+    for (const key of ["GH_TOKEN", "AGENT_SANDBOX_GH_TOKEN", "AGENT_REPO", "AGENT_HOME"]) {
+      const error = (() => {
+        try {
+          parseMacConfigFile(`${key}=secreto123`);
+        } catch (e) {
+          return e as Error;
+        }
+      })();
+      expect(error).toBeInstanceOf(ConfigError);
+      expect(error?.message).toContain(key);
+      expect(error?.message).not.toContain("secreto123");
+    }
+  });
+
+  it("rechaza claves desconocidas (p. ej. erratas) y líneas sin =", () => {
+    expect(() => parseMacConfigFile("AGENT_MAX_CONCURENT=1")).toThrow(/línea 1.*AGENT_MAX_CONCURENT/);
+    expect(() => parseMacConfigFile("# ok\nAGENT_MAX_CONCURRENT")).toThrow(/línea 2/);
+  });
+});
+
+describe("macConfigPath", () => {
+  it("está en AGENT_HOME, o en ~/.agent-runner", () => {
+    expect(macConfigPath({ AGENT_HOME: "/datos/agent" })).toBe("/datos/agent/config.env");
+    expect(macConfigPath({ HOME: "/Users/ana" })).toBe("/Users/ana/.agent-runner/config.env");
+  });
+});
+
+describe("withMacConfigFile", () => {
+  const env = { ...baseEnv, HOME: "/Users/ana" };
+  const reads: string[] = [];
+  const file = (text: string | undefined) => (path: string) => {
+    reads.push(path);
+    return text;
+  };
+
+  it("usa los valores del archivo global", () => {
+    const config = loadMacConfig(withMacConfigFile(env, file("AGENT_MAX_CONCURRENT=1\n")));
+
+    expect(config.agent.maxConcurrent).toBe(1);
+    expect(reads.at(-1)).toBe("/Users/ana/.agent-runner/config.env");
+  });
+
+  it("la variable de entorno gana sobre el archivo; una vacía no cuenta", () => {
+    const text = "AGENT_MAX_CONCURRENT=1\nAGENT_SLOT_WAIT_MINUTES=5\n";
+
+    const config = loadMacConfig(
+      withMacConfigFile({ ...env, AGENT_MAX_CONCURRENT: "3", AGENT_SLOT_WAIT_MINUTES: " " }, file(text)),
+    );
+
+    expect(config.agent.maxConcurrent).toBe(3);
+    expect(config.agent.slotWaitMinutes).toBe(5);
+  });
+
+  it("sin archivo deja el entorno igual (valores por defecto)", () => {
+    expect(withMacConfigFile(env, file(undefined))).toEqual(env);
+    expect(loadMacConfig(withMacConfigFile(env, file(undefined))).agent.maxConcurrent).toBe(2);
+  });
+
+  it("un archivo inválido falla nombrando la ruta", () => {
+    expect(() => withMacConfigFile(env, file("GH_TOKEN=x"))).toThrow(/config\.env/);
   });
 });

@@ -1,3 +1,5 @@
+import { join } from "node:path";
+import { MAC_CONFIG_KEYS } from "../config/config.js";
 import type { InitGithubResult } from "../init/github.js";
 import type { PlannedFile } from "../init/files.js";
 import { compareVersions, installCommand, PACKAGE_REPO } from "../version.js";
@@ -277,6 +279,48 @@ export interface RemoteRunner {
 }
 
 export const RUNNER_NAME = "mac-agent";
+
+export interface MacConfigInput {
+  /** `<AGENT_HOME>/config.env`. */
+  path: string;
+  /** Sus valores; undefined si no existe. */
+  values: Record<string, string> | undefined;
+  runnerDir: string;
+  /** Contenido del `.env` del runner, si existe. */
+  runnerEnv: string | undefined;
+}
+
+/** El archivo global de la Mac y los ajustes que el `.env` de este runner pisa (ganan sobre config.env). */
+export function macConfigChecks({ path, values, runnerDir, runnerEnv }: MacConfigInput): Check[] {
+  const section = "Runner (Mac)";
+  const entries = Object.entries(values ?? {});
+  const checks: Check[] = [
+    {
+      section,
+      name: "Configuración global",
+      status: "ok",
+      detail:
+        values === undefined
+          ? `sin ${path}: valores por defecto`
+          : `${path}: ${entries.length ? entries.map(([key, value]) => `${key}=${value}`).join(", ") : "vacío"}`,
+    },
+  ];
+  const overridden = (runnerEnv ?? "")
+    .split("\n")
+    .map((line) => line.split("=")[0]?.trim() ?? "")
+    .filter((key) => (MAC_CONFIG_KEYS as readonly string[]).includes(key));
+  if (overridden.length) {
+    const envFile = join(runnerDir, ".env");
+    checks.push({
+      section,
+      name: "Runner .env",
+      status: "warn",
+      detail: `${envFile} define ${overridden.join(", ")}: en este runner gana sobre config.env`,
+      fix: `Quítalo de ${envFile}, ponlo en ${path} y reinicia el runner (cd ${runnerDir} && ./svc.sh stop && ./svc.sh start)`,
+    });
+  }
+  return checks;
+}
 
 export function runnerRemoteCheck(runners: readonly RemoteRunner[]): Check {
   const base = { section: "Runner (GitHub)", name: RUNNER_NAME };

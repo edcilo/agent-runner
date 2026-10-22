@@ -6,6 +6,7 @@ import {
   fileChecks,
   formatDoctor,
   githubChecks,
+  macConfigChecks,
   requiredCliVersion,
   runnerLocalChecks,
   runnerRemoteCheck,
@@ -225,6 +226,35 @@ describe("runnerLocalChecks", () => {
     expect(checks[1]!.fix).toBe(`cd ${dir} && ./svc.sh start`);
     expect(checks[2]!.fix).toMatch(/plutil -replace SessionCreate -bool false/);
     expect(checks[3]!.detail).toMatch(/sbx, docker/);
+  });
+});
+
+describe("macConfigChecks", () => {
+  const base = { path: "/Users/ana/.agent-runner/config.env", runnerDir: "/r", runnerEnv: "LANG=en_US.UTF-8\n" };
+
+  it("sin config.env: valores por defecto", () => {
+    expect(macConfigChecks({ ...base, values: undefined })).toEqual([
+      expect.objectContaining({ name: "Configuración global", status: "ok", detail: expect.stringMatching(/valores por defecto/) }),
+    ]);
+  });
+
+  it("con config.env muestra sus valores", () => {
+    const [check] = macConfigChecks({ ...base, values: { AGENT_MAX_CONCURRENT: "1" } });
+
+    expect(check).toMatchObject({ status: "ok" });
+    expect(check?.detail).toContain("/Users/ana/.agent-runner/config.env: AGENT_MAX_CONCURRENT=1");
+  });
+
+  it("avisa si el .env del runner define un ajuste global (gana sobre config.env)", () => {
+    const checks = macConfigChecks({
+      ...base,
+      values: { AGENT_MAX_CONCURRENT: "1" },
+      runnerEnv: "LANG=en_US.UTF-8\nAGENT_MAX_CONCURRENT=2\n",
+    });
+
+    expect(checks[1]).toMatchObject({ name: "Runner .env", status: "warn" });
+    expect(checks[1]?.detail).toContain("AGENT_MAX_CONCURRENT");
+    expect(checks[1]?.fix).toMatch(/\/r\/\.env.*config\.env.*svc\.sh/s);
   });
 });
 

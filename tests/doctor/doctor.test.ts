@@ -43,6 +43,7 @@ function fakeDeps(overrides: Partial<DoctorDeps> = {}) {
       loaded: true,
       missingBins: [],
     }),
+    macConfig: async () => ({ path: "/h/config.env", values: { AGENT_MAX_CONCURRENT: "1" }, runnerDir: "/r", runnerEnv: undefined }),
     runners: async () => [{ name: "mac-agent", status: "online", busy: false, labels: ["agent"] }],
     templates: async () => [],
     sbxDiagnose: async () => "  ✓ Daemon — healthy\n  ✓ Authentication — authenticated",
@@ -66,6 +67,16 @@ function fakeDeps(overrides: Partial<DoctorDeps> = {}) {
 const options = { sandboxTest: true, timeoutMs: 60_000, pollMs: 1000 };
 
 describe("runDoctor", () => {
+  it("muestra la configuración global de la Mac junto al runner", async () => {
+    const { deps } = fakeDeps();
+
+    const checks = await runDoctor(deps, { ...options, sandboxTest: false });
+
+    expect(checks).toContainEqual(
+      expect.objectContaining({ section: "Runner (Mac)", name: "Configuración global", detail: "/h/config.env: AGENT_MAX_CONCURRENT=1" }),
+    );
+  });
+
   it("con todo bien, lanza la prueba del token y espera a que termine", async () => {
     const { deps, calls } = fakeDeps();
     const checks = await runDoctor(deps, options);

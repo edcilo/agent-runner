@@ -1,4 +1,5 @@
 import { Octokit } from "octokit";
+import { readFileSync } from "node:fs";
 import { access, constants, readdir } from "node:fs/promises";
 import { createInterface } from "node:readline/promises";
 import { homedir } from "node:os";
@@ -7,8 +8,11 @@ import {
   combineConfig,
   LABELS,
   loadMacConfig,
+  macConfigPath,
+  parseMacConfigFile,
   requireSandboxToken,
   withGhCliToken,
+  withMacConfigFile,
   withTimeoutMinutes,
   type Config,
 } from "./config/config.js";
@@ -79,9 +83,24 @@ export interface RunCommandOptions {
   timeoutMinutes?: number;
 }
 
+/** `<AGENT_HOME>/config.env`; que no exista no es un error. */
+function readMacConfigFile(path: string): string | undefined {
+  try {
+    return readFileSync(path, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
+}
+
+/** Configuración de la Mac: el entorno más el archivo global `config.env` (el entorno gana). */
+function loadMac(env: Record<string, string | undefined>) {
+  return loadMacConfig(withMacConfigFile(env, readMacConfigFile));
+}
+
 /** Variables de la Mac + `.github/agent-runner.yml` leído desde la rama por defecto del repositorio. */
 export async function loadConfig(env: Record<string, string | undefined> = process.env): Promise<Config> {
-  const mac = loadMacConfig(env);
+  const mac = loadMac(env);
   const octokit = new Octokit({ auth: mac.github.token });
   return combineConfig(mac, await loadRepoConfig(createRepoFiles(octokit, mac.github)));
 }
@@ -215,7 +234,7 @@ export async function closeCommand({ issue }: { issue: number }): Promise<CloseR
 
 /** Solo necesita el token y el repositorio: no lee `.github/agent-runner.yml`. */
 export async function mergedCommand({ pr }: { pr: number }): Promise<MergedResult> {
-  const { github } = loadMacConfig(process.env);
+  const { github } = loadMac(process.env);
   const octokit = new Octokit({ auth: github.token });
   const repo = { owner: github.owner, repo: github.repo };
   const issues = createIssueGateway(octokit, repo);
@@ -367,7 +386,7 @@ export interface InitCommandOptions {
  * directo si el repo está vacío). Solo necesita GH_TOKEN, con el scope `workflow` para los workflows.
  */
 export async function initCommand({ repo, dryRun, yes, answers: flags }: InitCommandOptions, ask?: Ask) {
-  const mac = loadMacConfig(await macEnv(repo));
+  const mac = loadMac(await macEnv(repo));
   const octokit = new Octokit({ auth: mac.github.token });
   const files = createRepoFiles(octokit, mac.github);
   const github = await initGithub(createInitGithubGateway(octokit, mac.github, files), repo, { dryRun });
@@ -463,7 +482,7 @@ export async function initCommandWithPrompts(options: InitCommandOptions) {
 
 /** `sandbox reset`: con `repo`, actúa sobre ese repositorio en lugar de AGENT_REPO. */
 export async function sandboxResetCommand({ repo, force }: { repo?: string; force: boolean }) {
-  const mac = loadMacConfig(repo ? { ...process.env, AGENT_REPO: repo } : process.env);
+  const mac = loadMac(repo ? { ...process.env, AGENT_REPO: repo } : process.env);
   const octokit = new Octokit({ auth: mac.github.token });
   return resetSandbox(
     {
@@ -509,7 +528,7 @@ const RUNNER_BINS = ["node", "agent-runner", "gh", "git", "docker", "sbx"];
 
 /** `doctor owner/name`: solo lectura, salvo el diagnóstico con la prueba del token del agente. */
 export async function doctorCommand({ repo, sandboxTest }: { repo: string; sandboxTest: boolean }) {
-  const mac = loadMacConfig(await macEnv(repo));
+  const mac = loadMac(await macEnv(repo));
   const octokit = new Octokit({ auth: mac.github.token });
   // Solo owner y repo: mac.github lleva el token, que no debe ir en los parámetros de una petición.
   const ref = { owner: mac.github.owner, repo: mac.github.repo };
@@ -606,6 +625,16 @@ export async function doctorCommand({ repo, sandboxTest }: { repo: string; sandb
         plist,
         loaded,
         missingBins,
+      };
+    },
+    async macConfig() {
+      const path = macConfigPath(process.env);
+      const text = readMacConfigFile(path);
+      return {
+        path,
+        values: text === undefined ? undefined : parseMacConfigFile(text),
+        runnerDir,
+        runnerEnv: await readText(join(runnerDir, ".env")),
       };
     },
     async runners() {
