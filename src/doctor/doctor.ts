@@ -80,7 +80,7 @@ export async function runDoctor(deps: DoctorDeps, options: DoctorOptions): Promi
   if (github?.outcome === "refused") return checks;
   const files = await section("Archivos", deps.files, ({ input }) => fileChecks(input));
   await section("Secrets", deps.secretNames, (names) => secretChecks(deps.repo, names));
-  await section("Paquete", deps.accessLevel, (level) => [accessCheck(level)]);
+  await section("Paquete", deps.accessLevel, (level) => [accessCheck(level, deps.repo)]);
   await section("Paquete", deps.packageWorkflows, (workflows) => [cliVersionCheck(deps.version, workflows)]);
   await section("Runner (Mac)", deps.runnerLocal, runnerLocalChecks);
   await section("Runner (Mac)", deps.macConfig, macConfigChecks);

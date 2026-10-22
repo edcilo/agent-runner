@@ -130,9 +130,21 @@ export function secretChecks(repo: string, existing: readonly string[]): Check[]
 
 // --- Paquete: acceso a los workflows reutilizables y versión del CLI ---
 
-export function accessCheck(level: string | undefined): Check {
+export function accessCheck(level: string | undefined, repo: string): Check {
   const name = "Acceso a los workflows";
   const section = "Paquete";
+  // Con access_level=user, GitHub solo deja llamar a los workflows desde repos del mismo dueño.
+  const packageOwner = PACKAGE_REPO.split("/")[0]!;
+  const owner = repo.split("/")[0]!;
+  if (owner.toLowerCase() !== packageOwner.toLowerCase()) {
+    return {
+      section,
+      name,
+      status: "fail",
+      detail: `${repo} es de ${owner}: los workflows de ${PACKAGE_REPO} solo se pueden usar desde repos de ${packageOwner}`,
+      fix: `Usa un repo de ${packageOwner} (o transfiérelo a esa cuenta)`,
+    };
+  }
   if (level === undefined) {
     return {
       section,

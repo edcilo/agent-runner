@@ -29,7 +29,7 @@ El issue se agrega solo al tablero, en la columna **Backlog**. Todavía no se di
 
 ```bash
 gh issue create --repo {{repo}} --project "{{projectTitle}}" \
-  --title "Agregar generador de slugs en playground" --body-file tarea.md
+  --title "Agregar función para generar slugs" --body-file tarea.md
 ```
 
 Con `gh` hay que pasar `--project` explícitamente, y `tarea.md` debe usar los mismos encabezados que la plantilla (ver [Sin la plantilla](#sin-la-plantilla)).
@@ -46,45 +46,47 @@ El agente **solo sabe lo que escribas aquí** y lo que haya en el código del re
 | **Criterios de aceptación** | Sí | Condiciones **verificables**, una por línea (`- [ ] …`). Con ellas el agente decide si terminó. |
 | **Archivos o módulos implicados** | No | Rutas o módulos que probablemente haya que tocar. Le ahorran tiempo de exploración. |
 | **Restricciones** | No | Lo que **no** debe hacer: dependencias nuevas, carpetas fuera de alcance, etc. |
-| **Cómo verificar** | Sí | Comandos que comprueban el resultado (tests, scripts). El agente los ejecuta antes de abrir el PR. |
+| **Cómo verificar** | Sí | Comandos que comprueban el resultado (tests, scripts). El agente los ejecuta antes de abrir el PR, además de la verificación del repo (`sandbox.verify` en `.github/agent-runner.yml`). |
 | **Rama destino** | No | Rama a la que irá el PR, si no es la configurada (`pullRequest.base`). Debe existir. Cambiarla mientras el agente trabaja reencola la tarea, y en la reejecución el agente mueve su rama y el PR a la nueva base. |
 
 **Consejos para una buena tarea**
-- **Criterios con ejemplos concretos de entrada y salida:** "`slug.sh "Hola Mundo"` imprime `hola-mundo`" es mejor que "convierte bien el texto".
-- **Pide los tests en los criterios:** por ejemplo, "Existe `slug.test.sh` y termina con código 0".
+- **Criterios con ejemplos concretos de entrada y salida:** "`slugify("Hola Mundo")` devuelve `hola-mundo`" es mejor que "convierte bien el texto".
+- **Pide los tests en los criterios:** por ejemplo, "Hay tests para los casos de los criterios y pasan".
 - **Una tarea, un PR.** Si la tarea es grande, divídela en varios issues: el agente tiene un límite de {{timeoutMinutes}} min por ejecución.
 - **No pidas cambios en `.github/workflows/`:** el token del agente no puede modificarlos y el push fallaría. Las rutas de `agent.protectedPaths` (por defecto, `.github/`) solo las toca si la tarea lo pide explícitamente, y tendrías que revisar esos cambios con especial cuidado.
 - **Si "Cómo verificar" no pasa,** el agente abre el PR **en borrador** y la tarea queda como fallida (*Blocked*).
 
 ### Ejemplo completo
 
+Adáptalo a tu repo: rutas, lenguaje y comandos de verificación.
+
 ```markdown
-Título: Agregar generador de slugs en playground
+Título: Agregar función para generar slugs
 
 Objetivo
-  Agregar `playground/slug.sh`, que convierta el texto recibido como primer argumento
-  en un slug: minúsculas, sin acentos y con espacios convertidos en guiones.
+  Agregar una función `slugify(texto)` que convierta un título en un slug:
+  minúsculas, sin acentos y con espacios convertidos en guiones.
 
 Contexto
-  Utilidad de ejemplo para `playground/`, pensada para generar nombres de archivo a partir de títulos.
+  Los nombres de archivo y las URLs se generan hoy a mano a partir de los títulos.
+  La función se usará en el formulario de publicación.
 
 Criterios de aceptación
-  - [ ] `sh playground/slug.sh "Hola Mundo"` imprime `hola-mundo`.
-  - [ ] Los acentos se eliminan: `sh playground/slug.sh "Canción Ñandú"` imprime `cancion-nandu`.
+  - [ ] `slugify("Hola Mundo")` devuelve `hola-mundo`.
+  - [ ] Los acentos se eliminan: `slugify("Canción Ñandú")` devuelve `cancion-nandu`.
   - [ ] Los guiones repetidos se colapsan y se quitan los del inicio y el final.
-  - [ ] Sin argumento: mensaje de uso en stderr y código 1.
-  - [ ] Existe `playground/slug.test.sh`, que verifica estos casos y termina con código 0.
+  - [ ] Un texto vacío devuelve una cadena vacía.
+  - [ ] Hay tests para estos casos y pasan.
 
 Archivos o módulos implicados
-  - playground/slug.sh
-  - playground/slug.test.sh
+  - src/utils/ (módulo nuevo)
 
 Restricciones
-  - No modificar nada fuera de `playground/`.
-  - Solo POSIX `sh` y utilidades estándar.
+  - No agregar dependencias nuevas.
+  - No cambiar el formulario de publicación (solo la función y sus tests).
 
 Cómo verificar
-  sh playground/slug.test.sh
+  npm test
 ```
 
 ### Sin la plantilla
@@ -152,7 +154,7 @@ El comentario de fallo siempre trae el **motivo** y **qué hacer**. Los casos m�
 | **PR en borrador** (la verificación no pasó) | Revisa el PR. Corrige o aclara la tarea y vuelve a poner `agent:ready` (retoma la rama). |
 | **Tiempo agotado** (`timeout`) | El comentario muestra el **último progreso**. Divide la tarea (o aumenta `agent.timeoutMinutes` en `.github/agent-runner.yml`) y vuelve a poner `agent:ready`. |
 | **Límite de uso de Claude** | **Nada:** el mantenimiento la reintenta sola cuando se reinicia el límite (hasta 3 veces). |
-| **⏳ En espera de un lugar libre** | **Nada:** la Mac ya tiene el máximo de agentes trabajando (2, sumando todos los repos). La tarea empieza en cuanto se libere uno. Si en 30 min no hay lugar, falla con `busy` y el mantenimiento la reintenta sola (hasta 3 veces). `agent-runner status` muestra quién ocupa cada lugar. |
+| **⏳ En espera de un lugar libre** | **Nada:** la Mac ya tiene el máximo de agentes trabajando, sumando todos los repos (2 por defecto; se cambia en `~/.agent-runner/config.env`). La tarea empieza en cuanto se libere uno. Si la espera se agota (30 min por defecto), falla con `busy` y el mantenimiento la reintenta sola (hasta 3 veces). `agent-runner status` muestra quién ocupa cada lugar. |
 | **Interrumpida** (job cancelado o Mac reiniciada) | Vuelve a poner `agent:ready`. |
 | **Sin PR** | Revisa el resumen del agente en el comentario y aclara la tarea. |
 | ⚠️ **Push a una rama protegida** (`main` u otra de `protectedBranches`) | Revisa los commits listados y revierte los que no correspondan. Nada se revierte ni se reintenta solo. |

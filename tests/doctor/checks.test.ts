@@ -134,17 +134,24 @@ describe("secretChecks", () => {
 
 describe("accessCheck", () => {
   it("acepta el acceso a nivel usuario", () => {
-    expect(accessCheck("user").status).toBe("ok");
+    expect(accessCheck("user", "edcilo/web").status).toBe("ok");
   });
 
   it("otro nivel falla con el comando para corregirlo", () => {
-    const check = accessCheck("none");
+    const check = accessCheck("none", "edcilo/web");
     expect(check.status).toBe("fail");
     expect(check.fix).toMatch(/access_level=user/);
   });
 
   it("si no se pudo leer, avisa", () => {
-    expect(accessCheck(undefined).status).toBe("warn");
+    expect(accessCheck(undefined, "edcilo/web").status).toBe("warn");
+  });
+
+  it("un repo de otra cuenta falla: access_level=user solo vale para los repos del mismo dueño", () => {
+    const check = accessCheck("user", "acme/web");
+    expect(check.status).toBe("fail");
+    expect(check.detail).toMatch(/acme.*edcilo/);
+    expect(accessCheck("user", "EdCilo/web").status).toBe("ok");
   });
 });
 
