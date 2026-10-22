@@ -123,7 +123,8 @@ No se usa `npm i -g git+ssh://…#vX.Y.Z`: en una instalación global, npm prepa
 #     que lo importa. Van en un PR desde agent-runner/init, o en un commit directo si el repo está vacío.
 #     Sin config, pregunta (si stdin es una terminal) los usuarios permitidos, la rama destino, las ramas
 #     protegidas, el modelo y setup/verify/image, con valores sugeridos según el stack (package.json y su
-#     lockfile, .nvmrc, go.mod, Cargo.toml; avisa si hay compose o Dockerfile). Vacío acepta la sugerencia
+#     lockfile, .nvmrc, go.mod, Cargo.toml; avisa si hay compose o Dockerfile, y si hay Prettier, qué archivos
+#     generados faltan en .prettierignore). Vacío acepta la sugerencia
 #     y `-` la quita. Con --yes, o con las opciones, no pregunta. El placeholder de "Rama destino" en el Issue
 #     Form es la rama destino configurada.
 #  3. Runner y secrets: escribe ~/.agent-runner/<owner>/<repo>/install-runner.sh (o migrate-runner.sh si

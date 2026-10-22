@@ -3,6 +3,7 @@ import { parse } from "yaml";
 import { parseRepoConfig } from "../../src/config/repo-config.js";
 import {
   FLOW_FILES,
+  PRETTIER_IGNORE,
   detectStack,
   formatInitFiles,
   initFiles,
@@ -20,11 +21,14 @@ const tree = (files: Record<string, string>) => ({
 });
 
 describe("detectStack", () => {
-  it("Node con npm: imagen node y npm install (reutiliza lo instalado)", async () => {
+  it("Node con npm: imagen node y npm install (reutiliza lo instalado) sin reescribir el lockfile", async () => {
     const stack = await detectStack(tree({ "package.json": '{"scripts":{"test":"vitest"}}', "package-lock.json": "{}" }));
 
     expect(stack.image).toBe("node:24-alpine");
-    expect(stack.setup).toBe('docker run --rm -v "$PWD":/work -w /work node:24-alpine npm install --no-audit --no-fund');
+    // --no-save: con un lockfile desfasado, npm install lo reescribe y el agente podría incluirlo en sus commits.
+    expect(stack.setup).toBe(
+      'docker run --rm -v "$PWD":/work -w /work node:24-alpine npm install --no-audit --no-fund --no-save',
+    );
     expect(stack.setup).not.toMatch(/npm ci/);
   });
 
@@ -48,6 +52,39 @@ describe("detectStack", () => {
 
     expect(stack.verify).toBeUndefined();
     expect(stack.notes.join("\n")).toMatch(/compose\.yml.*sandbox\.verify/);
+  });
+
+  describe("Prettier", () => {
+    const pkg = '{"devDependencies":{"prettier":"^3"}}';
+    const prettierNote = async (files: Record<string, string>) =>
+      (await detectStack(tree({ "package.json": "{}", ...files }))).notes.find((note) => /Prettier/.test(note));
+
+    it("con Prettier y sin .prettierignore avisa qué líneas agregar", async () => {
+      const note = await prettierNote({ ".prettierrc": "{}" });
+
+      expect(note).toMatch(/\.prettierignore/);
+      expect(note).toContain(PRETTIER_IGNORE.map((path) => `  ${path}`).join("\n"));
+    });
+
+    it("detecta Prettier por config, por package.json o por la dependencia", async () => {
+      expect(await prettierNote({ "prettier.config.js": "" })).toBeDefined();
+      expect((await detectStack(tree({ "package.json": pkg }))).notes.join("\n")).toMatch(/Prettier/);
+      expect((await detectStack(tree({ "package.json": '{"prettier":"@acme/prettier"}' }))).notes.join("\n")).toMatch(
+        /Prettier/,
+      );
+    });
+
+    it("solo pide las líneas que faltan en .prettierignore", async () => {
+      const note = await prettierNote({ ".prettierrc": "{}", ".prettierignore": "dist/\nMANUAL.md\n.github/agent-runner.yml\n" });
+
+      expect(note).toContain(".github/workflows/agent-*.yml");
+      expect(note).not.toMatch(/^\s*MANUAL\.md$/m);
+    });
+
+    it("sin aviso si .prettierignore ya las tiene o si el repo no usa Prettier", async () => {
+      expect(await prettierNote({ ".prettierrc": "{}", ".prettierignore": PRETTIER_IGNORE.join("\n") })).toBeUndefined();
+      expect(await prettierNote({})).toBeUndefined();
+    });
   });
 
   it("Go y Rust: solo la imagen", async () => {
@@ -185,7 +222,8 @@ describe("planFiles", () => {
     const files = planFiles({ ...baseInput, hasAgentsMd: true });
 
     expect(files.at(-1)).toMatchObject({ path: "CLAUDE.md", action: "create" });
-    expect(files.at(-1)?.content).toContain("@AGENTS.md");
+    // Con el formato de Prettier: la importación en su propio párrafo.
+    expect(files.at(-1)?.content).toMatch(/-->\n\n@AGENTS\.md\n$/);
   });
 
   it("no toca un CLAUDE.md existente", () => {

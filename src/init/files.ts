@@ -53,7 +53,8 @@ export async function detectStack(root: RootFiles): Promise<StackInfo> {
           'sh -c "corepack enable && pnpm install --frozen-lockfile --store-dir node_modules/.pnpm-store"'
         : has("yarn.lock")
           ? 'sh -c "corepack enable && yarn install"'
-          : "npm install --no-audit --no-fund";
+          : // --no-save no escribe package-lock.json: con un lockfile desfasado, npm install lo reescribiría.
+            "npm install --no-audit --no-fund --no-save";
       stack.setup = dockerRun(stack.image, install);
     }
   } else if (has("go.mod")) {
@@ -74,7 +75,47 @@ export async function detectStack(root: RootFiles): Promise<StackInfo> {
         "(p. ej. `docker build -t app . && docker run --rm app <tests>`).",
     );
   }
+  const prettierNote = await prettierIgnoreNote(root);
+  if (prettierNote) stack.notes.push(prettierNote);
   return stack;
+}
+
+/** Archivos de `init` que deben coincidir con su plantilla: Prettier no debe reformatearlos. */
+export const PRETTIER_IGNORE = [
+  ".github/agent-runner.yml",
+  ".github/ISSUE_TEMPLATE/agent-task.yml",
+  ".github/workflows/agent-*.yml",
+  "MANUAL.md",
+];
+
+const PRETTIER_CONFIG = /^(\.prettierrc(\.(json5?|ya?ml|toml|[cm]?js|ts))?|prettier\.config\.[cm]?[jt]s)$/;
+
+async function usesPrettier(root: RootFiles): Promise<boolean> {
+  if (root.names.some((name) => PRETTIER_CONFIG.test(name))) return true;
+  try {
+    const pkg = JSON.parse((await root.read("package.json")) ?? "{}") as {
+      prettier?: unknown;
+      dependencies?: Record<string, string>;
+      devDependencies?: Record<string, string>;
+    };
+    return pkg.prettier !== undefined || "prettier" in { ...pkg.dependencies, ...pkg.devDependencies };
+  } catch {
+    return false;
+  }
+}
+
+/** Con Prettier, `prettier --check` fallaría con los archivos generados: avisa las líneas que faltan en `.prettierignore`. */
+async function prettierIgnoreNote(root: RootFiles): Promise<string | undefined> {
+  if (!(await usesPrettier(root))) return undefined;
+  const ignored = root.names.includes(".prettierignore") ? await root.read(".prettierignore") : undefined;
+  const lines = new Set((ignored ?? "").split("\n").map((line) => line.trim()));
+  const missing = PRETTIER_IGNORE.filter((path) => !lines.has(path));
+  if (missing.length === 0) return undefined;
+  return (
+    "Detecté Prettier: los archivos que genera init no siguen tu formato y `prettier --check` fallaría " +
+    "(no los formatees: deben coincidir con su plantilla). Agrega a .prettierignore:\n" +
+    missing.map((path) => `  ${path}`).join("\n")
+  );
 }
 
 // --- Respuestas ---
@@ -190,7 +231,8 @@ export const FLOW_FILES = Object.keys(TEMPLATE_FILES);
 /** Marca del MANUAL generado: sin ella, un MANUAL.md existente es del repo y no se reemplaza. */
 const MANUAL_MARK = "Este archivo lo genera `agent-runner init`";
 
-const CLAUDE_MD = "# CLAUDE.md\n\n<!-- Generado por agent-runner init: las convenciones del repo están en AGENTS.md. -->\n@AGENTS.md\n";
+// Párrafos separados por una línea en blanco: así lo deja Prettier (no falla `prettier --check`).
+const CLAUDE_MD = "# CLAUDE.md\n\n<!-- Generado por agent-runner init: las convenciones del repo están en AGENTS.md. -->\n\n@AGENTS.md\n";
 
 export interface PlanInput {
   repo: string;
