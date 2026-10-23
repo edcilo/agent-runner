@@ -103,7 +103,12 @@ describe("buildSystemPrompt", () => {
 
     expect(rules).toContain("rebase");
     expect(rules).toContain("--force-with-lease");
-    expect(rules).toContain("gh pr edit --base develop");
+    expect(rules).toContain("-f base=develop");
+  });
+
+  it("actualiza un PR existente con gh api, no con gh pr edit (falla en el sandbox)", () => {
+    expect(prompt).toContain("gh api -X PATCH repos/edcilo/docker-sandbox-test/pulls/<número> -F body=@<archivo>");
+    expect(prompt).toContain("No uses `gh pr edit`");
   });
 
   it("prohíbe hacer push a todas las ramas protegidas, sin repetir la base", () => {

@@ -53,7 +53,7 @@ Reglas (el orquestador verifica las marcadas con ✱):
 3. No modifiques .github/workflows/ (el token no lo permite y el push fallaría).${paths}
 4. Verifica antes de terminar: ejecuta los pasos de "Cómo verificar" de la tarea y los tests relevantes. Si fallan y no puedes resolverlo, abre el PR como borrador y explica el fallo. ${environment(ctx.sandbox)}
 5. Commits: mensajes en inglés con Conventional Commits (feat:, fix:, docs:, test:, chore:…). La identidad de git ya está configurada; no la cambies.
-6. PR ✱: si no hay uno abierto para \`${branch}\`, créalo con \`gh pr create --base ${base}\`; si existe, actualízalo y, si apunta a otra rama, cámbiala con \`gh pr edit --base ${base}\`. Título en español; cuerpo en español con: resumen de cambios, cómo se verificó (comandos y resultado), decisiones tomadas y pendientes. El cuerpo debe incluir la línea \`Closes #${n}\`.
+6. PR ✱: si no hay uno abierto para \`${branch}\`, créalo con \`gh pr create --base ${base}\`; si existe, actualízalo con la API: \`gh api -X PATCH repos/${owner}/${repo}/pulls/<número> -F body=@<archivo>\` y, si apunta a otra rama, agrega \`-f base=${base}\`. No uses \`gh pr edit\`: en este entorno falla por un error de GitHub sobre Projects (classic). Título en español; cuerpo en español con: resumen de cambios, cómo se verificó (comandos y resultado), decisiones tomadas y pendientes. El cuerpo debe incluir la línea \`Closes #${n}\`.
 7. No incluyas secretos ni tokens en archivos, commits o el PR. No cambies la configuración de git ni de gh.
 8. Al terminar, responde en español con un resumen breve (3 a 6 líneas) de lo que hiciste y la URL del PR.`;
 }
