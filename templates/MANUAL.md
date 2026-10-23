@@ -140,6 +140,7 @@ Una tarea sencilla tarda de 1 a 3 minutos. Puedes seguirla en vivo en la pestañ
 
    Qué tener en cuenta:
    - El agente recibe **todo el historial** de la revisión. **Resuelve** (*Resolve conversation*) los hilos ya atendidos: así sabe que no debe rehacerlos.
+   - Al enviar la revisión, GitHub puede marcar como **resueltos todos sus hilos**. Antes de poner la etiqueta, revisa en **Files changed** que los que quieres que atienda sigan abiertos (*Unresolve conversation*).
    - El agente **no responde en los hilos**; su respuesta está en la descripción del PR y en el comentario final.
    - Solo cuentan los comentarios de usuarios permitidos, y **no** los de una revisión que aún no enviaste (*pending*).
    - No uses *Request changes*: GitHub no lo permite en un PR propio, y los PRs del agente salen a nombre del dueño de su token.
@@ -166,6 +167,7 @@ El comentario de fallo siempre trae el **motivo** y **qué hacer**. Los casos m�
 | **Límite de uso de Claude** | **Nada:** el mantenimiento la reintenta sola cuando se reinicia el límite (hasta 3 veces). |
 | **⏳ En espera de un lugar libre** | **Nada:** la Mac ya tiene el máximo de agentes trabajando, sumando todos los repos (2 por defecto; se cambia en `~/.agent-runner/config.env`). La tarea empieza en cuanto se libere uno. Si la espera se agota (30 min por defecto), falla con `busy` y el mantenimiento la reintenta sola (hasta 3 veces). `agent-runner status` muestra quién ocupa cada lugar. |
 | **Interrumpida** (job cancelado o Mac reiniciada) | Vuelve a poner `agent:ready`. |
+| **No se pudo atender la revisión** (comentario en el PR) | El motivo y qué hacer están en el comentario de fallo del issue. Corrige lo que indique y vuelve a poner `agent:ready` en el PR. |
 | **Sin PR** | Revisa el resumen del agente en el comentario y aclara la tarea. |
 | ⚠️ **Push a una rama protegida** (`main` u otra de `protectedBranches`) | Revisa los commits listados y revierte los que no correspondan. Nada se revierte ni se reintenta solo. |
 

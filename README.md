@@ -5,7 +5,7 @@ Las tareas de un repositorio se registran como issues de un GitHub Project y un 
 1. Creas un issue con la plantilla **"Tarea para agente"** y le pones `agent:ready`.
 2. GitHub Actions lanza el job en el **runner self-hosted** del repo, en tu Mac.
 3. `agent-runner` (este paquete) prepara un sandbox aislado, ejecuta Claude Code con la tarea, comprueba el resultado y comenta en el issue.
-4. Revisas el PR y haces **Squash and merge**; el issue se cierra y la tarjeta pasa a *Done*.
+4. Revisas el PR. Si faltan cambios, los comentas en el PR y le pones `agent:ready`: el agente los atiende sobre la misma rama. Si está bien, **Squash and merge**: el issue se cierra y la tarjeta pasa a *Done*.
 
 Este README explica cómo **preparar la Mac** (una vez), **activar un repo** y **actualizar** el paquete, y sirve de referencia. Cómo escribir buenas tareas está en el manual que `init` copia a cada repo ([`templates/MANUAL.md`](templates/MANUAL.md)). El diseño y las decisiones están en [`docs/agent-workflow/flujo-de-trabajo.md`](docs/agent-workflow/flujo-de-trabajo.md).
 
@@ -174,8 +174,9 @@ Paso a paso, con un ejemplo, consejos y qué hacer si algo falla: el `MANUAL.md`
 2. Revisa que la descripción esté completa (puedes previsualizarla con `agent-runner show --issue <n>`).
 3. (Opcional) Elige el modelo con una etiqueta: `model:opus` (Claude Opus 5.5, por defecto) o `model:sonnet` (Claude Sonnet 5.5).
 4. Agrega la etiqueta `agent:ready`. El agente implementa la tarea y abre un PR con `Closes #<n>`.
-5. Revisa el PR y haz **Squash and merge**: el issue se cierra, la tarjeta pasa a *Done* y la rama se borra sola.
-6. Al cerrarse el issue, *Agent close* quita sus etiquetas `agent:*` y borra la rama `agent/issue-<n>` si quedó sin un PR abierto.
+5. Revisa el PR. **¿Faltan cambios?** Déjalos como comentarios en el PR (de línea, al enviar la revisión o en la conversación) y ponle **`agent:ready` al PR** (ver [Revisión del PR](#revisión-del-pr)).
+6. Cuando esté bien, haz **Squash and merge**: el issue se cierra, la tarjeta pasa a *Done* y la rama se borra sola.
+7. Al cerrarse el issue, *Agent close* quita sus etiquetas `agent:*` y borra la rama `agent/issue-<n>` si quedó sin un PR abierto.
 
 Si algo falla, la tarjeta pasa a *Blocked* y el comentario del issue explica el **motivo**, **qué hacer** y enlaza la **rama** y el **PR** si el agente los alcanzó a dejar. Para reintentar, vuelve a poner `agent:ready`: el agente retoma la rama existente. Tras un **límite de uso** de Claude no hace falta: el mantenimiento reintenta solo cuando se reinicia el límite (hasta 3 veces).
 
@@ -192,12 +193,31 @@ Si algo falla, la tarjeta pasa a *Blocked* y el comentario del issue explica el 
 
 Para ver el estado de todo, usa `agent-runner status`.
 
+### Revisión del PR
+
+Con la etiqueta `agent:ready` en un PR del agente (rama `agent/issue-<n>`), *Agent review* **no ejecuta al agente**: comprueba que quien la puso esté en la `allowlist`, que el PR esté abierto y sea del mismo repo, y que el issue esté abierto. Después quita la etiqueta del PR, comenta "🔁 Revisión recibida" y pone `agent:ready` en el **issue**, así que la tarea pasa por la ejecución normal (cola, límite de agentes y tablero).
+
+En esa ejecución, el `TASK.md` del agente incluye una sección **"Revisión del PR"** con **todo el historial** de la revisión, solo de usuarios permitidos:
+- los comentarios de línea agrupados por hilo, con archivo, línea y estado (`resuelto`, `pendiente`, `desactualizado`);
+- el texto de cada revisión enviada;
+- la conversación del PR.
+
+No entran las revisiones **pendientes** (sin enviar) ni los comentarios del orquestador.
+
+El agente atiende lo pendiente, no rehace los hilos resueltos y **no responde en los hilos**. En la descripción del PR explica qué atendió en esta pasada y qué no; al terminar, el orquestador comenta "✅ Revisión atendida" (o el fallo) en el PR, además del comentario habitual en el issue.
+
+Qué tener en cuenta:
+- **Resuelve** los hilos ya atendidos para que el agente no los vuelva a evaluar. Al enviar una revisión, GitHub puede marcar como resueltos todos sus hilos: reabre los que quieras que el agente atienda.
+- *Request changes* no sirve: los PRs del agente salen a nombre del dueño de su token, y GitHub no permite pedir cambios en un PR propio.
+- Si pones la etiqueta mientras el agente trabaja en esa tarea, *Agent review* espera a que el runner quede libre (un job a la vez) y lanza otra pasada al terminar. Si el agente ya había visto esos comentarios, esa pasada no cambia nada.
+- También funciona desde el issue: `agent:ready` en el issue reejecuta la tarea, y el agente igualmente recibe la revisión del PR abierto.
+
 ### Ciclo de vida
 
 | Etiqueta | Columna | Significado |
 |---|---|---|
 | — | Backlog | Tarea en redacción o revisión |
-| `agent:ready` | Ready for agent | Lista para el agente (la pones tú, o el orquestador al reencolar) |
+| `agent:ready` | Ready for agent | Lista para el agente (la pones tú, o el orquestador al reencolar o al recibir una revisión del PR). En un PR del agente, pide que atienda la revisión |
 | `agent:working` | In progress | El agente está trabajando |
 | `agent:review` | In review | Terminó; revisa el PR |
 | `agent:failed` | Blocked | Falló, faltan secciones, la rama destino no existe, el PR quedó en borrador o se interrumpió; ver el comentario en el issue |
@@ -227,7 +247,7 @@ Los workflows reutilizables (`@v0`) se actualizan solos al publicarse una versi�
    - se **recrea** si no tiene metadatos, pasa de `AGENT_SANDBOX_MAX_AGE_DAYS`, cambió `sandbox.template`, el reinicio falla o su disco pasa del 85 %.
 4. Registra el **token del agente** solo para ese sandbox (`sbx secret set github --sandbox …`); el proxy de `sbx` lo inyecta y el agente no puede leerlo. La credencial de Claude (suscripción) también la inyecta `sbx`.
 5. Ejecuta `sandbox.setup`, si está configurado (dependencias). Copia `TASK.md` a `/home/agent/task/` y ejecuta **Claude Code** sin interacción (`claude -p` con las reglas del agente, modelo, límite de turnos y timeout). La salida es `stream-json`: cada evento se guarda en el log **a medida que llega**.
-6. El agente trabaja en `agent/issue-<n>`, verifica, hace commits como `agent-runner`, hace push y abre o actualiza el PR hacia la rama destino. En una reejecución en la que cambió la rama destino, rebasa su rama y cambia la base del PR (`gh pr edit --base`).
+6. El agente trabaja en `agent/issue-<n>`, verifica, hace commits como `agent-runner`, hace push y abre o actualiza el PR hacia la rama destino. Actualiza un PR existente con `gh api` (en el sandbox, `gh pr edit` falla por un error de GitHub sobre Projects classic). En una reejecución en la que cambió la rama destino, rebasa su rama y cambia la base del PR. Si el PR tiene revisión, la atiende según la sección "Revisión del PR" de `TASK.md`.
 7. El orquestador busca el PR, comprueba que apunte a la rama destino, verifica que el agente **no haya escrito en la rama base ni en ninguna de `protectedBranches`** (capa 3: compara con el SHA que cada una tenía justo antes de ejecutar al agente), comenta el resultado, guarda el **log completo** y el **log de eventos** en `~/.agent-runner/<owner>/<repo>/logs/` y **libera el sandbox** siempre: elimina los contenedores, borra el token y lo detiene (`sbx stop`), conservando su disco.
 
 ### Tipos de fallo
@@ -300,6 +320,10 @@ agent-runner close --issue <n>
 # PR del agente mergeado en cualquier rama: cierra su issue con "Mergeado en `<rama>`"
 # (lo usa merged.yml). Idempotente: si el issue ya está cerrado, no hace nada
 agent-runner merged --pr <n>
+
+# agent:ready en un PR del agente (lo usa review.yml): valida y releva la petición al issue de la
+# tarea (agent:ready, o agent:changed si el agente está trabajando). No ejecuta al agente
+agent-runner review --pr <n> --sender <login>
 
 # Tras un job cancelado o agotado: elimina el sandbox y marca la tarea interrumpida (idempotente)
 agent-runner recover --issue <n>
@@ -406,6 +430,7 @@ Los workflows viven en este repo como **reutilizables** (`on: workflow_call`, en
 |---|---|---|
 | `run.yml` | `agent-run.yml` (`issues: labeled`, `if` de `agent:ready`, `concurrency` por issue) | `run`, con un step `recover` si el job falla o se cancela. La lista permitida está en `.github/agent-runner.yml`: `run` comprueba el autor y el `sender` antes de cambiar nada. El job tiene 90 min: hasta 30 de espera de un lugar libre, el agente y la limpieza |
 | `merged.yml` | `agent-merged.yml` (`pull_request: closed`, PR mergeado desde `agent/issue-*` del mismo repo) | `merged`: cierra el issue en cualquier rama destino. Usa `pull_request`, así que en un repo público un PR desde un fork lo dispararía en la Mac: solo repos privados |
+| `review.yml` | `agent-review.yml` (`pull_request: labeled`, `if` de `agent:ready` en un PR desde `agent/issue-*` del mismo repo, `concurrency` por PR) | `review`: releva la revisión del PR al issue de la tarea (ver [Revisión del PR](#revisión-del-pr)). Usa `pull_request`, así que solo repos privados, igual que `merged.yml` |
 | `close.yml` | `agent-close.yml` (`issues: closed`, con alguna etiqueta `agent:*`) | `close` |
 | `maintenance.yml` | `agent-maintenance.yml` (cron cada hora, minuto 23, y a mano: `gh workflow run agent-maintenance.yml`, por defecto en `dry_run`; `-f dry_run=false` para aplicar) | `maintain`, y `status` en el resumen del run. Corre en el runner del repo, que ejecuta un job a la vez: mientras corre, ningún agente de ese repo está trabajando. GitHub puede tardar horas en activar el cron de un workflow nuevo |
 | `diagnose.yml` | `agent-diagnose.yml` (a mano: `gh workflow run agent-diagnose.yml`, o `doctor`) | Entorno del runner, `sbx` y llavero (solo lectura); con `check_token`, la prueba del token del agente en un sandbox temporal |
@@ -498,7 +523,8 @@ src/
     labels.ts            # etiquetas agent:* (estados excluyentes y banderas)
     board.ts             # columnas del Project (GraphQL)
     comments.ts          # plantillas de comentarios
-    pulls.ts             # busca el PR abierto de agent/issue-<n>
+    pulls.ts             # busca el PR abierto de agent/issue-<n> y lee un PR
+    pr-review.ts         # revisión de un PR: hilos, revisiones y conversación (GraphQL)
     branches.ts          # busca y borra la rama del agente
     main-guard.ts        # capa 3: commits del agente en las ramas protegidas
     meta.ts              # metadatos invisibles en los comentarios (reintentos)
@@ -510,6 +536,8 @@ src/
     changes.ts           # detecta cambios en la tarea durante la ejecución
     close.ts             # limpieza al cerrar un issue
     merged.ts            # cierra el issue de un PR del agente mergeado
+    review.ts            # releva agent:ready de un PR del agente a su issue
+    previous-work.ts     # rama, PR y revisión de una ejecución anterior
     recover.ts           # recuperación de una ejecución interrumpida
     maintain.ts          # mantenimiento periódico
     maintenance-actions.ts # reintentos del mantenimiento (comentario, tablero, etiqueta)
