@@ -1,6 +1,6 @@
 {
   "name": "agent-runner",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "private": true,
   "description": "Orquestador que ejecuta tareas de GitHub Issues con un agente en Docker Sandbox",
   "type": "module",
