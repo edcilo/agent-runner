@@ -11,6 +11,7 @@ Paso a paso para pedirle una tarea al agente (Claude Code) desde el tablero [{{p
 3. (Opcional) Etiqueta `model:sonnet` para una tarea sencilla.
 4. Etiqueta **`agent:ready`** → el agente trabaja (*In progress*).
 5. Comentario con el PR (*In review*) → revisar → **Squash and merge** → *Done*.
+6. ¿Faltan cambios? Comenta en el PR y ponle **`agent:ready` al PR** → el agente atiende la revisión.
 
 ---
 
@@ -132,9 +133,18 @@ Una tarea sencilla tarda de 1 a 3 minutos. Puedes seguirla en vivo en la pestañ
 
 1. Abre el PR del comentario (rama `agent/issue-<n>`, con `Closes #<n>`).
 2. Revisa el código y la descripción. El agente explica qué hizo y cómo lo verificó.
-3. **¿Faltan cambios?**
-   - **Lo más directo:** agrega en el **issue** un comentario con lo que falta y vuelve a poner `agent:ready`. El agente retoma la misma rama y actualiza el mismo PR.
-   - Los comentarios en el PR **no** los lee el agente.
+3. **¿Faltan cambios?** Pídeselos al agente desde el PR:
+   1. Deja tus comentarios: en las líneas del código (**Files changed**), al enviar la revisión (**Review changes** → *Comment*) o en la conversación del PR. Puedes dejar varios antes de lanzarlo.
+   2. Cuando termines, pon la etiqueta **`agent:ready` en el PR**. Se quita sola y el issue vuelve a *Ready for agent*.
+   3. El agente retoma la misma rama, atiende los comentarios y actualiza el PR. En la descripción explica qué atendió y qué no (y por qué). Al terminar deja un comentario "✅ Revisión atendida" en el PR.
+
+   Qué tener en cuenta:
+   - El agente recibe **todo el historial** de la revisión. **Resuelve** (*Resolve conversation*) los hilos ya atendidos: así sabe que no debe rehacerlos.
+   - El agente **no responde en los hilos**; su respuesta está en la descripción del PR y en el comentario final.
+   - Solo cuentan los comentarios de usuarios permitidos, y **no** los de una revisión que aún no enviaste (*pending*).
+   - No uses *Request changes*: GitHub no lo permite en un PR propio, y los PRs del agente salen a nombre del dueño de su token.
+   - Si el agente está trabajando cuando pones la etiqueta, la revisión se atiende en cuanto termine.
+   - También funciona desde el **issue**: un comentario con lo que falta y `agent:ready` en el issue. El agente ve igualmente la revisión del PR.
 4. **¿Está bien?** **Squash and merge**. Automáticamente:
    - el issue se cierra y la tarjeta pasa a *Done*, también si el PR va a otra rama que la por defecto (p. ej. `develop`): *Agent merged* lo cierra con el comentario "Mergeado en `<rama>`";
    - la rama se borra;

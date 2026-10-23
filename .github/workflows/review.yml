@@ -1,0 +1,37 @@
+name: Agent review
+
+# Workflow reutilizable: `agent:ready` en un PR del agente pide que atienda su revisión. No ejecuta
+# al agente: valida y releva la petición al issue de la tarea (agent:ready con el PAT, o agent:changed
+# si el agente está trabajando), y la ejecución normal (agent-run.yml) lee la revisión del PR.
+# Lo llama el agent-review.yml de cada repo, que filtra la etiqueta y las ramas agent/issue-* del
+# mismo repo; el orquestador lo vuelve a comprobar.
+on:
+  workflow_call:
+    inputs:
+      pr:
+        description: Número del PR
+        type: number
+        required: true
+      sender:
+        description: Usuario que puso la etiqueta (se valida contra la lista permitida)
+        type: string
+        required: true
+    secrets:
+      AGENT_GH_TOKEN:
+        required: true
+
+permissions: {}
+
+jobs:
+  review:
+    runs-on: [self-hosted, macOS, agent]
+    timeout-minutes: 5
+    env:
+      AGENT_RUNNER_REQUIRES: "0.3.0"
+      GH_TOKEN: ${{ secrets.AGENT_GH_TOKEN }}
+      AGENT_REPO: ${{ github.repository }}
+      PR_NUMBER: ${{ inputs.pr }}
+      SENDER: ${{ inputs.sender }}
+    steps:
+      - name: Relevar la revisión al issue de la tarea
+        run: agent-runner --requires "$AGENT_RUNNER_REQUIRES" review --pr "$PR_NUMBER" --sender "$SENDER"

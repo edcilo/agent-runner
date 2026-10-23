@@ -1,0 +1,29 @@
+name: Agent review
+
+# `agent:ready` en un PR del agente: el agente vuelve a trabajar sobre su rama para atender los
+# comentarios de la revisión (workflow reutilizable de agent-runner, @v0). Solo para repos privados:
+# en un repo público, un PR desde un fork podría disparar este workflow en la Mac.
+on:
+  pull_request:
+    types: [labeled]
+
+# El GITHUB_TOKEN no se usa; todo pasa por AGENT_GH_TOKEN.
+permissions: {}
+
+jobs:
+  review:
+    # Solo la etiqueta agent:ready en un PR desde una rama agent/issue-* del mismo repo. La lista
+    # permitida (quién puso la etiqueta) la comprueba el orquestador.
+    if: >-
+      github.event.label.name == 'agent:ready' &&
+      startsWith(github.event.pull_request.head.ref, 'agent/issue-') &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    concurrency:
+      group: agent-review-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
+    uses: edcilo/agent-runner/.github/workflows/review.yml@v0
+    with:
+      pr: ${{ github.event.pull_request.number }}
+      sender: ${{ github.event.sender.login }}
+    secrets:
+      AGENT_GH_TOKEN: ${{ secrets.AGENT_GH_TOKEN }}

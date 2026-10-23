@@ -220,6 +220,7 @@ const TEMPLATE_FILES: Record<string, string> = {
   ".github/workflows/agent-run.yml": "workflows/agent-run.yml",
   ".github/workflows/agent-close.yml": "workflows/agent-close.yml",
   ".github/workflows/agent-merged.yml": "workflows/agent-merged.yml",
+  ".github/workflows/agent-review.yml": "workflows/agent-review.yml",
   ".github/workflows/agent-maintenance.yml": "workflows/agent-maintenance.yml",
   ".github/workflows/agent-diagnose.yml": "workflows/agent-diagnose.yml",
   ".github/ISSUE_TEMPLATE/agent-task.yml": "agent-task.yml",

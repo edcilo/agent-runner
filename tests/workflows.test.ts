@@ -25,7 +25,7 @@ function invocations(job: Workflow["jobs"][string]): string[] {
 
 describe("workflows reutilizables", () => {
   it("existen los de cada repo", () => {
-    expect(files.sort()).toEqual(["close.yml", "diagnose.yml", "maintenance.yml", "merged.yml", "run.yml"]);
+    expect(files.sort()).toEqual(["close.yml", "diagnose.yml", "maintenance.yml", "merged.yml", "review.yml", "run.yml"]);
   });
 
   it.each(files)("%s solo se llama desde otro workflow y no usa el GITHUB_TOKEN", (name) => {
@@ -76,5 +76,26 @@ describe("plantillas de callers (templates/workflows)", () => {
         expect(required.filter((key) => !passed.includes(key))).toEqual([]);
       }
     }
+  });
+});
+
+// agent-review.yml corre en la Mac con un evento de PR: solo con la etiqueta y ramas del agente del mismo repo.
+describe("plantilla agent-review.yml", () => {
+  const caller = parse(readFileSync(new URL("../templates/workflows/agent-review.yml", import.meta.url), "utf8")) as {
+    on: Record<string, { types?: string[] }>;
+    permissions: unknown;
+    jobs: Record<string, { if?: string }>;
+  };
+
+  it("se dispara solo al etiquetar un PR (nunca pull_request_target) y sin GITHUB_TOKEN", () => {
+    expect(caller.on).toEqual({ pull_request: { types: ["labeled"] } });
+    expect(caller.permissions).toEqual({});
+  });
+
+  it("filtra la etiqueta agent:ready y las ramas agent/issue-* del mismo repo", () => {
+    const condition = caller.jobs.review?.if ?? "";
+    expect(condition).toContain("github.event.label.name == 'agent:ready'");
+    expect(condition).toContain("startsWith(github.event.pull_request.head.ref, 'agent/issue-')");
+    expect(condition).toContain("github.event.pull_request.head.repo.full_name == github.repository");
   });
 });
