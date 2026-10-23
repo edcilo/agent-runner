@@ -34,7 +34,7 @@ function setup(labels: string[], { sandboxes = ["agent-docker-sandbox-test"], br
     branches: {
       find: vi.fn(async (name: string) => (branch ? { name, url: `https://github.com/x/y/tree/${name}` } : undefined)),
     },
-    pulls: { findOpen: vi.fn(async () => (pr ? { url: "https://github.com/x/y/pull/3", draft: false, base: "main" } : undefined)) },
+    pulls: { findOpen: vi.fn(async () => (pr ? { number: 3, url: "https://github.com/x/y/pull/3", draft: false, base: "main" } : undefined)) },
     run: { url: "https://run/9", runner: "mac-agent" },
     log: () => {},
   };

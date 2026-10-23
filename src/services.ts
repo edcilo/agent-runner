@@ -24,6 +24,7 @@ import { commentTemplates, createCommentGateway, runContextFromEnv } from "./git
 import { createIssueCloser, createIssueGateway, fetchTask, labelNames } from "./github/issues.js";
 import { applyAgentState, createLabelGateway } from "./github/labels.js";
 import { createMainGuard } from "./github/main-guard.js";
+import { createPullRequestReviewReader } from "./github/pr-review.js";
 import { createPullRequestFinder, createPullRequestReader } from "./github/pulls.js";
 import { createSimulatedAgent, type AgentRunner } from "./orchestrator/agent.js";
 import { cleanupClosedTask, type CloseResult } from "./orchestrator/close.js";
@@ -53,6 +54,7 @@ import { readRecentRuns } from "./sandbox/run-log.js";
 import type { TokenProbe } from "./orchestrator/maintain.js";
 import { createMaintenanceActions } from "./orchestrator/maintenance-actions.js";
 import { createMaintenanceFs, maintain, type MaintenanceReport } from "./orchestrator/maintain.js";
+import { createPreviousWorkLookup } from "./orchestrator/previous-work.js";
 import { recoverTask, type RecoverDeps, type RecoverResult } from "./orchestrator/recover.js";
 import { runTask, type RunDeps, type RunResult } from "./orchestrator/run.js";
 import { renderShow } from "./orchestrator/show.js";
@@ -61,7 +63,7 @@ import { createSandboxAgent } from "./sandbox/agent-runner.js";
 import { createSandboxState } from "./sandbox/lifecycle.js";
 import { formatSandboxList, listSandboxes, resetSandbox } from "./orchestrator/sandbox-admin.js";
 import { repoPaths, repoSandboxName } from "./config/paths.js";
-import { agentBranch, agentGitIdentity } from "./sandbox/prompts.js";
+import { agentGitIdentity } from "./sandbox/prompts.js";
 import { createMirrorDeps, syncMirror } from "./sandbox/mirror.js";
 import { createRunLog } from "./sandbox/run-log.js";
 import { createSbxClient } from "./sandbox/sbx.js";
@@ -129,17 +131,16 @@ export function createRunDeps(
     visibility: createRepoVisibility(octokit, repo),
     run: runContextFromEnv(env),
     log,
-    ...(simulate ? {} : { previousWork: createPreviousWorkLookup(octokit, repo) }),
-  };
-}
-
-function createPreviousWorkLookup(octokit: Octokit, repo: { owner: string; repo: string }) {
-  const branches = createBranchFinder(octokit, repo);
-  const pulls = createPullRequestFinder(octokit, repo);
-  return async (issueNumber: number) => {
-    const branch = agentBranch(issueNumber);
-    const [found, pr] = await Promise.all([branches.find(branch), pulls.findOpen(branch)]);
-    return { ...(found ? { branchUrl: found.url } : {}), ...(pr ? { prUrl: pr.url } : {}) };
+    ...(simulate
+      ? {}
+      : {
+          previousWork: createPreviousWorkLookup({
+            branches: createBranchFinder(octokit, repo),
+            pulls: createPullRequestFinder(octokit, repo),
+            reviews: createPullRequestReviewReader(octokit, repo),
+            log,
+          }),
+        }),
   };
 }
 

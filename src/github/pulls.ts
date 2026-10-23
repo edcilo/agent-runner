@@ -2,6 +2,7 @@ import type { Octokit } from "octokit";
 import type { RepoRef } from "./issues.js";
 
 export interface OpenPullRequest {
+  number: number;
   url: string;
   draft: boolean;
   /** Rama a la que apunta el PR. */
@@ -24,7 +25,7 @@ export function createPullRequestFinder(octokit: Octokit, { owner, repo }: RepoR
         per_page: 5,
       });
       const pr = data[0];
-      return pr ? { url: pr.html_url, draft: pr.draft === true, base: pr.base.ref } : undefined;
+      return pr ? { number: pr.number, url: pr.html_url, draft: pr.draft === true, base: pr.base.ref } : undefined;
     },
   };
 }

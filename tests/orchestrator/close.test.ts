@@ -25,7 +25,7 @@ function setup(state: string, labels: string[], { branch = false, openPr = false
       find: vi.fn(async (name: string) => (branch ? { name, url: `https://github.com/x/y/tree/${name}` } : undefined)),
       remove: vi.fn(async (name: string) => void deletedBranches.push(name)),
     },
-    pulls: { findOpen: vi.fn(async () => (openPr ? { url: "https://github.com/x/y/pull/11", draft: true, base: "main" } : undefined)) },
+    pulls: { findOpen: vi.fn(async () => (openPr ? { number: 11, url: "https://github.com/x/y/pull/11", draft: true, base: "main" } : undefined)) },
     log: () => {},
   };
   return { deps, removed, deletedBranches };
