@@ -14,6 +14,8 @@ function setup(pr: Partial<MergedPullRequest> = {}, issue: { state?: string; pul
         number,
         url: `https://github.com/${REPO}/pull/${number}`,
         merged: true,
+        open: false,
+        labels: [],
         base: "develop",
         head: "agent/issue-12",
         headRepo: REPO,

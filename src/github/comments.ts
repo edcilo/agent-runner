@@ -164,6 +164,38 @@ export const commentTemplates = {
     );
   },
 
+  /** En el PR: la revisión pasa al issue de la tarea (Fase 7, D2). */
+  reviewAccepted(run: RunContext, issueNumber: number, state: "ready" | "changed"): string {
+    const when =
+      state === "ready"
+        ? "El agente la atenderá en la próxima ejecución"
+        : "El agente está trabajando en la tarea; la atenderá en cuanto termine";
+    return compose(
+      run,
+      `🔁 **Revisión recibida.** ${when}, sobre esta misma rama y este PR (tarea #${issueNumber}). ` +
+        "Para pedir otra pasada después, vuelve a poner la etiqueta `agent:ready` en el PR.",
+    );
+  },
+
+  /** En el issue: el agente vuelve a ejecutarse para atender la revisión del PR. */
+  reviewRequested(run: RunContext, prUrl: string, state: "ready" | "changed"): string {
+    return compose(
+      run,
+      state === "ready"
+        ? `🔁 **Revisión del PR** (${prUrl}): el agente vuelve a ejecutarse para atenderla. La tarjeta pasa a *Ready for agent*.`
+        : `📝 **Revisión del PR** (${prUrl}) durante la ejecución: se vuelve a encolar al terminar la ejecución actual.`,
+    );
+  },
+
+  /** En el PR: la tarea está cerrada, así que no se ejecuta el agente. */
+  reviewIssueClosed(run: RunContext, issueNumber: number): string {
+    return compose(
+      run,
+      `⚠️ **No se ejecuta el agente:** la tarea #${issueNumber} está cerrada. ` +
+        "Reábrela y vuelve a poner la etiqueta `agent:ready` en el PR.",
+    );
+  },
+
   merged(run: RunContext, { base, prUrl }: { base: string; prUrl: string }): string {
     return compose(run, `✅ **Mergeado en \`${base}\`** (${prUrl}). Se cierra la tarea.`);
   },

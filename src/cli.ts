@@ -8,6 +8,7 @@ import type { CloseResult } from "./orchestrator/close.js";
 import type { MergedResult } from "./orchestrator/merged.js";
 import type { MaintenanceReport } from "./orchestrator/maintain.js";
 import type { RecoverResult } from "./orchestrator/recover.js";
+import type { ReviewResult } from "./orchestrator/review.js";
 import type { StatusReport } from "./orchestrator/status.js";
 import type { RunResult } from "./orchestrator/run.js";
 import {
@@ -18,6 +19,7 @@ import {
   maintainCommand,
   mergedCommand,
   recoverCommand,
+  reviewCommand,
   runCommand,
   sandboxLsCommand,
   sandboxResetCommand,
@@ -32,6 +34,7 @@ export interface CliHandlers {
   show(options: { issue: number }): Promise<string>;
   close(options: { issue: number }): Promise<CloseResult>;
   merged(options: { pr: number }): Promise<MergedResult>;
+  review(options: { pr: number; sender: string }): Promise<ReviewResult>;
   recover(options: { issue: number }): Promise<RecoverResult>;
   maintain(options: { dryRun: boolean }): Promise<MaintenanceReport>;
   status(): Promise<{ text: string; json: StatusReport }>;
@@ -73,6 +76,7 @@ export function createProgram({
     show: showCommand,
     close: closeCommand,
     merged: mergedCommand,
+    review: reviewCommand,
     recover: recoverCommand,
     maintain: maintainCommand,
     status: statusCommand,
@@ -236,6 +240,18 @@ export function createProgram({
     .action(
       guarded(async ({ pr }: { pr: number }) => {
         print(JSON.stringify(await handlers.merged({ pr }), null, 2));
+        return 0;
+      }),
+    );
+
+  program
+    .command("review")
+    .description("Pide al agente que atienda la revisión de su PR: releva agent:ready al issue (lo invoca agent-review.yml)")
+    .requiredOption("--pr <number>", "número del PR", parsePositiveInt)
+    .requiredOption("--sender <login>", "usuario que puso la etiqueta en el PR (se valida contra la lista permitida)")
+    .action(
+      guarded(async ({ pr, sender }: { pr: number; sender: string }) => {
+        print(JSON.stringify(await handlers.review({ pr, sender }), null, 2));
         return 0;
       }),
     );

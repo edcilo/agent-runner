@@ -17,6 +17,7 @@ function setup(handlers: Partial<CliHandlers> = {}) {
     sandboxReset: vi.fn().mockResolvedValue({ sandbox: "agent-x", removed: true }),
     sandboxLs: vi.fn().mockResolvedValue("SANDBOX  ESTADO\nagent-x  stopped"),
     merged: vi.fn().mockResolvedValue({ outcome: "closed", issue: 12, base: "develop" }),
+    review: vi.fn().mockResolvedValue({ outcome: "queued", issue: 12, state: "ready" }),
     init: vi.fn().mockResolvedValue({ text: "init edcilo/web", refused: false }),
     doctor: vi.fn().mockResolvedValue({ text: "doctor edcilo/web\nTodo listo.", exitCode: 0 }),
     checkToken: vi.fn().mockResolvedValue({ text: "✓ gh en el sandbox: autenticado", ok: true }),
@@ -192,6 +193,25 @@ describe("agent-runner merged", () => {
     const { parse } = setup();
 
     await expect(parse("merged", "--pr", "x")).rejects.toThrow(/entero positivo/);
+  });
+});
+
+describe("agent-runner review", () => {
+  it("llama al handler con el PR y el sender e imprime el resultado", async () => {
+    const { parse, handlers, output, exitCodes } = setup();
+
+    await parse("review", "--pr", "13", "--sender", "edcilo");
+
+    expect(handlers.review).toHaveBeenCalledWith({ pr: 13, sender: "edcilo" });
+    expect(output.join("\n")).toContain('"queued"');
+    expect(exitCodes).toEqual([0]);
+  });
+
+  it("exige --sender y un --pr válido", async () => {
+    const { parse } = setup();
+
+    await expect(parse("review", "--pr", "13")).rejects.toThrow(/--sender/);
+    await expect(parse("review", "--pr", "x", "--sender", "edcilo")).rejects.toThrow(/entero positivo/);
   });
 });
 

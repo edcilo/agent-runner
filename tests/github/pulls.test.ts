@@ -44,12 +44,14 @@ describe("createPullRequestFinder", () => {
 });
 
 describe("createPullRequestReader", () => {
-  it("lee si el PR se mergeó, su base, su rama y el repositorio de la rama", async () => {
+  it("lee si el PR se mergeó o sigue abierto, sus etiquetas, su base, su rama y el repositorio de la rama", async () => {
     const get = vi.fn().mockResolvedValue({
       data: {
         number: 20,
         html_url: "https://github.com/edcilo/docker-sandbox-test/pull/20",
         merged: true,
+        state: "closed",
+        labels: [{ name: "agent:ready" }],
         base: { ref: "develop" },
         head: { ref: "agent/issue-12", repo: { full_name: "edcilo/docker-sandbox-test" } },
       },
@@ -60,6 +62,8 @@ describe("createPullRequestReader", () => {
       number: 20,
       url: "https://github.com/edcilo/docker-sandbox-test/pull/20",
       merged: true,
+      open: false,
+      labels: ["agent:ready"],
       base: "develop",
       head: "agent/issue-12",
       headRepo: "edcilo/docker-sandbox-test",
@@ -69,7 +73,7 @@ describe("createPullRequestReader", () => {
 
   it("un fork borrado no tiene repositorio", async () => {
     const get = vi.fn().mockResolvedValue({
-      data: { number: 3, html_url: "u", merged: false, base: { ref: "main" }, head: { ref: "x", repo: null } },
+      data: { number: 3, html_url: "u", merged: false, state: "closed", labels: [], base: { ref: "main" }, head: { ref: "x", repo: null } },
     });
     const octokit = { rest: { pulls: { get } } } as never;
 

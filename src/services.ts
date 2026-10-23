@@ -56,6 +56,7 @@ import { createMaintenanceActions } from "./orchestrator/maintenance-actions.js"
 import { createMaintenanceFs, maintain, type MaintenanceReport } from "./orchestrator/maintain.js";
 import { createPreviousWorkLookup } from "./orchestrator/previous-work.js";
 import { recoverTask, type RecoverDeps, type RecoverResult } from "./orchestrator/recover.js";
+import { requestReview, type ReviewResult } from "./orchestrator/review.js";
 import { runTask, type RunDeps, type RunResult } from "./orchestrator/run.js";
 import { renderShow } from "./orchestrator/show.js";
 import { createWorkspace } from "./orchestrator/workspace.js";
@@ -250,6 +251,30 @@ export async function mergedCommand({ pr }: { pr: number }): Promise<MergedResul
       log: (message) => console.error(`[agent-runner] ${message}`),
     },
     pr,
+  );
+}
+
+/** `agent:ready` en un PR del agente: valida y releva la petición al issue de la tarea. */
+export async function reviewCommand({ pr, sender }: { pr: number; sender: string }): Promise<ReviewResult> {
+  const config = await loadConfig();
+  const octokit = new Octokit({ auth: config.github.token });
+  const repo = { owner: config.github.owner, repo: config.github.repo };
+  const project = { owner: config.github.projectOwner, number: config.github.projectNumber };
+  return requestReview(
+    {
+      repo: `${repo.owner}/${repo.repo}`,
+      allowlist: config.allowlist,
+      labels: config.labels,
+      pulls: createPullRequestReader(octokit, repo),
+      issues: createIssueGateway(octokit, repo),
+      labelGateway: createLabelGateway(octokit, repo),
+      board: createBoard(createProjectGateway(octokit, repo), project, config.statuses),
+      comments: createCommentGateway(octokit, repo),
+      run: runContextFromEnv(process.env),
+      log: (message) => console.error(`[agent-runner] ${message}`),
+    },
+    pr,
+    { sender },
   );
 }
 

@@ -30,11 +30,13 @@ export function createPullRequestFinder(octokit: Octokit, { owner, repo }: RepoR
   };
 }
 
-/** Datos de un PR cerrado que usa `merged`. */
+/** Datos de un PR que usan `merged` (al cerrarse) y `review` (al pedir que el agente atienda su revisión). */
 export interface MergedPullRequest {
   number: number;
   url: string;
   merged: boolean;
+  open: boolean;
+  labels: string[];
   /** Rama en la que se mergeó. */
   base: string;
   /** Rama de origen del PR. */
@@ -55,6 +57,8 @@ export function createPullRequestReader(octokit: Octokit, { owner, repo }: RepoR
         number: data.number,
         url: data.html_url,
         merged: data.merged === true,
+        open: data.state === "open",
+        labels: data.labels.map((label) => label.name),
         base: data.base.ref,
         head: data.head.ref,
         headRepo: data.head.repo?.full_name ?? undefined,
