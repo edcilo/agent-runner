@@ -9,6 +9,7 @@ import {
 import type { BranchFinder } from "../github/branches.js";
 import type { RepoVisibility } from "../github/repo-files.js";
 import { fetchTask, type IssueGateway } from "../github/issues.js";
+import { allowedReview, hasReviewFeedback } from "../github/pr-review.js";
 import { applyAgentState, clearFlag, type LabelGateway } from "../github/labels.js";
 import { isValidBranchName, type Task } from "../github/task.js";
 import { FAILURE_HINTS, type FailureKind } from "../sandbox/failures.js";
@@ -95,8 +96,9 @@ export async function runTask(
   await deps.comments.createComment(issueNumber, commentTemplates.taken(deps.run));
 
   let agentResult: AgentResult;
+  let previous: PreviousWork = {};
   try {
-    const previous = await lookupPreviousWork(deps, issueNumber);
+    previous = await lookupPreviousWork(deps, issueNumber);
     const taskFile = await deps.workspace.writeTaskFile(issueNumber, renderTaskFile(task, config.allowlist, previous));
     log(`#${issueNumber}: TASK.md en ${taskFile}`);
     agentResult = await runAgent(deps.agent, task, taskFile, base);
@@ -112,8 +114,36 @@ export async function runTask(
 
   const result = await finish(deps, issueNumber, labels, agentResult);
   log(`#${issueNumber}: ${result.outcome}`);
+  await reportOnPullRequest(deps, issueNumber, previous, agentResult);
 
   return (await requeueIfChanged(deps, task, agentResult)) ? { ...result, requeued: true } : result;
+}
+
+/**
+ * Si la ejecución recibió la revisión del PR (Fase 7, D4), también deja el resultado en el PR, donde la
+ * persona revisa. Es informativo: un fallo al comentar se registra y no cambia el resultado.
+ */
+async function reportOnPullRequest(
+  deps: RunDeps,
+  issueNumber: number,
+  previous: PreviousWork,
+  result: AgentResult,
+): Promise<void> {
+  const { prNumber, review } = previous;
+  if (prNumber === undefined || !review || !hasReviewFeedback(allowedReview(review, deps.config.allowlist))) return;
+  const body =
+    result.status === "success"
+      ? commentTemplates.reviewAddressed(deps.run, {
+          issueNumber,
+          ...(result.draft ? { draft: true } : {}),
+          ...(result.summary ? { summary: result.summary } : {}),
+        })
+      : commentTemplates.reviewFailed(deps.run, issueNumber, result.reason);
+  try {
+    await deps.comments.createComment(prNumber, body);
+  } catch (error) {
+    deps.log(`#${issueNumber}: no se pudo comentar en el PR #${prNumber}: ${errorMessage(error)}`);
+  }
 }
 
 /** Un fallo al consultar el trabajo previo no bloquea la tarea: se sigue sin esa sección. */

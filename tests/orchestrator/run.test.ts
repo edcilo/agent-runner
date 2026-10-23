@@ -15,6 +15,8 @@ function fakeGitHub(issue: Partial<RawIssue> = {}) {
   const state = {
     labels: ["agent:ready"] as string[],
     comments: [] as string[],
+    /** Número del issue o PR de cada comentario, en el mismo orden que `comments`. */
+    commentTargets: [] as number[],
     moves: [] as StatusKey[],
     body: undefined as string | undefined,
     humanComments: [] as RawComment[],
@@ -46,8 +48,9 @@ function fakeGitHub(issue: Partial<RawIssue> = {}) {
       }),
     },
     comments: {
-      createComment: vi.fn(async (_n: number, body: string) => {
+      createComment: vi.fn(async (n: number, body: string) => {
         state.comments.push(body);
+        state.commentTargets.push(n);
       }),
     },
     board: {
@@ -457,6 +460,72 @@ describe("runTask: trabajo previo en TASK.md (Fase 4)", () => {
 
     await expect(runTask(deps, 7)).resolves.toMatchObject({ outcome: "succeeded" });
     expect(workspace.writeTaskFile).toHaveBeenCalledWith(7, expect.not.stringContaining("## Reejecución"));
+  });
+});
+
+describe("runTask: revisión del PR (Fase 7)", () => {
+  const review = {
+    reviews: [{ author: "edcilo", body: "Renombra la función", createdAt: "2026-10-23T10:00:00Z" }],
+    threads: [],
+    comments: [],
+    truncated: false,
+  };
+  const prUrl = "https://github.com/x/y/pull/13";
+
+  it("con revisión, TASK.md la incluye y al terminar comenta el resumen también en el PR", async () => {
+    const { deps, github, workspace } = setup({
+      agent: agentReturning({ status: "success", prUrl, summary: "Renombré la función." }),
+    });
+    deps.previousWork = vi.fn(async () => ({ prUrl, prNumber: 13, review }));
+
+    await expect(runTask(deps, 7)).resolves.toMatchObject({ outcome: "succeeded" });
+
+    expect(workspace.writeTaskFile).toHaveBeenCalledWith(7, expect.stringContaining("## Revisión del PR"));
+    expect(github.state.commentTargets).toEqual([7, 7, 13]);
+    const prComment = github.state.comments[2] ?? "";
+    expect(prComment).toContain(AGENT_COMMENT_MARKER);
+    expect(prComment).toContain("Revisión atendida");
+    expect(prComment).toContain("Renombré la función.");
+    expect(prComment).toContain("#7");
+  });
+
+  it("si falla, avisa en el PR y remite al issue", async () => {
+    const { deps, github } = setup({ agent: agentReturning({ status: "failure", kind: "timeout", reason: "Se agotó el tiempo" }) });
+    deps.previousWork = vi.fn(async () => ({ prUrl, prNumber: 13, review }));
+
+    await runTask(deps, 7);
+
+    expect(github.state.commentTargets).toEqual([7, 7, 13]);
+    expect(github.state.comments[2]).toContain("No se pudo atender la revisión");
+    expect(github.state.comments[2]).toContain("Se agotó el tiempo");
+    expect(github.state.comments[2]).toContain("#7");
+  });
+
+  it("sin revisión, o sin comentarios de usuarios permitidos, no comenta en el PR", async () => {
+    for (const work of [
+      { prUrl, prNumber: 13 },
+      { prUrl, prNumber: 13, review: { ...review, reviews: [{ ...review.reviews[0]!, author: "intruso" }] } },
+    ]) {
+      const { deps, github } = setup({ agent: agentReturning({ status: "success", prUrl }) });
+      deps.previousWork = vi.fn(async () => work);
+
+      await runTask(deps, 7);
+
+      expect(github.state.commentTargets).toEqual([7, 7]);
+    }
+  });
+
+  it("un fallo al comentar en el PR no cambia el resultado", async () => {
+    const { deps, github } = setup({ agent: agentReturning({ status: "success", prUrl }) });
+    deps.previousWork = vi.fn(async () => ({ prUrl, prNumber: 13, review }));
+    const original = github.comments.createComment.getMockImplementation()!;
+    github.comments.createComment.mockImplementation(async (n: number, body: string) => {
+      if (n === 13) throw new Error("API caída");
+      await original(n, body);
+    });
+
+    await expect(runTask(deps, 7)).resolves.toMatchObject({ outcome: "succeeded" });
+    expect(github.state.labels).toEqual([LABELS.review]);
   });
 });
 
