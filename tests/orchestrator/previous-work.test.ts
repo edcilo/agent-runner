@@ -6,6 +6,7 @@ const review: PullRequestReview = {
   reviews: [{ author: "edcilo", body: "Renombra", createdAt: "2026-10-23T13:00:00Z" }],
   threads: [],
   comments: [],
+  addressed: [],
   truncated: false,
 };
 

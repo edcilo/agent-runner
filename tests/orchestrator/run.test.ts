@@ -468,6 +468,7 @@ describe("runTask: revisión del PR (Fase 7)", () => {
     reviews: [{ author: "edcilo", body: "Renombra la función", createdAt: "2026-10-23T10:00:00Z" }],
     threads: [],
     comments: [],
+    addressed: [],
     truncated: false,
   };
   const prUrl = "https://github.com/x/y/pull/13";

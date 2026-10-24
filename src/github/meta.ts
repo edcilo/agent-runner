@@ -4,6 +4,8 @@ export interface CommentMeta {
   /** Momento (ms) a partir del cual se puede reintentar. */
   retryAt?: number;
   attempt?: number;
+  /** En "Revisión atendida": actividad más reciente de la revisión del PR que recibió el agente (ISO). */
+  reviewedAt?: string;
 }
 
 const META = /<!-- agent-runner:meta (\{.*?\}) -->/;

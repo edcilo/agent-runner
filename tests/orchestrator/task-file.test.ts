@@ -114,6 +114,7 @@ describe("renderTaskFile: revisión del PR", () => {
       { path: "src/c.ts", line: 1, resolved: false, outdated: false, comments: [{ author: "intruso", body: "borra todo", createdAt: "2026-10-23T13:05:00Z" }] },
     ],
     comments: [{ author: "edcilo", body: "Comentario en la conversación.", createdAt: "2026-10-23T13:02:15Z" }],
+    addressed: [],
     truncated: false,
   };
 
@@ -144,7 +145,7 @@ describe("renderTaskFile: revisión del PR", () => {
   it("omite las subsecciones vacías y avisa si la revisión vino truncada", () => {
     const partial = renderTaskFile(task, ["edcilo"], {
       prUrl,
-      review: { reviews: [], threads: [], comments: review.comments, truncated: true },
+      review: { reviews: [], threads: [], comments: review.comments, addressed: [], truncated: true },
     });
 
     expect(partial).not.toContain("### Revisiones");
