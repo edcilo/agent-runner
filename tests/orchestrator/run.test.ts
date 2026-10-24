@@ -3,6 +3,7 @@ import { LABELS } from "../../src/config/config.js";
 import { testConfig } from "../helpers/config.js";
 import type { StatusKey } from "../../src/github/board.js";
 import type { RawComment, RawIssue } from "../../src/github/issues.js";
+import { parseMeta } from "../../src/github/meta.js";
 import { AGENT_COMMENT_MARKER } from "../../src/github/task.js";
 import type { AgentResult, AgentRunner } from "../../src/orchestrator/agent.js";
 import { runTask, type RunDeps } from "../../src/orchestrator/run.js";
@@ -490,6 +491,33 @@ describe("runTask: revisión del PR (Fase 7)", () => {
     expect(prComment).toContain("#7");
   });
 
+  it("el comentario de atendida marca la actividad más reciente que recibió el agente (Fase 8)", async () => {
+    const { deps, github } = setup({ agent: agentReturning({ status: "success", prUrl }) });
+    deps.previousWork = vi.fn(async () => ({
+      prUrl,
+      prNumber: 13,
+      review: {
+        ...review,
+        threads: [
+          {
+            path: "a.ts",
+            line: 1,
+            resolved: false,
+            outdated: false,
+            comments: [{ author: "edcilo", body: "x", createdAt: "2026-10-23T10:30:00Z", editedAt: "2026-10-23T11:00:00Z" }],
+          },
+        ],
+        // Lo de fuera de la lista no llega al agente: tampoco cuenta para la marca.
+        comments: [{ author: "intruso", body: "y", createdAt: "2026-10-23T12:00:00Z" }],
+      },
+    }));
+
+    await runTask(deps, 7);
+
+    expect(github.state.commentTargets).toEqual([7, 7, 13]);
+    expect(parseMeta(github.state.comments[2] ?? "")).toEqual({ kind: "review_addressed", reviewedAt: "2026-10-23T11:00:00Z" });
+  });
+
   it("si falla, avisa en el PR y remite al issue", async () => {
     const { deps, github } = setup({ agent: agentReturning({ status: "failure", kind: "timeout", reason: "Se agotó el tiempo" }) });
     deps.previousWork = vi.fn(async () => ({ prUrl, prNumber: 13, review }));
@@ -500,6 +528,8 @@ describe("runTask: revisión del PR (Fase 7)", () => {
     expect(github.state.comments[2]).toContain("No se pudo atender la revisión");
     expect(github.state.comments[2]).toContain("Se agotó el tiempo");
     expect(github.state.comments[2]).toContain("#7");
+    // Una pasada fallida no cuenta como atendida.
+    expect(parseMeta(github.state.comments[2] ?? "")).toBeUndefined();
   });
 
   it("sin revisión, o sin comentarios de usuarios permitidos, no comenta en el PR", async () => {

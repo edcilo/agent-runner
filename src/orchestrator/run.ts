@@ -9,7 +9,7 @@ import {
 import type { BranchFinder } from "../github/branches.js";
 import type { RepoVisibility } from "../github/repo-files.js";
 import { fetchTask, type IssueGateway } from "../github/issues.js";
-import { allowedReview, hasReviewFeedback } from "../github/pr-review.js";
+import { allowedReview, hasReviewFeedback, lastActivityAt } from "../github/pr-review.js";
 import { applyAgentState, clearFlag, type LabelGateway } from "../github/labels.js";
 import { isValidBranchName, type Task } from "../github/task.js";
 import { FAILURE_HINTS, type FailureKind } from "../sandbox/failures.js";
@@ -130,13 +130,17 @@ async function reportOnPullRequest(
   result: AgentResult,
 ): Promise<void> {
   const { prNumber, review } = previous;
-  if (prNumber === undefined || !review || !hasReviewFeedback(allowedReview(review, deps.config.allowlist))) return;
+  if (prNumber === undefined || !review) return;
+  const allowed = allowedReview(review, deps.config.allowlist);
+  if (!hasReviewFeedback(allowed)) return;
+  const reviewedAt = lastActivityAt(allowed);
   const body =
     result.status === "success"
       ? commentTemplates.reviewAddressed(deps.run, {
           issueNumber,
           ...(result.draft ? { draft: true } : {}),
           ...(result.summary ? { summary: result.summary } : {}),
+          ...(reviewedAt ? { reviewedAt } : {}),
         })
       : commentTemplates.reviewFailed(deps.run, issueNumber, result.reason);
   try {

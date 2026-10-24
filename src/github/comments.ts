@@ -190,7 +190,12 @@ export const commentTemplates = {
   /** En el PR, al terminar una ejecución que recibió su revisión. */
   reviewAddressed(
     run: RunContext,
-    { issueNumber, draft, summary }: { issueNumber: number; draft?: boolean; summary?: string },
+    {
+      issueNumber,
+      draft,
+      summary,
+      reviewedAt,
+    }: { issueNumber: number; draft?: boolean; summary?: string; reviewedAt?: string },
   ): string {
     const parts = [
       `✅ **Revisión atendida** (tarea #${issueNumber}). La descripción del PR explica qué se atendió en esta pasada.`,
@@ -198,7 +203,8 @@ export const commentTemplates = {
     if (draft) parts.push("⚠️ El PR quedó en **borrador**: el agente reportó que la verificación no pasó.");
     if (summary) parts.push(`**Resumen del agente**\n\n${quote(summary)}`);
     parts.push("Para otra pasada, deja tus comentarios y vuelve a poner la etiqueta `agent:ready` en el PR.");
-    return compose(run, parts.join("\n\n"));
+    // La marca dice hasta qué actividad atendió esta pasada: `review` no relanza sin nada posterior (Fase 8).
+    return compose(run, parts.join("\n\n"), reviewedAt ? { kind: "review_addressed", reviewedAt } : undefined);
   },
 
   /** En el PR, si falló la ejecución que debía atender su revisión; el detalle queda en el issue. */
