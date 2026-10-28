@@ -3,6 +3,7 @@ import type { Board } from "../github/board.js";
 import { commentTemplates, type CommentGateway, type RunContext } from "../github/comments.js";
 import { labelNames, type IssueGateway } from "../github/issues.js";
 import { applyAgentState, type LabelGateway } from "../github/labels.js";
+import { allowedReview, hasNewActivity, type PullRequestReviewReader } from "../github/pr-review.js";
 import type { PullRequestReader } from "../github/pulls.js";
 
 export interface ReviewDeps {
@@ -15,6 +16,7 @@ export interface ReviewDeps {
   labelGateway: LabelGateway;
   board: Pick<Board, "moveIssue">;
   comments: CommentGateway;
+  reviews: PullRequestReviewReader;
   run: RunContext;
   log: (message: string) => void;
 }
@@ -22,14 +24,15 @@ export interface ReviewDeps {
 export type ReviewResult =
   | { outcome: "queued"; issue: number; state: "ready" | "changed" }
   | { outcome: "skipped"; reason: "sender-not-allowed" | "not-open" | "not-agent-branch" | "label-missing" }
-  | { outcome: "skipped"; reason: "not-an-issue" | "author-not-allowed" | "issue-closed"; issue: number };
+  | { outcome: "skipped"; reason: "not-an-issue" | "author-not-allowed" | "issue-closed" | "no-new-feedback"; issue: number };
 
 const AGENT_BRANCH = /^agent\/issue-([1-9]\d*)$/;
 
 /**
  * `agent:ready` en un PR del agente (Fase 7, D2): no ejecuta al agente, releva la petición al issue de la
  * tarea para reutilizar la ejecución normal (cola, límite de agentes y tablero). Con el agente trabajando
- * pone `agent:changed`, que lo reencola al terminar. Lo que no pasa las validaciones no se toca.
+ * pone `agent:changed`, que lo reencola al terminar. Lo que no pasa las validaciones no se toca. Si una
+ * pasada ya atendió toda la revisión, no lanza otra (Fase 8).
  */
 export async function requestReview(deps: ReviewDeps, prNumber: number, { sender }: { sender: string }): Promise<ReviewResult> {
   const { log, labels } = deps;
@@ -71,6 +74,19 @@ export async function requestReview(deps: ReviewDeps, prNumber: number, { sender
 
   const current = labelNames(issue);
   const state = current.includes(labels.working) ? "changed" : "ready";
+
+  // Con el agente trabajando no se sabe qué llegará a ver: se reencola siempre.
+  if (state === "ready") {
+    const reviewedAt = await addressedWithoutNews(deps, prNumber);
+    if (reviewedAt !== undefined) {
+      await deps.comments.createComment(prNumber, commentTemplates.reviewUpToDate(deps.run, issueNumber, reviewedAt));
+      return skip(
+        { outcome: "skipped", reason: "no-new-feedback", issue: issueNumber },
+        `sin actividad de revisión posterior a la última pasada atendida, del ${reviewedAt}`,
+      );
+    }
+  }
+
   await deps.comments.createComment(prNumber, commentTemplates.reviewAccepted(deps.run, issueNumber, state));
   await deps.comments.createComment(issueNumber, commentTemplates.reviewRequested(deps.run, pr.url, state));
 
@@ -83,4 +99,22 @@ export async function requestReview(deps: ReviewDeps, prNumber: number, { sender
   }
   log(`PR #${prNumber}: revisión relevada a #${issueNumber} (${state === "ready" ? labels.ready : labels.changed})`);
   return { outcome: "queued", issue: issueNumber, state };
+}
+
+/**
+ * Fecha de la última marca de "atendida" si no hay actividad posterior; si no, `undefined` (se releva).
+ * Sin marca, o si no se puede leer la revisión, se releva: mejor una pasada de más que perder una revisión.
+ * La etiqueta suele llegar mientras el agente trabaja y su job espera al runner: al correr, la pasada ya
+ * terminó y su marca dice si vio todo.
+ */
+async function addressedWithoutNews(deps: ReviewDeps, prNumber: number): Promise<string | undefined> {
+  try {
+    const review = allowedReview(await deps.reviews.read(prNumber), deps.allowlist);
+    if (review.addressed.length === 0 || hasNewActivity(review)) return undefined;
+    return review.addressed.map((mark) => mark.at).reduce((max, at) => (at > max ? at : max));
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    deps.log(`PR #${prNumber}: no se pudo leer la revisión (se releva igual): ${reason}`);
+    return undefined;
+  }
 }

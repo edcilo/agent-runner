@@ -270,6 +270,7 @@ export async function reviewCommand({ pr, sender }: { pr: number; sender: string
       labelGateway: createLabelGateway(octokit, repo),
       board: createBoard(createProjectGateway(octokit, repo), project, config.statuses),
       comments: createCommentGateway(octokit, repo),
+      reviews: createPullRequestReviewReader(octokit, repo),
       run: runContextFromEnv(process.env),
       log: (message) => console.error(`[agent-runner] ${message}`),
     },

@@ -216,6 +216,17 @@ export const commentTemplates = {
   },
 
   /** En el PR: la tarea está cerrada, así que no se ejecuta el agente. */
+  /** En el PR: la etiqueta llegó sin nada nuevo desde la última pasada que atendió la revisión (Fase 8). */
+  reviewUpToDate(run: RunContext, issueNumber: number, reviewedAt: string): string {
+    return compose(
+      run,
+      `ℹ️ **Sin comentarios nuevos:** el agente ya atendió la revisión de este PR (tarea #${issueNumber}; ` +
+        `última actividad atendida: \`${reviewedAt}\`), así que no se lanza otra pasada.\n\n` +
+        "Para pedir otra, deja un comentario nuevo (o edita uno) y vuelve a poner la etiqueta `agent:ready` en el PR. " +
+        "Para repetir la tarea sin cambiar la revisión, pon `agent:ready` en el issue.",
+    );
+  },
+
   reviewIssueClosed(run: RunContext, issueNumber: number): string {
     return compose(
       run,
