@@ -209,8 +209,8 @@ El agente atiende lo pendiente, no rehace los hilos resueltos y **no responde en
 Qué tener en cuenta:
 - **Resuelve** los hilos ya atendidos para que el agente no los vuelva a evaluar. Al enviar una revisión, GitHub puede marcar como resueltos todos sus hilos: reabre los que quieras que el agente atienda.
 - *Request changes* no sirve: los PRs del agente salen a nombre del dueño de su token, y GitHub no permite pedir cambios en un PR propio.
-- Si pones la etiqueta mientras el agente trabaja en esa tarea, *Agent review* espera a que el runner quede libre (un job a la vez) y lanza otra pasada al terminar. Si el agente ya había visto esos comentarios, esa pasada no cambia nada.
-- También funciona desde el issue: `agent:ready` en el issue reejecuta la tarea, y el agente igualmente recibe la revisión del PR abierto.
+- **Solo hay otra pasada si hay algo nuevo.** El comentario "✅ Revisión atendida" guarda (oculta) la fecha de lo último de la revisión que recibió el agente. Si pones la etiqueta y no hay ningún comentario publicado ni editado después de esa fecha, *Agent review* quita la etiqueta, comenta "ℹ️ Sin comentarios nuevos" en el PR y no lanza al agente. Las revisiones se fechan al **enviarlas**, no al redactarlas. Es lo habitual si pones la etiqueta mientras el agente trabaja en esa tarea: *Agent review* espera a que el runner quede libre (un job a la vez) y, si la pasada en curso ya vio tus comentarios, no repite.
+- También funciona desde el issue: `agent:ready` en el issue reejecuta la tarea siempre (haya o no comentarios nuevos), y el agente igualmente recibe la revisión del PR abierto.
 
 ### Ciclo de vida
 
@@ -322,7 +322,8 @@ agent-runner close --issue <n>
 agent-runner merged --pr <n>
 
 # agent:ready en un PR del agente (lo usa review.yml): valida y releva la petición al issue de la
-# tarea (agent:ready, o agent:changed si el agente está trabajando). No ejecuta al agente
+# tarea (agent:ready, o agent:changed si el agente está trabajando). No ejecuta al agente, y si la
+# última pasada ya atendió toda la revisión, solo lo comenta en el PR (no-new-feedback)
 agent-runner review --pr <n> --sender <login>
 
 # Tras un job cancelado o agotado: elimina el sandbox y marca la tarea interrumpida (idempotente)
@@ -524,10 +525,10 @@ src/
     board.ts             # columnas del Project (GraphQL)
     comments.ts          # plantillas de comentarios
     pulls.ts             # busca el PR abierto de agent/issue-<n> y lee un PR
-    pr-review.ts         # revisión de un PR: hilos, revisiones y conversación (GraphQL)
+    pr-review.ts         # revisión de un PR: hilos, revisiones, conversación y marcas de atendida (GraphQL)
     branches.ts          # busca y borra la rama del agente
     main-guard.ts        # capa 3: commits del agente en las ramas protegidas
-    meta.ts              # metadatos invisibles en los comentarios (reintentos)
+    meta.ts              # metadatos invisibles en los comentarios (reintentos, revisión atendida)
     maintenance-gateway.ts # consultas del mantenimiento (issues por etiqueta, timeline)
     token-expiry.ts      # vencimiento de los tokens e issue "Rotar tokens"
     repo-files.ts        # archivos y visibilidad del repo (API)
