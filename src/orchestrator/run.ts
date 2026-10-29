@@ -12,7 +12,7 @@ import { fetchTask, type IssueGateway } from "../github/issues.js";
 import { allowedReview, hasReviewFeedback, lastActivityAt } from "../github/pr-review.js";
 import { applyAgentState, clearFlag, type LabelGateway } from "../github/labels.js";
 import { isValidBranchName, type Task } from "../github/task.js";
-import { FAILURE_HINTS, type FailureKind } from "../sandbox/failures.js";
+import { dockerLoginFailure, FAILURE_HINTS, isDockerLoginError, type FailureKind } from "../sandbox/failures.js";
 import type { AgentResult, AgentRunner } from "./agent.js";
 import { describeChanges, detectTaskChanges } from "./changes.js";
 import { renderTaskFile, type PreviousWork } from "./task-file.js";
@@ -178,7 +178,9 @@ async function runAgent(agent: AgentRunner, task: Task, taskFile: string, base: 
   try {
     return await agent.run({ task, taskFile, base });
   } catch (error) {
-    return { status: "failure", kind: "agent_error", reason: errorMessage(error), hint: FAILURE_HINTS.agent_error };
+    const message = errorMessage(error);
+    if (isDockerLoginError(message)) return { status: "failure", ...dockerLoginFailure(message) };
+    return { status: "failure", kind: "agent_error", reason: message, hint: FAILURE_HINTS.agent_error };
   }
 }
 
@@ -201,14 +203,14 @@ async function finish(
   await applyAgentState(deps.labels, issueNumber, labels, "failed", config.labels);
   await deps.board.moveIssue(issueNumber, "blocked");
   const { status: _status, ...failure } = result;
-  // Un límite de uso (al reiniciarse, D6/D6') o la falta de lugar (`busy`) dejan metadatos para
-  // que el mantenimiento reintente la tarea solo.
+  // Un límite de uso (al reiniciarse, D6/D6'), la falta de lugar (`busy`) o la sesión de Docker
+  // caducada (Fase 9) dejan metadatos para que el mantenimiento reintente la tarea solo.
   const resetsAt = result.usage?.rateLimit?.resetsAt;
   const meta =
     result.kind === "usage_limit"
       ? { meta: { kind: "usage_limit", ...(resetsAt ? { retryAt: resetsAt * 1000 } : {}) } }
-      : result.kind === "busy"
-        ? { meta: { kind: "busy" } }
+      : result.kind === "busy" || result.kind === "docker_login"
+        ? { meta: { kind: result.kind } }
         : {};
   await deps.comments.createComment(issueNumber, commentTemplates.failed(deps.run, { ...failure, ...meta }));
   return { outcome: "failed", kind: result.kind, reason: result.reason };
@@ -220,7 +222,7 @@ async function finish(
  * dispara una nueva ejecución, que espera en cola a que termine esta.
  */
 /** Fallos tras los que no se reencola aunque la tarea haya cambiado (D3). */
-const NO_REQUEUE_KINDS: readonly FailureKind[] = ["main_push", "usage_limit"];
+const NO_REQUEUE_KINDS: readonly FailureKind[] = ["main_push", "usage_limit", "docker_login"];
 
 /**
  * Al terminar, relee la tarea y la compara con la que recibió el agente (Fase 4). Si cambió

@@ -292,6 +292,23 @@ describe("runTask: ejecución", () => {
     expect(github.state.moves).toEqual(["inProgress", "blocked"]);
   });
 
+  it("si sbx no tiene sesión de Docker, falla con docker_login, sus metadatos y sin reencolar (Fase 9)", async () => {
+    const { deps, github } = setup();
+    const raw = '"sbx secret ls" terminó con código 1: error: not signed in to Docker';
+    deps.agent = agentReturning(async () => {
+      github.state.labels.push(LABELS.changed);
+      throw new Error(raw);
+    });
+
+    const result = await runTask(deps, 7);
+
+    expect(result).toMatchObject({ outcome: "failed", kind: "docker_login" });
+    expect(github.state.comments[1]).toContain("`sbx login`");
+    expect(parseMeta(github.state.comments[1] ?? "")).toEqual({ kind: "docker_login" });
+    expect(github.state.labels).toEqual([LABELS.failed]);
+    expect(github.state.comments[2]).toContain("no se reencola");
+  });
+
   it("un error inesperado tras tomar la tarea la marca como fallida y se relanza", async () => {
     const { deps, github, workspace } = setup();
     workspace.writeTaskFile.mockRejectedValue(new Error("disco lleno"));

@@ -18,6 +18,7 @@ export type FailureKind =
   | "busy"
   | "main_push"
   | "agent_error"
+  | "docker_login"
   | "orchestrator_error"
   | "interrupted"
   | "simulated";
@@ -41,7 +42,23 @@ export const FAILURE_HINTS = {
   main_push: "Revisa los commits listados y revierte los que no correspondan. Después vuelve a poner `agent:ready`.",
   agent_error: "Revisa el log del job; si el error es del sandbox, ejecuta `gh workflow run agent-diagnose.yml`.",
   interrupted: "Revisa el run en Actions. Para reintentar, vuelve a poner `agent:ready` (si la tarea es larga, divídela).",
+  docker_login:
+    "Ejecuta `sbx login` en la terminal de la Mac del runner. Al recuperar la sesión, el mantenimiento reintenta la tarea solo.",
 } as const;
+
+/** `sbx` responde así cuando caducó el login de Docker (Fase 9, D1). */
+export function isDockerLoginError(message: string): boolean {
+  return /not signed in to docker/i.test(message);
+}
+
+/** Fallo de una tarea por la sesión de Docker caducada; `message` es el error crudo de `sbx`. */
+export function dockerLoginFailure(message: string): ClassifiedFailure {
+  return {
+    kind: "docker_login",
+    reason: `La sesión de Docker de \`sbx\` caducó (${message}).`,
+    hint: FAILURE_HINTS.docker_login,
+  };
+}
 
 /** Clasifica una salida de Claude Code que no terminó bien (ver phase_3.md, tarea 1). */
 export function classifyClaudeFailure(output: ClaudeOutput): ClassifiedFailure {

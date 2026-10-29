@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ClaudeOutput } from "../../src/sandbox/claude-output.js";
-import { classifyClaudeFailure } from "../../src/sandbox/failures.js";
+import { classifyClaudeFailure, dockerLoginFailure, isDockerLoginError } from "../../src/sandbox/failures.js";
 
 const usage = {
   models: ["claude-opus-5-5"],
@@ -84,5 +84,25 @@ describe("classifyClaudeFailure", () => {
       reason: "Claude terminó con error (error_during_execution / aborted_tools): tool crashed; again",
       hint: "Revisa el log de la ejecución.",
     });
+  });
+});
+
+describe("sesión de Docker caducada en sbx (Fase 9)", () => {
+  const raw = '"sbx secret ls" terminó con código 1: error: not signed in to Docker';
+
+  it("reconoce el error de sbx sin importar mayúsculas ni el comando", () => {
+    expect(isDockerLoginError(raw)).toBe(true);
+    expect(isDockerLoginError('"sbx ls" terminó con código 1: Error: Not signed in to docker')).toBe(true);
+    expect(isDockerLoginError('"sbx ls" terminó con código 1: daemon not running')).toBe(false);
+  });
+
+  it("el fallo docker_login dice qué hacer: sbx login en la Mac", () => {
+    const failure = dockerLoginFailure(raw);
+
+    expect(failure.kind).toBe("docker_login");
+    expect(failure.reason).toContain("La sesión de Docker de `sbx` caducó");
+    expect(failure.reason).toContain(raw);
+    expect(failure.hint).toContain("`sbx login`");
+    expect(failure.hint).toContain("Mac");
   });
 });
