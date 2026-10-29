@@ -10,6 +10,8 @@ export interface MaintenanceGateway {
   findOpenIssue(title: string): Promise<{ number: number; body: string } | undefined>;
   createIssue(title: string, body: string): Promise<number>;
   updateIssueBody(issue: number, body: string): Promise<void>;
+  /** Deja un comentario y cierra el issue como completado. */
+  closeIssue(issue: number, comment: string): Promise<void>;
 }
 
 export function createMaintenanceGateway(octokit: Octokit, { owner, repo }: RepoRef): MaintenanceGateway {
@@ -48,6 +50,10 @@ export function createMaintenanceGateway(octokit: Octokit, { owner, repo }: Repo
     },
     async updateIssueBody(issue, body) {
       await octokit.rest.issues.update({ owner, repo, issue_number: issue, body });
+    },
+    async closeIssue(issue, comment) {
+      await octokit.rest.issues.createComment({ owner, repo, issue_number: issue, body: comment });
+      await octokit.rest.issues.update({ owner, repo, issue_number: issue, state: "closed", state_reason: "completed" });
     },
   };
 }

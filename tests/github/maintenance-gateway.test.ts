@@ -65,5 +65,17 @@ describe("createMaintenanceGateway: issue de rotación", () => {
     expect(create).toHaveBeenCalledWith({ ...repo, title: "T", body: "B" });
     expect(update).toHaveBeenCalledWith({ ...repo, issue_number: 41, body: "C" });
   });
-});
 
+  it("closeIssue comenta y luego cierra el issue como completado", async () => {
+    const calls: string[] = [];
+    const createComment = vi.fn(async () => void calls.push("comment"));
+    const update = vi.fn(async () => void calls.push("close"));
+    const octokit = { rest: { issues: { createComment, update } } } as never;
+
+    await createMaintenanceGateway(octokit, repo).closeIssue(41, "Resuelto");
+
+    expect(createComment).toHaveBeenCalledWith({ ...repo, issue_number: 41, body: "Resuelto" });
+    expect(update).toHaveBeenCalledWith({ ...repo, issue_number: 41, state: "closed", state_reason: "completed" });
+    expect(calls).toEqual(["comment", "close"]);
+  });
+});
