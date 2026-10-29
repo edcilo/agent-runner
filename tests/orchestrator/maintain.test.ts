@@ -393,3 +393,80 @@ describe("maintain: vencimiento de tokens", () => {
   });
 });
 
+
+describe("maintain: sesión de Docker caducada en sbx (Fase 9)", () => {
+  const raw = '"sbx ls" terminó con código 1: error: not signed in to Docker';
+  const expired = (deps: MaintainDeps) => vi.mocked(deps.sbx.list).mockRejectedValue(new Error(raw));
+
+  it("no se cae: omite el sandbox, sigue con limpieza, tareas y tokens, y abre el issue", async () => {
+    const { deps, removedPaths } = setup({ logs: [{ name: "issue-3-2026-09-01.json", ageDays: 40 }] });
+    expired(deps);
+    const github = withGithub(deps, { working: [5] });
+    deps.tokens = [{ name: "AGENT_GH_TOKEN", expiresAt: vi.fn(async () => NOW + 3 * DAY + 1000) }];
+
+    const report = await maintain(deps, { dryRun: false });
+
+    expect(report.dockerLogin).toEqual({ error: raw, issue: "created" });
+    expect(deps.sbx.stop).not.toHaveBeenCalled();
+    expect(deps.sbx.remove).not.toHaveBeenCalled();
+    expect(report.sandboxes).toEqual([]);
+    expect(removedPaths).toEqual(["/logs/issue-3-2026-09-01.json"]);
+    expect(report.recovered).toEqual([5]);
+    expect(report.tokenIssue).toBe("created");
+    expect(github.findOpenIssue).toHaveBeenCalledWith("Iniciar sesión en Docker (`sbx login`)");
+    expect(github.createIssue).toHaveBeenCalledWith(
+      "Iniciar sesión en Docker (`sbx login`)",
+      expect.stringContaining("sbx login"),
+    );
+    expect(report.errors).toEqual([]);
+  });
+
+  it("con el issue abierto, solo actualiza el cuerpo si cambió el error", async () => {
+    const { deps } = setup();
+    expired(deps);
+    const github = withGithub(deps);
+    vi.mocked(github.findOpenIssue).mockResolvedValue({ number: 50, body: "viejo" });
+
+    await expect(maintain(deps, { dryRun: false })).resolves.toMatchObject({ dockerLogin: { issue: "updated" } });
+    const body = vi.mocked(github.updateIssueBody).mock.calls[0]![1];
+    expect(body).toContain(raw);
+
+    vi.mocked(github.findOpenIssue).mockResolvedValue({ number: 50, body });
+    vi.mocked(github.updateIssueBody).mockClear();
+    await expect(maintain(deps, { dryRun: false })).resolves.toMatchObject({ dockerLogin: { issue: "unchanged" } });
+    expect(github.updateIssueBody).not.toHaveBeenCalled();
+    expect(github.createIssue).not.toHaveBeenCalled();
+  });
+
+  it("en dry-run o sin GitHub lo reporta sin tocar el issue", async () => {
+    for (const dryRun of [true, false]) {
+      const { deps } = setup();
+      expired(deps);
+      const github = dryRun ? withGithub(deps) : undefined;
+
+      const report = await maintain(deps, { dryRun });
+
+      expect(report.dockerLogin).toEqual({ error: raw });
+      if (github) expect(github.findOpenIssue).not.toHaveBeenCalled();
+    }
+  });
+
+  it("un error al abrir el issue se reporta sin perder el aviso", async () => {
+    const { deps } = setup();
+    expired(deps);
+    const github = withGithub(deps);
+    vi.mocked(github.createIssue).mockRejectedValue(new Error("HTTP 502"));
+
+    const report = await maintain(deps, { dryRun: false });
+
+    expect(report.dockerLogin).toEqual({ error: raw });
+    expect(report.errors).toEqual(["issue de sesión de Docker: HTTP 502"]);
+  });
+
+  it("otros errores de sbx siguen deteniendo el mantenimiento", async () => {
+    const { deps } = setup();
+    vi.mocked(deps.sbx.list).mockRejectedValue(new Error('"sbx ls" terminó con código 1: daemon not running'));
+
+    await expect(maintain(deps, { dryRun: false })).rejects.toThrow("daemon not running");
+  });
+});

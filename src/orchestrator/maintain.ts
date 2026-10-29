@@ -3,7 +3,9 @@ import { join } from "node:path";
 import type { Config } from "../config/config.js";
 import { recreateReason, type SandboxState } from "../sandbox/lifecycle.js";
 import type { SbxClient } from "../sandbox/sbx.js";
+import { dockerLoginIssue } from "../github/docker-login.js";
 import type { RawComment } from "../github/issues.js";
+import { isDockerLoginError } from "../sandbox/failures.js";
 import { tokenRotationIssue, type ExpiringToken } from "../github/token-expiry.js";
 import type { RecoverResult } from "./recover.js";
 import { planAutoRetry, type AutoRetryKind } from "./usage-limit.js";
@@ -82,9 +84,16 @@ export interface MaintenanceReport {
   /** Tokens que vencen dentro del aviso (fecha en ISO). */
   expiringTokens: { name: string; expiresAt: string; daysLeft: number }[];
   /** Qué se hizo con el issue "Rotar tokens" (si hubo tokens por vencer y no es dry-run). */
-  tokenIssue?: "created" | "updated" | "unchanged";
+  tokenIssue?: IssueAction;
+  /**
+   * `sbx` sin sesión de Docker (Fase 9): el error crudo y qué se hizo con el issue
+   * "Iniciar sesión en Docker" (sin `issue` en dry-run, sin GitHub o si falló).
+   */
+  dockerLogin?: { error: string; issue?: IssueAction };
   errors: string[];
 }
+
+type IssueAction = "created" | "updated" | "unchanged";
 
 const AGENT_LOG = /^issue-\d+-.+\.(json|events\.jsonl)$/;
 const WORK_DIR = /^issue-\d+$/;
@@ -124,7 +133,8 @@ export async function maintain(deps: MaintainDeps, { dryRun }: { dryRun: boolean
   };
 
   const own = deps.config.agent.sandboxName;
-  if ((await deps.sbx.list()).includes(own)) {
+  const sandboxes = await listSandboxes(deps, report);
+  if (sandboxes.includes(own)) {
     const reason = recreateReason(await deps.sandboxState.read(), {
       now: deps.now(),
       maxAgeDays: deps.config.agent.sandboxMaxAgeDays,
@@ -158,6 +168,13 @@ export async function maintain(deps: MaintainDeps, { dryRun }: { dryRun: boolean
 
   if (deps.github) await maintainTasks(deps, deps.github, report, dryRun);
   await checkTokens(deps, report, dryRun);
+  if (report.dockerLogin && !dryRun && deps.github) {
+    try {
+      report.dockerLogin.issue = await upsertIssue(deps.github, dockerLoginIssue(report.dockerLogin.error));
+    } catch (error) {
+      report.errors.push(`issue de sesión de Docker: ${(error as Error).message}`);
+    }
+  }
 
   deps.log(
     `${dryRun ? "[dry-run] " : ""}sandboxes: ${report.sandboxes.length} · logs: ${report.logs.length} · ` +
@@ -165,9 +182,40 @@ export async function maintain(deps: MaintainDeps, { dryRun }: { dryRun: boolean
       `reintentadas: ${report.retriggered.length} · límite de uso: ${report.usageLimitRetries.length} ` +
       `(agotadas ${report.usageLimitExhausted.length}) · sin lugar: ${report.busyRetries.length} ` +
       `(agotadas ${report.busyExhausted.length}) · tokens por vencer: ${report.expiringTokens.length} · ` +
-      `errores: ${report.errors.length}`,
+      `${report.dockerLogin ? "sesión de Docker: caducada · " : ""}errores: ${report.errors.length}`,
   );
   return report;
+}
+
+/**
+ * Sandboxes de `sbx`. Con la sesión de Docker caducada (Fase 9, D3) se omite el paso del sandbox
+ * y el mantenimiento sigue; cualquier otro error de `sbx` lo detiene, como antes.
+ */
+async function listSandboxes(deps: MaintainDeps, report: MaintenanceReport): Promise<string[]> {
+  try {
+    return await deps.sbx.list();
+  } catch (error) {
+    const message = (error as Error).message;
+    if (!isDockerLoginError(message)) throw error;
+    deps.log(`sbx sin sesión de Docker: se omite el sandbox (${message})`);
+    report.dockerLogin = { error: message };
+    return [];
+  }
+}
+
+/** Abre el issue o, si ya está abierto (mismo título), actualiza su cuerpo solo si cambió. */
+async function upsertIssue(
+  github: MaintenanceGithub,
+  { title, body }: { title: string; body: string },
+): Promise<IssueAction> {
+  const existing = await github.findOpenIssue(title);
+  if (!existing) {
+    await github.createIssue(title, body);
+    return "created";
+  }
+  if (existing.body === body) return "unchanged";
+  await github.updateIssueBody(existing.number, body);
+  return "updated";
 }
 
 /**
@@ -247,17 +295,7 @@ async function checkTokens(deps: MaintainDeps, report: MaintenanceReport, dryRun
   if (expiring.length === 0 || dryRun || !deps.github) return;
 
   try {
-    const { title, body } = tokenRotationIssue(expiring, deps.config.github);
-    const existing = await deps.github.findOpenIssue(title);
-    if (!existing) {
-      await deps.github.createIssue(title, body);
-      report.tokenIssue = "created";
-    } else if (existing.body !== body) {
-      await deps.github.updateIssueBody(existing.number, body);
-      report.tokenIssue = "updated";
-    } else {
-      report.tokenIssue = "unchanged";
-    }
+    report.tokenIssue = await upsertIssue(deps.github, tokenRotationIssue(expiring, deps.config.github));
   } catch (error) {
     report.errors.push(`issue de tokens: ${(error as Error).message}`);
   }

@@ -226,6 +226,28 @@ describe("agent-runner init", () => {
     expect(exitCodes).toEqual([0]);
   });
 
+  it("con la sesión de Docker caducada imprime el reporte, una anotación de error y termina con 1", async () => {
+    const { parse, output, exitCodes } = setup({
+      maintain: vi.fn().mockResolvedValue({
+        dryRun: false,
+        sandboxes: [],
+        logs: [],
+        workDirs: [],
+        errors: [],
+        dockerLogin: { error: "not signed in to Docker", issue: "created" },
+      }),
+    });
+
+    await parse("maintain");
+
+    expect(output.join("\n")).toContain('"dockerLogin"');
+    expect(output).toContain(
+      "ERR ::error title=Sesión de Docker caducada::Ejecuta `sbx login` en la terminal de la Mac del runner " +
+        "(issue \"Iniciar sesión en Docker (`sbx login`)\").",
+    );
+    expect(exitCodes).toEqual([1]);
+  });
+
   it("sin --dry-run aplica los cambios", async () => {
     const { parse, handlers } = setup();
 

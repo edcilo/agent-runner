@@ -6,6 +6,7 @@ import { ConfigError } from "./config/config.js";
 import { requiredVersionProblem, VERSION } from "./version.js";
 import type { CloseResult } from "./orchestrator/close.js";
 import type { MergedResult } from "./orchestrator/merged.js";
+import { DOCKER_LOGIN_TITLE } from "./github/docker-login.js";
 import type { MaintenanceReport } from "./orchestrator/maintain.js";
 import type { RecoverResult } from "./orchestrator/recover.js";
 import type { ReviewResult } from "./orchestrator/review.js";
@@ -285,8 +286,15 @@ export function createProgram({
     .option("--dry-run", "muestra qué haría, sin cambiar nada")
     .action(
       guarded(async ({ dryRun }: { dryRun?: boolean }) => {
-        print(JSON.stringify(await handlers.maintain({ dryRun: dryRun === true }), null, 2));
-        return 0;
+        const report = await handlers.maintain({ dryRun: dryRun === true });
+        print(JSON.stringify(report, null, 2));
+        if (!report.dockerLogin) return 0;
+        // Fase 9 (D3): el job queda en rojo, para que llegue el correo, con una anotación que dice qué hacer.
+        printError(
+          `::error title=Sesión de Docker caducada::Ejecuta \`sbx login\` en la terminal de la Mac del runner ` +
+            `(issue "${DOCKER_LOGIN_TITLE}").`,
+        );
+        return 1;
       }),
     );
 
