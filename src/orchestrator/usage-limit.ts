@@ -2,8 +2,11 @@ import type { RawComment } from "../github/issues.js";
 import { parseMeta } from "../github/meta.js";
 import { AGENT_COMMENT_MARKER } from "../github/task.js";
 
-/** Fallos que el mantenimiento reintenta solo: límite de uso de Claude y Mac sin lugar libre. */
-export type AutoRetryKind = "usage_limit" | "busy";
+/**
+ * Fallos que el mantenimiento reintenta solo: límite de uso de Claude, Mac sin lugar libre y
+ * sesión de Docker de `sbx` caducada (Fase 9; solo cuando `sbx` vuelve a responder).
+ */
+export type AutoRetryKind = "usage_limit" | "busy" | "docker_login";
 
 export type AutoRetryPlan =
   | { action: "none" }
@@ -11,10 +14,10 @@ export type AutoRetryPlan =
   | { action: "retry"; kind: AutoRetryKind; attempt: number }
   | { action: "exhausted"; kind: AutoRetryKind };
 
-const AUTO_RETRY_KINDS: readonly string[] = ["usage_limit", "busy"] satisfies AutoRetryKind[];
+const AUTO_RETRY_KINDS: readonly string[] = ["usage_limit", "busy", "docker_login"] satisfies AutoRetryKind[];
 
-/** Espera si el fallo no trae la hora de reintento: el límite de uso, 60 min; `busy`, ninguna. */
-const FALLBACK_WAIT_MS: Record<AutoRetryKind, number> = { usage_limit: 60 * 60 * 1000, busy: 0 };
+/** Espera si el fallo no trae la hora de reintento: el límite de uso, 60 min; los demás, ninguna. */
+const FALLBACK_WAIT_MS: Record<AutoRetryKind, number> = { usage_limit: 60 * 60 * 1000, busy: 0, docker_login: 0 };
 
 /**
  * Decide si reintentar una tarea fallida (D6/D6' y `busy`), según el último comentario del

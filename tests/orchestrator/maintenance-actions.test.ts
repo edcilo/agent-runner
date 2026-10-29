@@ -80,6 +80,17 @@ describe("createMaintenanceActions", () => {
     expect(state.comments[1]).toContain('"kind":"busy_exhausted"');
   });
 
+  it("con docker_login usa su propio comentario", async () => {
+    const { actions, state } = setup(["agent:failed"]);
+
+    await actions.retryAutomatically(5, "docker_login", 1, 3);
+    await actions.markRetriesExhausted(5, "docker_login", 3);
+
+    expect(state.comments[0]).toContain('"kind":"docker_login_retry"');
+    expect(state.comments[1]).toContain('"kind":"docker_login_exhausted"');
+    expect(state.labels).toEqual(["agent:ready"]);
+  });
+
   it("markRetriesExhausted solo comenta", async () => {
     const { actions, state } = setup(["agent:failed"]);
 

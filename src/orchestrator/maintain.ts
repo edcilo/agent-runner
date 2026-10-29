@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { Config } from "../config/config.js";
 import { recreateReason, type SandboxState } from "../sandbox/lifecycle.js";
 import type { SbxClient } from "../sandbox/sbx.js";
-import { dockerLoginIssue } from "../github/docker-login.js";
+import { DOCKER_LOGIN_TITLE, dockerLoginIssue, dockerLoginResolvedComment } from "../github/docker-login.js";
 import type { RawComment } from "../github/issues.js";
 import { isDockerLoginError } from "../sandbox/failures.js";
 import { tokenRotationIssue, type ExpiringToken } from "../github/token-expiry.js";
@@ -37,6 +37,7 @@ export interface MaintenanceGithub {
   findOpenIssue(title: string): Promise<{ number: number; body: string } | undefined>;
   createIssue(title: string, body: string): Promise<number>;
   updateIssueBody(issue: number, body: string): Promise<void>;
+  closeIssue(issue: number, comment: string): Promise<void>;
 }
 
 export interface TokenProbe {
@@ -81,6 +82,10 @@ export interface MaintenanceReport {
   busyRetries: number[];
   /** Issues que agotaron los reintentos por `busy`. */
   busyExhausted: number[];
+  /** Issues reintentados al volver la sesión de Docker de `sbx` (Fase 9). */
+  dockerLoginRetries: number[];
+  /** Issues que agotaron los reintentos tras la sesión de Docker caducada. */
+  dockerLoginExhausted: number[];
   /** Tokens que vencen dentro del aviso (fecha en ISO). */
   expiringTokens: { name: string; expiresAt: string; daysLeft: number }[];
   /** Qué se hizo con el issue "Rotar tokens" (si hubo tokens por vencer y no es dry-run). */
@@ -90,6 +95,8 @@ export interface MaintenanceReport {
    * "Iniciar sesión en Docker" (sin `issue` en dry-run, sin GitHub o si falló).
    */
   dockerLogin?: { error: string; issue?: IssueAction };
+  /** Issue "Iniciar sesión en Docker" que se cerró porque `sbx` volvió a responder. */
+  dockerLoginIssueClosed?: number;
   errors: string[];
 }
 
@@ -118,6 +125,8 @@ export async function maintain(deps: MaintainDeps, { dryRun }: { dryRun: boolean
     usageLimitExhausted: [],
     busyRetries: [],
     busyExhausted: [],
+    dockerLoginRetries: [],
+    dockerLoginExhausted: [],
     expiringTokens: [],
     errors: [],
   };
@@ -168,20 +177,15 @@ export async function maintain(deps: MaintainDeps, { dryRun }: { dryRun: boolean
 
   if (deps.github) await maintainTasks(deps, deps.github, report, dryRun);
   await checkTokens(deps, report, dryRun);
-  if (report.dockerLogin && !dryRun && deps.github) {
-    try {
-      report.dockerLogin.issue = await upsertIssue(deps.github, dockerLoginIssue(report.dockerLogin.error));
-    } catch (error) {
-      report.errors.push(`issue de sesión de Docker: ${(error as Error).message}`);
-    }
-  }
+  if (!dryRun && deps.github) await syncDockerLoginIssue(deps.github, report);
 
   deps.log(
     `${dryRun ? "[dry-run] " : ""}sandboxes: ${report.sandboxes.length} · logs: ${report.logs.length} · ` +
       `TASK.md: ${report.workDirs.length} · recuperadas: ${report.recovered.length} · ` +
       `reintentadas: ${report.retriggered.length} · límite de uso: ${report.usageLimitRetries.length} ` +
       `(agotadas ${report.usageLimitExhausted.length}) · sin lugar: ${report.busyRetries.length} ` +
-      `(agotadas ${report.busyExhausted.length}) · tokens por vencer: ${report.expiringTokens.length} · ` +
+      `(agotadas ${report.busyExhausted.length}) · sesión de Docker: ${report.dockerLoginRetries.length} ` +
+      `(agotadas ${report.dockerLoginExhausted.length}) · tokens por vencer: ${report.expiringTokens.length} · ` +
       `${report.dockerLogin ? "sesión de Docker: caducada · " : ""}errores: ${report.errors.length}`,
   );
   return report;
@@ -200,6 +204,25 @@ async function listSandboxes(deps: MaintainDeps, report: MaintenanceReport): Pro
     deps.log(`sbx sin sesión de Docker: se omite el sandbox (${message})`);
     report.dockerLogin = { error: message };
     return [];
+  }
+}
+
+/**
+ * Con la sesión caducada abre o actualiza el issue "Iniciar sesión en Docker" (D3); si `sbx`
+ * respondió y el issue sigue abierto, lo cierra con un comentario (D5).
+ */
+async function syncDockerLoginIssue(github: MaintenanceGithub, report: MaintenanceReport): Promise<void> {
+  try {
+    if (report.dockerLogin) {
+      report.dockerLogin.issue = await upsertIssue(github, dockerLoginIssue(report.dockerLogin.error));
+      return;
+    }
+    const open = await github.findOpenIssue(DOCKER_LOGIN_TITLE);
+    if (!open) return;
+    await github.closeIssue(open.number, dockerLoginResolvedComment());
+    report.dockerLoginIssueClosed = open.number;
+  } catch (error) {
+    report.errors.push(`issue de sesión de Docker: ${(error as Error).message}`);
   }
 }
 
@@ -258,15 +281,22 @@ async function maintainTasks(
   }
 
   const max = agent.usageLimitMaxRetries;
+  const retryTargets: Record<AutoRetryKind, { retries: number[]; exhausted: number[] }> = {
+    usage_limit: { retries: report.usageLimitRetries, exhausted: report.usageLimitExhausted },
+    busy: { retries: report.busyRetries, exhausted: report.busyExhausted },
+    docker_login: { retries: report.dockerLoginRetries, exhausted: report.dockerLoginExhausted },
+  };
   for (const issue of await github.openIssuesWithLabel(labels.failed)) {
     try {
       const plan = planAutoRetry(await github.orchestratorComments(issue), deps.now(), max);
+      // D5: con la sesión de Docker todavía caducada, reintentar solo gastaría un intento.
+      if (plan.action !== "none" && plan.kind === "docker_login" && report.dockerLogin) continue;
       if (plan.action === "retry") {
         if (!dryRun) await github.retryAutomatically(issue, plan.kind, plan.attempt, max);
-        (plan.kind === "busy" ? report.busyRetries : report.usageLimitRetries).push(issue);
+        retryTargets[plan.kind].retries.push(issue);
       } else if (plan.action === "exhausted") {
         if (!dryRun) await github.markRetriesExhausted(issue, plan.kind, max);
-        (plan.kind === "busy" ? report.busyExhausted : report.usageLimitExhausted).push(issue);
+        retryTargets[plan.kind].exhausted.push(issue);
       }
     } catch (error) {
       report.errors.push(`reintento automático #${issue}: ${(error as Error).message}`);

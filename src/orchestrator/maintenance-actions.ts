@@ -3,6 +3,13 @@ import { labelNames } from "../github/issues.js";
 import { applyAgentState } from "../github/labels.js";
 import type { MaintenanceGithub } from "./maintain.js";
 import type { RecoverDeps } from "./recover.js";
+import type { AutoRetryKind } from "./usage-limit.js";
+
+const RETRY_COMMENTS = {
+  usage_limit: { retry: commentTemplates.usageLimitRetry, exhausted: commentTemplates.usageLimitExhausted },
+  busy: { retry: commentTemplates.busyRetry, exhausted: commentTemplates.busyExhausted },
+  docker_login: { retry: commentTemplates.dockerLoginRetry, exhausted: commentTemplates.dockerLoginExhausted },
+} satisfies Record<AutoRetryKind, unknown>;
 
 export type MaintenanceActionDeps = Pick<RecoverDeps, "config" | "labels" | "board" | "comments" | "run"> & {
   issues: Pick<RecoverDeps["issues"], "getIssue">;
@@ -26,15 +33,13 @@ export function createMaintenanceActions(
       await deps.labels.addLabels(issue, [labels.ready]);
     },
     async retryAutomatically(issue, kind, attempt, max) {
-      const comment = kind === "busy" ? commentTemplates.busyRetry : commentTemplates.usageLimitRetry;
-      await deps.comments.createComment(issue, comment(run, attempt, max));
+      await deps.comments.createComment(issue, RETRY_COMMENTS[kind].retry(run, attempt, max));
       await deps.board.moveIssue(issue, "ready");
       const current = labelNames(await deps.issues.getIssue(issue));
       await applyAgentState(deps.labels, issue, current, "ready", labels);
     },
     async markRetriesExhausted(issue, kind, max) {
-      const comment = kind === "busy" ? commentTemplates.busyExhausted : commentTemplates.usageLimitExhausted;
-      await deps.comments.createComment(issue, comment(run, max));
+      await deps.comments.createComment(issue, RETRY_COMMENTS[kind].exhausted(run, max));
     },
   };
 }

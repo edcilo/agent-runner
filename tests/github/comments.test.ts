@@ -270,6 +270,13 @@ describe("commentTemplates: metadatos y reintentos por límite de uso", () => {
     expect(t.busyExhausted(run, 3)).toContain('"kind":"busy_exhausted"');
   });
 
+  it("dockerLoginRetry y dockerLoginExhausted explican la sesión de Docker y llevan su metadato", () => {
+    expect(t.dockerLoginRetry(run, 1, 3)).toContain('"kind":"docker_login_retry","attempt":1');
+    expect(t.dockerLoginRetry(run, 1, 3)).toMatch(/sesión de Docker.*intento 1 de 3/s);
+    expect(t.dockerLoginExhausted(run, 3)).toContain('"kind":"docker_login_exhausted"');
+    expect(t.dockerLoginExhausted(run, 3)).toContain("agent:ready");
+  });
+
   it("usageLimitExhausted avisa y lleva su metadato", () => {
     const body = t.usageLimitExhausted(run, 3);
 

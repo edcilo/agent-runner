@@ -122,6 +122,24 @@ export const commentTemplates = {
     );
   },
 
+  dockerLoginRetry(run: RunContext, attempt: number, max: number): string {
+    return compose(
+      run,
+      `🔁 **Reintento automático:** la sesión de Docker de \`sbx\` vuelve a estar activa (intento ${attempt} de ${max}). ` +
+        "La tarjeta pasa a *Ready for agent*.",
+      { kind: "docker_login_retry", attempt },
+    );
+  },
+
+  dockerLoginExhausted(run: RunContext, max: number): string {
+    return compose(
+      run,
+      `⚠️ Se alcanzaron los ${max} reintentos automáticos tras la sesión de Docker caducada. ` +
+        "Vuelve a poner `agent:ready` cuando quieras reintentar.",
+      { kind: "docker_login_exhausted" },
+    );
+  },
+
   /** `changes` describe qué cambió (p. ej. "título · Contexto · 1 comentario nuevo o editado"). */
   requeued(run: RunContext, changes: string): string {
     return compose(

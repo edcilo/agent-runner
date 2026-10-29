@@ -73,6 +73,7 @@ function withGithub(
     findOpenIssue: vi.fn(async () => undefined),
     createIssue: vi.fn(async () => 99),
     updateIssueBody: vi.fn(async () => {}),
+    closeIssue: vi.fn(async () => {}),
   };
   return deps.github;
 }
@@ -368,7 +369,7 @@ describe("maintain: vencimiento de tokens", () => {
 
     expect(report.expiringTokens).toEqual([]);
     expect(report.tokenIssue).toBeUndefined();
-    expect(github.findOpenIssue).not.toHaveBeenCalled();
+    expect(github.findOpenIssue).not.toHaveBeenCalledWith("Rotar tokens del agente");
   });
 
   it("dry-run reporta sin abrir el issue", async () => {
@@ -468,5 +469,81 @@ describe("maintain: sesión de Docker caducada en sbx (Fase 9)", () => {
     vi.mocked(deps.sbx.list).mockRejectedValue(new Error('"sbx ls" terminó con código 1: daemon not running'));
 
     await expect(maintain(deps, { dryRun: false })).rejects.toThrow("daemon not running");
+  });
+
+  const dockerLoginFailed = (at: number) => ({
+    user: { login: "edcilo" },
+    body: `<!-- agent-runner -->\n${metaComment({ kind: "docker_login" })}\n❌`,
+    created_at: new Date(at).toISOString(),
+  });
+
+  it("mientras siga caducada no reintenta las tareas docker_login", async () => {
+    const { deps } = setup();
+    expired(deps);
+    const github = withGithub(deps, { failed: [33] });
+    vi.mocked(github.orchestratorComments).mockResolvedValue([dockerLoginFailed(NOW - 2 * 60 * 60 * 1000)]);
+
+    const report = await maintain(deps, { dryRun: false });
+
+    expect(github.retryAutomatically).not.toHaveBeenCalled();
+    expect(github.markRetriesExhausted).not.toHaveBeenCalled();
+    expect(report.dockerLoginRetries).toEqual([]);
+    expect(github.closeIssue).not.toHaveBeenCalled();
+  });
+
+  it("al responder sbx cierra el issue y reintenta las tareas docker_login", async () => {
+    const { deps } = setup({ sandboxes: [] });
+    const github = withGithub(deps, { failed: [33] });
+    vi.mocked(github.orchestratorComments).mockResolvedValue([dockerLoginFailed(NOW - 2 * 60 * 60 * 1000)]);
+    vi.mocked(github.findOpenIssue).mockImplementation(async (title: string) =>
+      title === "Iniciar sesión en Docker (`sbx login`)" ? { number: 50, body: "x" } : undefined,
+    );
+
+    const report = await maintain(deps, { dryRun: false });
+
+    expect(report.dockerLogin).toBeUndefined();
+    expect(report.dockerLoginRetries).toEqual([33]);
+    expect(github.retryAutomatically).toHaveBeenCalledWith(33, "docker_login", 1, 3);
+    expect(report.dockerLoginIssueClosed).toBe(50);
+    expect(github.closeIssue).toHaveBeenCalledWith(50, expect.stringContaining("`sbx` vuelve a responder"));
+  });
+
+  it("agotados los reintentos lo avisa y lo reporta aparte", async () => {
+    const { deps } = setup({ sandboxes: [] });
+    const github = withGithub(deps, { failed: [33] });
+    vi.mocked(github.orchestratorComments).mockResolvedValue([
+      { ...dockerLoginFailed(NOW - 5 * 60 * 60 * 1000), body: `<!-- agent-runner -->\n${metaComment({ kind: "docker_login_retry", attempt: 3 })}` },
+      dockerLoginFailed(NOW - 60 * 60 * 1000),
+    ]);
+    deps.config = { ...deps.config, agent: { ...deps.config.agent, usageLimitMaxRetries: 1 } };
+
+    const report = await maintain(deps, { dryRun: false });
+
+    expect(report.dockerLoginExhausted).toEqual([33]);
+    expect(github.markRetriesExhausted).toHaveBeenCalledWith(33, "docker_login", 1);
+  });
+
+  it("sin issue abierto no cierra nada; en dry-run no lo busca", async () => {
+    for (const dryRun of [false, true]) {
+      const { deps } = setup({ sandboxes: [] });
+      const github = withGithub(deps);
+
+      const report = await maintain(deps, { dryRun });
+
+      expect(report.dockerLoginIssueClosed).toBeUndefined();
+      expect(github.closeIssue).not.toHaveBeenCalled();
+      if (dryRun) expect(github.findOpenIssue).not.toHaveBeenCalled();
+    }
+  });
+
+  it("un error al cerrar el issue se reporta", async () => {
+    const { deps } = setup({ sandboxes: [] });
+    const github = withGithub(deps);
+    vi.mocked(github.findOpenIssue).mockResolvedValue({ number: 50, body: "x" });
+    vi.mocked(github.closeIssue).mockRejectedValue(new Error("HTTP 502"));
+
+    const report = await maintain(deps, { dryRun: false });
+
+    expect(report.errors).toEqual(["issue de sesión de Docker: HTTP 502"]);
   });
 });

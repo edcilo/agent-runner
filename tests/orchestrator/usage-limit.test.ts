@@ -39,6 +39,24 @@ describe("planAutoRetry: busy", () => {
   });
 });
 
+describe("planAutoRetry: docker_login (Fase 9)", () => {
+  it("reintenta sin esperar y cuenta sus reintentos aparte", () => {
+    expect(planAutoRetry([comment({ kind: "docker_login" }, NOW - HOUR)], NOW, 3)).toEqual({
+      action: "retry",
+      kind: "docker_login",
+      attempt: 1,
+    });
+
+    const comments = [
+      comment({ kind: "busy_retry", attempt: 1 }, NOW - 5 * HOUR),
+      comment({ kind: "docker_login_retry", attempt: 1 }, NOW - 3 * HOUR),
+      comment({ kind: "docker_login" }, NOW - HOUR),
+    ];
+    expect(planAutoRetry(comments, NOW, 3)).toEqual({ action: "retry", kind: "docker_login", attempt: 2 });
+    expect(planAutoRetry(comments, NOW, 1)).toEqual({ action: "exhausted", kind: "docker_login" });
+  });
+});
+
 describe("planAutoRetry", () => {
   it("sin metadatos no hace nada", () => {
     expect(planAutoRetry([comment(undefined, NOW - HOUR)], NOW, 3)).toEqual({ action: "none" });
