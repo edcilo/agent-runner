@@ -133,7 +133,7 @@ export function extractProgress(stdout: string, workspace?: string): string | un
 }
 
 /** "Edit `playground/roman.sh`" o "Bash Lista archivos". */
-function describeTool(
+export function describeTool(
   block: { name?: string; input?: Record<string, unknown> },
   workspace: string | undefined,
 ): string {
