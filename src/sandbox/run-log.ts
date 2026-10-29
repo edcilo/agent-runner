@@ -75,6 +75,7 @@ export async function readRecentRuns(dir: string, limit: number): Promise<RunRec
     .slice(0, limit);
 }
 
-function stamp(iso: string): string {
+/** La fecha ISO tal como va en el nombre de los archivos (sin `:` ni `.`). */
+export function stamp(iso: string): string {
   return iso.replace(/[:.]/g, "-");
 }
