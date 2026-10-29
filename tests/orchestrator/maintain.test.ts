@@ -439,6 +439,20 @@ describe("maintain: sesión de Docker caducada en sbx (Fase 9)", () => {
     expect(github.createIssue).not.toHaveBeenCalled();
   });
 
+  it("la línea de resumen distingue los reintentos del estado de la sesión", async () => {
+    const { deps } = setup();
+    expired(deps);
+    const logs: string[] = [];
+    deps.log = (message) => void logs.push(message);
+
+    await maintain(deps, { dryRun: true });
+
+    const summary = logs.at(-1) ?? "";
+    expect(summary).toContain("tras `sbx login`: 0 (agotadas 0)");
+    expect(summary).toContain("sesión de Docker: caducada");
+    expect(summary.match(/sesión de Docker/g)).toHaveLength(1);
+  });
+
   it("en dry-run o sin GitHub lo reporta sin tocar el issue", async () => {
     for (const dryRun of [true, false]) {
       const { deps } = setup();

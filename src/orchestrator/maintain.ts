@@ -184,7 +184,7 @@ export async function maintain(deps: MaintainDeps, { dryRun }: { dryRun: boolean
       `TASK.md: ${report.workDirs.length} · recuperadas: ${report.recovered.length} · ` +
       `reintentadas: ${report.retriggered.length} · límite de uso: ${report.usageLimitRetries.length} ` +
       `(agotadas ${report.usageLimitExhausted.length}) · sin lugar: ${report.busyRetries.length} ` +
-      `(agotadas ${report.busyExhausted.length}) · sesión de Docker: ${report.dockerLoginRetries.length} ` +
+      `(agotadas ${report.busyExhausted.length}) · tras \`sbx login\`: ${report.dockerLoginRetries.length} ` +
       `(agotadas ${report.dockerLoginExhausted.length}) · tokens por vencer: ${report.expiringTokens.length} · ` +
       `${report.dockerLogin ? "sesión de Docker: caducada · " : ""}errores: ${report.errors.length}`,
   );

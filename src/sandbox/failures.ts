@@ -55,7 +55,8 @@ export function isDockerLoginError(message: string): boolean {
 export function dockerLoginFailure(message: string): ClassifiedFailure {
   return {
     kind: "docker_login",
-    reason: `La sesión de Docker de \`sbx\` caducó (${message}).`,
+    // `sbx` agrega "try: sbx login" en otra línea; el motivo va en una sola.
+    reason: `La sesión de Docker de \`sbx\` caducó (${message.replace(/\s+/g, " ").trim()}).`,
     hint: FAILURE_HINTS.docker_login,
   };
 }

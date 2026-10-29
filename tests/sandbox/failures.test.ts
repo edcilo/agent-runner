@@ -105,4 +105,12 @@ describe("sesión de Docker caducada en sbx (Fase 9)", () => {
     expect(failure.hint).toContain("`sbx login`");
     expect(failure.hint).toContain("Mac");
   });
+
+  it("el motivo queda en una línea aunque sbx agregue una sugerencia en otra", () => {
+    const failure = dockerLoginFailure('"sbx ls" terminó con código 1: error: not signed in to Docker\n  try: sbx login');
+
+    expect(failure.reason).toBe(
+      'La sesión de Docker de `sbx` caducó ("sbx ls" terminó con código 1: error: not signed in to Docker try: sbx login).',
+    );
+  });
 });
