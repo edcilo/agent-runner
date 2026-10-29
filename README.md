@@ -189,7 +189,8 @@ Si algo falla, la tarjeta pasa a *Blocked* y el comentario del issue explica el 
 - recupera tareas atascadas en `agent:working`;
 - vuelve a disparar las `agent:ready` cuyo job expiró en la cola de GitHub (más de 24 h, por ejemplo con la Mac apagada);
 - reintenta tras un límite de uso de Claude o una espera agotada (`busy`);
-- abre un issue **"Rotar tokens del agente"** cuando a un token le quedan 14 días o menos.
+- abre un issue **"Rotar tokens del agente"** cuando a un token le quedan 14 días o menos;
+- si la sesión de Docker de `sbx` caducó, abre el issue **"Iniciar sesión en Docker (`sbx login`)"** y termina en rojo (llega el correo de GitHub) con la anotación "Sesión de Docker caducada", sin dejar de hacer lo demás. Cuando `sbx` vuelve a responder, cierra el issue y reintenta las tareas que fallaron por eso.
 
 Para ver el estado de todo, usa `agent-runner status`.
 
@@ -256,6 +257,7 @@ Los workflows reutilizables (`@v0`) se actualizan solos al publicarse una versi�
 |---|---|
 | `usage_limit` | Límite de uso de Claude Max (con la hora de reinicio). El mantenimiento lo reintenta solo |
 | `busy` | La Mac tuvo `AGENT_MAX_CONCURRENT` agentes ocupados durante `AGENT_SLOT_WAIT_MINUTES`. El mantenimiento lo reintenta solo |
+| `docker_login` | `sbx` no tiene sesión de Docker (`not signed in to Docker`): ejecuta `sbx login` en la Mac. El mantenimiento reintenta la tarea sola cuando `sbx` vuelve a responder |
 | `max_turns` · `prompt_too_long` | Límite de turnos o de contexto |
 | `api_error` · `execution_error` | Error de la API de Claude o de la ejecución |
 | `timeout` | El agente superó `agent.timeoutMinutes`. El comentario muestra el **último progreso** (su último mensaje y su última acción) |
@@ -330,7 +332,8 @@ agent-runner review --pr <n> --sender <login>
 agent-runner recover --issue <n>
 
 # Mantenimiento (lo usa maintenance.yml): limpieza, tareas atascadas o expiradas,
-# reintentos por límite de uso y aviso de tokens por vencer. --dry-run solo muestra qué haría
+# reintentos automáticos, aviso de tokens por vencer y de la sesión de Docker caducada
+# (termina con 1 si `sbx` no tiene sesión). --dry-run solo muestra qué haría
 agent-runner maintain [--dry-run]
 
 # Estado: issues por etiqueta, sandboxes, lugares de agentes (quién ocupa cada uno), últimas ejecuciones,
@@ -386,7 +389,7 @@ Sin `verify` ni `image`, el agente usa lo que ya hay en el sandbox. En ningún c
 | `AGENT_RETENTION_DAYS` | No | `30` (logs y `TASK.md` más viejos se borran en el mantenimiento) |
 | `AGENT_SANDBOX_MAX_AGE_DAYS` | No | `7` (días tras los que el sandbox reutilizable se recrea) |
 | `AGENT_READY_EXPIRY_HOURS` | No | `24` (acepta decimales; `agent:ready` más viejo se vuelve a disparar) |
-| `AGENT_USAGE_LIMIT_MAX_RETRIES` | No | `3` (reintentos automáticos por issue tras un límite de uso, y aparte tras `busy`) |
+| `AGENT_USAGE_LIMIT_MAX_RETRIES` | No | `3` (reintentos automáticos por issue tras un límite de uso, y aparte tras `busy` y tras `docker_login`) |
 | `AGENT_MAX_CONCURRENT` | No | `2` (agentes a la vez en la Mac, sumando todos los repos; lugares en `<AGENT_HOME>/slots/`) |
 | `AGENT_SLOT_WAIT_MINUTES` | No | `30` (espera máxima por un lugar libre antes de fallar con `busy`) |
 | `AGENT_TOKEN_EXPIRY_WARN_DAYS` | No | `14` (aviso de tokens por vencer) |
@@ -531,6 +534,7 @@ src/
     meta.ts              # metadatos invisibles en los comentarios (reintentos, revisión atendida)
     maintenance-gateway.ts # consultas del mantenimiento (issues por etiqueta, timeline)
     token-expiry.ts      # vencimiento de los tokens e issue "Rotar tokens"
+    docker-login.ts      # issue "Iniciar sesión en Docker (`sbx login`)"
     repo-files.ts        # archivos y visibilidad del repo (API)
   orchestrator/
     run.ts               # máquina de estados de una ejecución
@@ -542,7 +546,7 @@ src/
     recover.ts           # recuperación de una ejecución interrumpida
     maintain.ts          # mantenimiento periódico
     maintenance-actions.ts # reintentos del mantenimiento (comentario, tablero, etiqueta)
-    usage-limit.ts       # cuándo reintentar tras un límite de uso
+    usage-limit.ts       # cuándo reintentar tras usage_limit, busy o docker_login
     status.ts            # salida de `status`
     task-file.ts         # genera TASK.md
     show.ts              # salida de `show`
