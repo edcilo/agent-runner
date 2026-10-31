@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatUsage, parseClaudeOutput } from "../../src/sandbox/claude-output.js";
+import { formatDuration, formatUsage, parseClaudeOutput } from "../../src/sandbox/claude-output.js";
 
 const success = {
   type: "result",
@@ -199,5 +199,13 @@ describe("extractProgress: texto y última acción", () => {
     expect(extractProgress(tool("Bash", { command: `cd ${ws}/playground && cat ${ws}/a.sh; ls ${ws}` }), ws)).toBe(
       "Usando Bash: cd playground && cat a.sh; ls .",
     );
+  });
+});
+
+describe("formatDuration", () => {
+  it("segundos, minutos y, desde una hora, horas y minutos", () => {
+    expect(formatDuration(42_400)).toBe("42 s");
+    expect(formatDuration(3_599_000)).toBe("59 min 59 s");
+    expect(formatDuration(29_074_000)).toBe("8 h 4 min");
   });
 });

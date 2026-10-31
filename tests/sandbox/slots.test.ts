@@ -7,6 +7,7 @@ import {
   createLockfLocker,
   createSlots,
   formatSlots,
+  slotOwners,
   waitForSlot,
   type Locker,
   type SlotOwner,
@@ -184,5 +185,25 @@ describe.runIf(process.platform === "darwin" && existsSync("/usr/bin/lockf"))("c
     dir = await mkdtemp(join(tmpdir(), "lockf-"));
 
     await expect(createLockfLocker().isLocked(join(dir, "slot-9"))).resolves.toBe(false);
+  });
+});
+
+describe("slotOwners", () => {
+  it("revisa los lugares que existen en la carpeta (sin conocer el máximo) y devuelve quién ocupa los tomados", async () => {
+    dir = await mkdtemp(join(tmpdir(), "slots-"));
+    const { locker } = fakeLocker();
+    const slots = createSlots({ dir, max: 3, locker });
+    const first = (await slots.tryAcquire(owner))!;
+    const other = { ...owner, issue: 13 };
+    await slots.tryAcquire(other);
+    const third = (await slots.tryAcquire({ ...owner, issue: 14 }))!;
+    await first.release();
+    await third.release();
+
+    await expect(slotOwners(dir, locker)).resolves.toEqual([other]);
+  });
+
+  it("sin carpeta no hay nadie", async () => {
+    await expect(slotOwners(join(tmpdir(), "no-existe-slots"), fakeLocker().locker)).resolves.toEqual([]);
   });
 });

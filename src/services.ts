@@ -7,6 +7,7 @@ import { join } from "node:path";
 import {
   combineConfig,
   LABELS,
+  ConfigError,
   loadMacConfig,
   macConfigPath,
   parseMacConfigFile,
@@ -68,7 +69,8 @@ import { agentGitIdentity } from "./sandbox/prompts.js";
 import { createMirrorDeps, syncMirror } from "./sandbox/mirror.js";
 import { createRunLog } from "./sandbox/run-log.js";
 import { createSbxClient } from "./sandbox/sbx.js";
-import { createLockfLocker, createSlots, waitForSlot } from "./sandbox/slots.js";
+import { createLockfLocker, createSlots, slotOwners, waitForSlot } from "./sandbox/slots.js";
+import { readRunProgress, type RunProgress } from "./sandbox/run-progress.js";
 import { createCommandRunner, runChecked } from "./system/command.js";
 import { doctorExitCode, formatDoctor, type TemplateImage } from "./doctor/checks.js";
 import { runDoctor, type DoctorDeps } from "./doctor/doctor.js";
@@ -541,6 +543,30 @@ export async function sandboxLsCommand(env: Record<string, string | undefined> =
     now: () => Date.now(),
   });
   return formatSandboxList(rows);
+}
+
+/**
+ * `progress` (Fase 10): no necesita token; lee el log de eventos y los lugares de `AGENT_HOME`.
+ * El repositorio viene de `--repo` o de AGENT_REPO.
+ */
+export async function progressCommand(
+  { issue, repo }: { issue: number; repo?: string },
+  env: Record<string, string | undefined> = process.env,
+): Promise<{ repo: string; run?: RunProgress }> {
+  const target = repo ?? env.AGENT_REPO?.trim();
+  if (!target) throw new ConfigError("Falta el repositorio: usa --repo owner/name o define AGENT_REPO.");
+  const [owner, name] = target.split("/");
+  if (!owner || !name) throw new ConfigError(`AGENT_REPO debe tener el formato owner/name (es "${target}").`);
+  const home = env.AGENT_HOME ?? join(env.HOME ?? homedir(), ".agent-runner");
+  const run = await readRunProgress(
+    {
+      logsDir: repoPaths(home, owner, name).logs,
+      repo: target,
+      busy: () => slotOwners(join(home, "slots"), createLockfLocker()),
+    },
+    issue,
+  );
+  return { repo: target, ...(run ? { run } : {}) };
 }
 
 async function subdirs(dir: string): Promise<string[]> {

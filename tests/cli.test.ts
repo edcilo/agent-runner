@@ -3,6 +3,24 @@ import { createProgram, exitCodeFor, type CliHandlers } from "../src/cli.js";
 import type { RunResult } from "../src/orchestrator/run.js";
 import { ConfigError } from "../src/config/config.js";
 import { VERSION } from "../src/version.js";
+import type { RunProgress } from "../src/sandbox/run-progress.js";
+
+const progressRun: RunProgress = {
+  issue: 16,
+  state: "running",
+  eventsFile: "/logs/issue-16.events.jsonl",
+  startedAt: "2026-10-29T12:53:49.981Z",
+  progress: {
+    model: "claude-opus-5-5",
+    turns: 1,
+    tokens: 1000,
+    lines: Array.from({ length: 22 }, (_, i) => ({
+      at: "2026-10-29T12:54:00.000Z",
+      kind: "tool" as const,
+      text: `Bash paso ${i + 1}`,
+    })),
+  },
+};
 
 function setup(handlers: Partial<CliHandlers> = {}) {
   const output: string[] = [];
@@ -21,6 +39,7 @@ function setup(handlers: Partial<CliHandlers> = {}) {
     init: vi.fn().mockResolvedValue({ text: "init edcilo/web", refused: false }),
     doctor: vi.fn().mockResolvedValue({ text: "doctor edcilo/web\nTodo listo.", exitCode: 0 }),
     checkToken: vi.fn().mockResolvedValue({ text: "✓ gh en el sandbox: autenticado", ok: true }),
+    progress: vi.fn().mockResolvedValue({ repo: "edcilo/web", run: progressRun }),
     ...handlers,
   };
   const program = createProgram({
@@ -443,5 +462,68 @@ describe("agent-runner sandbox", () => {
 
     expect(exitCodes).toEqual([2]);
     expect(output.join("\n")).toContain("Hay tareas en curso");
+  });
+});
+
+describe("agent-runner progress", () => {
+  it("imprime el progreso legible (últimas 20 líneas) y sale con 0", async () => {
+    const { parse, handlers, output, exitCodes } = setup();
+
+    await parse("progress", "--issue", "16");
+
+    expect(handlers.progress).toHaveBeenCalledWith({ issue: 16 });
+    const text = output.join("\n");
+    expect(text).toContain("#16 · edcilo/web · en curso");
+    expect(text).toContain("… 2 líneas anteriores");
+    expect(text).toContain("Bash paso 22");
+    expect(exitCodes).toEqual([0]);
+  });
+
+  it("--repo pasa al handler y --all muestra todas las líneas", async () => {
+    const { parse, handlers, output } = setup();
+
+    await parse("progress", "--issue", "16", "--repo", "edcilo/otro", "--all");
+
+    expect(handlers.progress).toHaveBeenCalledWith({ issue: 16, repo: "edcilo/otro" });
+    expect(output.join("\n")).toContain("Bash paso 1\n");
+    expect(output.join("\n")).not.toContain("líneas anteriores");
+  });
+
+  it("--json imprime el reporte estructurado con todas las líneas", async () => {
+    const { parse, output } = setup();
+
+    await parse("progress", "--issue", "16", "--json");
+
+    const json = JSON.parse(output.join("\n"));
+    expect(json).toMatchObject({ repo: "edcilo/web", issue: 16, state: "running", turns: 1 });
+    expect(json.lines).toHaveLength(22);
+  });
+
+  it("sin ejecuciones lo dice y sale con 1", async () => {
+    const { parse, output, exitCodes } = setup({ progress: vi.fn().mockResolvedValue({ repo: "edcilo/web" }) });
+
+    await parse("progress", "--issue", "999");
+
+    expect(output).toEqual(["ERR No hay ejecuciones de #999 de edcilo/web en esta Mac."]);
+    expect(exitCodes).toEqual([1]);
+  });
+
+  it("valida --repo y --issue (error de uso)", async () => {
+    const { parse, handlers } = setup();
+
+    await expect(parse("progress", "--issue", "16", "--repo", "malo")).rejects.toThrow();
+    await expect(parse("progress", "--issue", "0")).rejects.toThrow();
+    expect(handlers.progress).not.toHaveBeenCalled();
+  });
+
+  it("un error del handler (p. ej. sin repositorio) sale con 2", async () => {
+    const { parse, output, exitCodes } = setup({
+      progress: vi.fn().mockRejectedValue(new Error("Falta el repositorio")),
+    });
+
+    await parse("progress", "--issue", "16");
+
+    expect(output.join("\n")).toContain("Falta el repositorio");
+    expect(exitCodes).toEqual([2]);
   });
 });

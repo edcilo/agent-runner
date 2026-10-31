@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { access, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 /** Quién ocupa un lugar; se guarda en `slot-<i>.json` solo para mostrarlo. */
@@ -87,6 +87,17 @@ async function readOwner(file: string): Promise<SlotOwner | undefined> {
   } catch {
     return undefined;
   }
+}
+
+/**
+ * Quién ocupa cada lugar, sin conocer el máximo configurado: revisa los `slot-<i>` (o `slot-<i>.json`) que existen
+ * (para `progress`, que no carga la configuración del repo).
+ */
+export async function slotOwners(dir: string, locker: Locker): Promise<SlotOwner[]> {
+  const names = await readdir(dir).catch(() => [] as string[]);
+  const max = Math.max(0, ...names.map((name) => Number(/^slot-(\d+)(?:\.json)?$/.exec(name)?.[1] ?? 0)));
+  const status = await createSlots({ dir, max, locker }).status();
+  return status.flatMap(({ owner }) => (owner ? [owner] : []));
 }
 
 export interface WaitOptions {

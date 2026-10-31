@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { SlotOwner } from "../../src/sandbox/slots.js";
-import { readRunProgress } from "../../src/sandbox/run-progress.js";
+import { formatRunProgress, readRunProgress, runProgressJson, type RunProgress } from "../../src/sandbox/run-progress.js";
 
 const REPO = "edcilo/agent-runner-e2e";
 
@@ -82,6 +82,7 @@ describe("readRunProgress", () => {
       issue: 16,
       state: "running",
       eventsFile: join(dir, "issue-16-2026-10-29T12-53-49-981Z.events.jsonl"),
+      startedAt: "2026-10-29T12:53:49.981Z",
       slotSince: "2026-10-29T12:53:40.000Z",
       progress: { model: "claude-opus-5-5", turns: 1 },
     });
@@ -155,5 +156,151 @@ describe("readRunProgress", () => {
     await writeFile(join(dir, "issue-16-2026-10-29T12-54-49-768Z.json"), "{roto");
 
     await expect(read(16)).resolves.toMatchObject({ state: "interrupted" });
+  });
+});
+
+const line = (at: string, kind: "text" | "tool", text: string, failed = false) => ({
+  at,
+  kind,
+  text,
+  ...(failed ? { failed } : {}),
+});
+
+const runningRun: RunProgress = {
+  issue: 16,
+  state: "running",
+  eventsFile: "/logs/issue-16-2026-10-29T12-53-49-981Z.events.jsonl",
+  startedAt: "2026-10-29T12:53:49.981Z",
+  slotSince: "2026-10-29T12:53:45.000Z",
+  progress: {
+    model: "claude-opus-5-5",
+    firstEventAt: "2026-10-29T12:53:58.378Z",
+    lastEventAt: "2026-10-29T12:54:30.000Z",
+    turns: 2,
+    tokens: 45_300,
+    lines: [
+      line("2026-10-29T12:53:58.378Z", "tool", "Bash Lee la tarea"),
+      line("2026-10-29T12:54:23.147Z", "tool", "Edit `scripts/initials.sh`", true),
+      line("2026-10-29T12:54:30.000Z", "text", "Corrijo el script."),
+    ],
+  },
+};
+
+const finishedRun: RunProgress = {
+  ...runningRun,
+  state: "finished",
+  progress: {
+    ...runningRun.progress,
+    result: { ok: true, subtype: "success", numTurns: 6, durationMs: 57_298, costUsd: 0.3455, tokens: 208_569 },
+  },
+  record: record(16, "2026-10-29T12:53:49.981Z", "2026-10-29T12:54:49.768Z") as never,
+  prUrl: `https://github.com/${REPO}/pull/17`,
+};
+
+describe("formatRunProgress", () => {
+  const now = Date.parse("2026-10-29T12:56:49.981Z");
+
+  it("en curso: encabezado con tiempo transcurrido y tokens aproximados, y una línea por acción", () => {
+    expect(formatRunProgress(runningRun, { repo: REPO, now }).split("\n")).toEqual([
+      `#16 · ${REPO} · en curso`,
+      "Modelo claude-opus-5-5 · inicio 2026-10-29 12:53:49Z · lleva 3 min 0 s",
+      "2 turnos · ≈ 45.3 k tokens (el costo se sabe al terminar)",
+      "",
+      "12:53:58  🔧 Bash Lee la tarea",
+      "12:54:23  🔧 Edit `scripts/initials.sh` ✗",
+      "12:54:30  💬 Corrijo el script.",
+      "",
+      `Log: ${runningRun.eventsFile}`,
+    ]);
+  });
+
+  it("terminada con éxito: duración, tokens exactos, costo y PR", () => {
+    const text = formatRunProgress(finishedRun, { repo: REPO, now });
+
+    expect(text).toContain(`#16 · ${REPO} · terminada ✅`);
+    expect(text).toContain("inicio 2026-10-29 12:53:49Z · duró 1 min 0 s");
+    expect(text).toContain("6 turnos · 208.6 k tokens · ≈ $0.35 USD");
+    expect(text).toContain(`PR: https://github.com/${REPO}/pull/17`);
+  });
+
+  it("terminada con fallo: el tipo y el motivo del registro; sin registro, el subtipo del resultado", () => {
+    const failed = {
+      ...finishedRun,
+      record: { ...finishedRun.record!, result: { status: "failure", kind: "timeout", reason: "Se agotó el tiempo" } },
+    } as RunProgress;
+    expect(formatRunProgress(failed, { repo: REPO, now })).toContain("terminada ✗ (timeout): Se agotó el tiempo");
+
+    const { record: _record, prUrl: _prUrl, ...noRecord } = finishedRun;
+    const maxTurns = {
+      ...noRecord,
+      progress: { ...noRecord.progress, result: { ...noRecord.progress.result!, ok: false, subtype: "error_max_turns" } },
+    };
+    expect(formatRunProgress(maxTurns, { repo: REPO, now })).toContain("terminada ✗ (error_max_turns)");
+  });
+
+  it("interrumpida y preparando", () => {
+    const interrupted = formatRunProgress({ ...runningRun, state: "interrupted" }, { repo: REPO, now });
+    expect(interrupted).toContain("interrumpida (no terminó y ya no ocupa un lugar)");
+    expect(interrupted).toContain("último evento 12:54:30Z");
+
+    expect(
+      formatRunProgress(
+        { issue: 16, state: "starting", slotSince: "2026-10-29T12:56:00.000Z", progress: { turns: 0, tokens: 0, lines: [] } },
+        { repo: REPO, now },
+      ).split("\n"),
+    ).toEqual([
+      `#16 · ${REPO} · preparando (ocupa un lugar desde 12:56:00Z)`,
+      "Sincroniza el repositorio y prepara el sandbox; el agente todavía no empieza.",
+    ]);
+  });
+
+  it("por defecto las últimas 20 líneas, con aviso de las ocultas; --all las muestra todas", () => {
+    const many = Array.from({ length: 25 }, (_, i) =>
+      line(`2026-10-29T12:54:${String(i).padStart(2, "0")}.000Z`, "tool", `Bash paso ${i + 1}`),
+    );
+    const run = { ...runningRun, progress: { ...runningRun.progress, lines: many } };
+
+    const text = formatRunProgress(run, { repo: REPO, now });
+    expect(text).toContain("… 5 líneas anteriores (--all para verlas)");
+    expect(text).not.toContain("paso 5\n");
+    expect(text).toContain("12:54:05  🔧 Bash paso 6");
+    expect(formatRunProgress(run, { repo: REPO, now, all: true })).toContain("12:54:00  🔧 Bash paso 1");
+  });
+
+  it("sin líneas todavía", () => {
+    const run = { ...runningRun, progress: { turns: 0, tokens: 0, lines: [] } };
+    expect(formatRunProgress(run, { repo: REPO, now })).toContain("(sin actividad del agente todavía)");
+  });
+});
+
+describe("runProgressJson", () => {
+  it("estado, encabezado y líneas, sin el registro completo", () => {
+    expect(runProgressJson(finishedRun, REPO)).toEqual({
+      repo: REPO,
+      issue: 16,
+      state: "finished",
+      startedAt: "2026-10-29T12:53:49.981Z",
+      slotSince: "2026-10-29T12:53:45.000Z",
+      eventsFile: finishedRun.eventsFile,
+      model: "claude-opus-5-5",
+      turns: 2,
+      tokens: 45_300,
+      result: finishedRun.progress.result,
+      outcome: { status: "success" },
+      prUrl: `https://github.com/${REPO}/pull/17`,
+      lines: finishedRun.progress.lines,
+    });
+  });
+
+  it("con fallo incluye tipo y motivo; en curso no lleva resultado", () => {
+    const failed = {
+      ...finishedRun,
+      record: { ...finishedRun.record!, result: { status: "failure", kind: "timeout", reason: "Se agotó" } },
+    } as RunProgress;
+    expect(runProgressJson(failed, REPO)).toMatchObject({ outcome: { status: "failure", kind: "timeout", reason: "Se agotó" } });
+
+    const json = runProgressJson(runningRun, REPO);
+    expect(json).not.toHaveProperty("result");
+    expect(json).not.toHaveProperty("outcome");
   });
 });

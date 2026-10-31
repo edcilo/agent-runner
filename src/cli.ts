@@ -12,6 +12,7 @@ import type { RecoverResult } from "./orchestrator/recover.js";
 import type { ReviewResult } from "./orchestrator/review.js";
 import type { StatusReport } from "./orchestrator/status.js";
 import type { RunResult } from "./orchestrator/run.js";
+import { PROGRESS_TAIL, formatRunProgress, runProgressJson, type RunProgress } from "./sandbox/run-progress.js";
 import {
   checkTokenCommand,
   closeCommand,
@@ -22,6 +23,7 @@ import {
   recoverCommand,
   reviewCommand,
   runCommand,
+  progressCommand,
   sandboxLsCommand,
   sandboxResetCommand,
   showCommand,
@@ -44,6 +46,7 @@ export interface CliHandlers {
   init(options: InitCommandOptions): Promise<{ text: string; refused: boolean }>;
   doctor(options: { repo: string; sandboxTest: boolean }): Promise<{ text: string; exitCode: number }>;
   checkToken(): Promise<{ text: string; ok: boolean }>;
+  progress(options: { issue: number; repo?: string }): Promise<{ repo: string; run?: RunProgress }>;
 }
 
 interface ProgramOptions {
@@ -86,6 +89,7 @@ export function createProgram({
     init: initCommandWithPrompts,
     doctor: doctorCommand,
     checkToken: checkTokenCommand,
+    progress: (options) => progressCommand(options),
   },
   print = (line) => console.log(line),
   printError = (line) => console.error(line),
@@ -276,6 +280,29 @@ export function createProgram({
       guarded(async ({ json }: { json?: boolean }) => {
         const status = await handlers.status();
         print(json ? JSON.stringify(status.json, null, 2) : status.text);
+        return 0;
+      }),
+    );
+
+  program
+    .command("progress")
+    .description("Qué hace o hizo el agente en la ejecución más reciente de un issue en esta Mac (sin token)")
+    .requiredOption("--issue <number>", "número del issue", parsePositiveInt)
+    .option("--repo <owner/name>", "repositorio (por defecto, AGENT_REPO)", parseRepo)
+    .option("--all", `muestra todas las líneas (por defecto, las últimas ${PROGRESS_TAIL})`)
+    .option("--json", "imprime el reporte estructurado, con todas las líneas")
+    .action(
+      guarded(async ({ issue, repo, all, json }: { issue: number; repo?: string; all?: boolean; json?: boolean }) => {
+        const found = await handlers.progress({ issue, ...(repo === undefined ? {} : { repo }) });
+        if (!found.run) {
+          printError(`No hay ejecuciones de #${issue} de ${found.repo} en esta Mac.`);
+          return 1;
+        }
+        print(
+          json
+            ? JSON.stringify(runProgressJson(found.run, found.repo), null, 2)
+            : formatRunProgress(found.run, { repo: found.repo, now: Date.now(), all: all === true }),
+        );
         return 0;
       }),
     );
