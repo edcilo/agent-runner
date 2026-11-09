@@ -12,6 +12,7 @@ import type { RecoverResult } from "./orchestrator/recover.js";
 import type { ReviewResult } from "./orchestrator/review.js";
 import type { StatusReport } from "./orchestrator/status.js";
 import type { RunResult } from "./orchestrator/run.js";
+import { followRunProgress } from "./sandbox/follow-progress.js";
 import { PROGRESS_TAIL, formatRunProgress, runProgressJson, type RunProgress } from "./sandbox/run-progress.js";
 import {
   checkTokenCommand,
@@ -54,6 +55,8 @@ interface ProgramOptions {
   print?: (line: string) => void;
   printError?: (line: string) => void;
   setExitCode?: (code: number) => void;
+  /** Pausa de `progress --follow` (en los tests, inmediata). */
+  sleep?: (ms: number) => Promise<void>;
 }
 
 /** 0: terminó bien o no había nada que hacer · 1: la tarea falló, está incompleta o se rechazó. */
@@ -96,6 +99,7 @@ export function createProgram({
   setExitCode = (code) => {
     process.exitCode = code;
   },
+  sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 }: ProgramOptions = {}): Command {
   const program = new Command()
     .name("agent-runner")
@@ -290,21 +294,45 @@ export function createProgram({
     .requiredOption("--issue <number>", "número del issue", parsePositiveInt)
     .option("--repo <owner/name>", "repositorio (por defecto, AGENT_REPO)", parseRepo)
     .option("--all", `muestra todas las líneas (por defecto, las últimas ${PROGRESS_TAIL})`)
-    .option("--json", "imprime el reporte estructurado, con todas las líneas")
+    .option("--follow", "sigue mostrando lo nuevo hasta que el agente termina (Ctrl+C sale sin afectar a la tarea)")
+    .addOption(new Option("--json", "imprime el reporte estructurado, con todas las líneas").conflicts("follow"))
     .action(
-      guarded(async ({ issue, repo, all, json }: { issue: number; repo?: string; all?: boolean; json?: boolean }) => {
-        const found = await handlers.progress({ issue, ...(repo === undefined ? {} : { repo }) });
-        if (!found.run) {
-          printError(`No hay ejecuciones de #${issue} de ${found.repo} en esta Mac.`);
-          return 1;
-        }
-        print(
-          json
-            ? JSON.stringify(runProgressJson(found.run, found.repo), null, 2)
-            : formatRunProgress(found.run, { repo: found.repo, now: Date.now(), all: all === true }),
-        );
-        return 0;
-      }),
+      guarded(
+        async ({
+          issue,
+          repo,
+          all,
+          follow,
+          json,
+        }: {
+          issue: number;
+          repo?: string;
+          all?: boolean;
+          follow?: boolean;
+          json?: boolean;
+        }) => {
+          const request = { issue, ...(repo === undefined ? {} : { repo }) };
+          const found = await handlers.progress(request);
+          if (!found.run) {
+            printError(`No hay ejecuciones de #${issue} de ${found.repo} en esta Mac.`);
+            return 1;
+          }
+          if (follow) {
+            await followRunProgress(
+              { read: async () => (await handlers.progress(request)).run, sleep, print, now: () => Date.now() },
+              found.run,
+              { repo: found.repo, all: all === true },
+            );
+            return 0;
+          }
+          print(
+            json
+              ? JSON.stringify(runProgressJson(found.run, found.repo), null, 2)
+              : formatRunProgress(found.run, { repo: found.repo, now: Date.now(), all: all === true }),
+          );
+          return 0;
+        },
+      ),
     );
 
   program

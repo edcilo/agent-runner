@@ -47,6 +47,7 @@ function setup(handlers: Partial<CliHandlers> = {}) {
     print: (line) => output.push(line),
     printError: (line) => output.push(`ERR ${line}`),
     setExitCode: (code) => exitCodes.push(code),
+    sleep: async () => undefined,
   });
   // commander copia estos ajustes a los subcomandos solo al crearlos; se aplican a todos.
   for (const command of [program, ...program.commands]) {
@@ -514,6 +515,41 @@ describe("agent-runner progress", () => {
     await expect(parse("progress", "--issue", "16", "--repo", "malo")).rejects.toThrow();
     await expect(parse("progress", "--issue", "0")).rejects.toThrow();
     expect(handlers.progress).not.toHaveBeenCalled();
+  });
+
+  it("--follow vuelve a leer hasta que termina e imprime el resumen", async () => {
+    const done: RunProgress = {
+      ...progressRun,
+      state: "finished",
+      progress: {
+        ...progressRun.progress,
+        result: { ok: true, subtype: "success", numTurns: 2, durationMs: 1000, costUsd: 0.1, tokens: 2000 },
+      },
+    };
+    const progress = vi
+      .fn()
+      .mockResolvedValueOnce({ repo: "edcilo/web", run: progressRun })
+      .mockResolvedValueOnce({ repo: "edcilo/web", run: progressRun })
+      .mockResolvedValue({ repo: "edcilo/web", run: done });
+    const { parse, output, exitCodes } = setup({ progress });
+
+    await parse("progress", "--issue", "16", "--repo", "edcilo/web", "--follow");
+
+    expect(progress).toHaveBeenCalledTimes(3);
+    expect(progress).toHaveBeenLastCalledWith({ issue: 16, repo: "edcilo/web" });
+    expect(output).toContain("Siguiendo… (Ctrl+C para salir; la tarea sigue)");
+    expect(output).toContain("#16 · edcilo/web · terminada ✅");
+    expect(exitCodes).toEqual([0]);
+  });
+
+  it("--follow sin ejecuciones sale con 1, y no se combina con --json", async () => {
+    const { parse, exitCodes } = setup({ progress: vi.fn().mockResolvedValue({ repo: "edcilo/web" }) });
+    await parse("progress", "--issue", "999", "--follow");
+    expect(exitCodes).toEqual([1]);
+
+    const other = setup();
+    await expect(other.parse("progress", "--issue", "16", "--follow", "--json")).rejects.toThrow();
+    expect(other.handlers.progress).not.toHaveBeenCalled();
   });
 
   it("un error del handler (p. ej. sin repositorio) sale con 2", async () => {

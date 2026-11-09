@@ -105,9 +105,16 @@ export interface FormatOptions {
 
 /** Texto de `agent-runner progress` (Fase 10, D4 y D5). Horas en UTC, como `status`. */
 export function formatRunProgress(run: RunProgress, { repo, now, all = false }: FormatOptions): string {
+  const header = formatRunHeader(run, { repo, now });
+  if (run.state === "starting") return header.join("\n");
+  return [...header, "", ...formatRunLines(run.progress.lines, all), "", `Log: ${run.eventsFile}`].join("\n");
+}
+
+/** Estado, tiempos, consumo, PR y sugerencia; sin las líneas. */
+export function formatRunHeader(run: RunProgress, { repo, now }: Omit<FormatOptions, "all">): string[] {
   const title = `#${run.issue} · ${repo} · ${stateLabel(run)}`;
   if (run.state === "starting") {
-    return [title, "Sincroniza el repositorio y prepara el sandbox; el agente todavía no empieza."].join("\n");
+    return [title, "Sincroniza el repositorio y prepara el sandbox; el agente todavía no empieza."];
   }
 
   const { progress, record } = run;
@@ -122,20 +129,23 @@ export function formatRunProgress(run: RunProgress, { repo, now, all = false }: 
     : `${turns(progress.turns)} · ≈ ${formatTokens(progress.tokens)} tokens` +
       (run.state === "running" ? " (el costo se sabe al terminar)" : "");
 
-  const shown = all ? progress.lines : progress.lines.slice(-PROGRESS_TAIL);
-  const hidden = progress.lines.length - shown.length;
   return [
     title,
     header.join(" · "),
     usage,
     ...(run.prUrl ? [`PR: ${run.prUrl}`] : []),
     ...(record?.result.status === "failure" && record.result.hint ? [`Qué hacer: ${record.result.hint}`] : []),
-    "",
+  ];
+}
+
+/** Las últimas `PROGRESS_TAIL` líneas (todas con `all`), con aviso de las ocultas. */
+export function formatRunLines(lines: ProgressLine[], all: boolean): string[] {
+  const shown = all ? lines : lines.slice(-PROGRESS_TAIL);
+  const hidden = lines.length - shown.length;
+  return [
     ...(hidden > 0 ? [`… ${hidden} ${hidden === 1 ? "línea anterior" : "líneas anteriores"} (--all para verlas)`] : []),
     ...(shown.length > 0 ? shown.map(formatLine) : ["(sin actividad del agente todavía)"]),
-    "",
-    `Log: ${run.eventsFile}`,
-  ].join("\n");
+  ];
 }
 
 function stateLabel(run: RunProgress): string {
@@ -166,7 +176,7 @@ function timing(run: RunProgress, now: number): string {
   return run.startedAt ? `lleva ${formatDuration(Math.max(0, now - Date.parse(run.startedAt)))}` : "";
 }
 
-function formatLine(line: ProgressLine): string {
+export function formatLine(line: ProgressLine): string {
   const icon = line.kind === "text" ? "💬" : "🔧";
   return `${clock(line.at) || "--:--:--"}  ${icon} ${line.text}${line.failed ? " ✗" : ""}`;
 }
