@@ -14,6 +14,10 @@ export interface FollowOptions {
   pollMs?: number;
 }
 
+const PREP_FAILED =
+  "La tarea dejó su lugar sin que el agente empezara: falló o se canceló durante la preparación " +
+  "(sincronizar el repo o crear el sandbox). El motivo está en el comentario del issue.";
+
 /** Cada cuánto se vuelve a leer el log (D6). */
 export const FOLLOW_POLL_MS = 1000;
 
@@ -44,10 +48,20 @@ export async function followRunProgress(deps: FollowDeps, initial: RunProgress, 
   }
   print("Siguiendo… (Ctrl+C para salir; la tarea sigue)");
 
+  // El lugar se toma antes de abrir el log: uno iniciado antes es de una ejecución anterior.
+  const since = initial.slotSince;
+  const isPrevious = (run: RunProgress) => since !== undefined && run.startedAt !== undefined && run.startedAt < since;
+
   let waitingRecord = false;
   for (;;) {
     await deps.sleep(pollMs);
     const run = await deps.read();
+    // Esperando a que el agente empiece: dejó el lugar sin abrir un log nuevo.
+    if (file === undefined && (!run || (run.state !== "starting" && isPrevious(run)))) {
+      print("");
+      print(PREP_FAILED);
+      return;
+    }
     if (!run) {
       print("La ejecución ya no aparece en esta Mac (¿se borraron sus logs?).");
       return;

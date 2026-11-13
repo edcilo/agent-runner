@@ -344,7 +344,10 @@ agent-runner status [--json]
 # locales): estado (preparando, en curso, terminada o interrumpida), tiempo, turnos, tokens, costo
 # al terminar, PR y una línea por mensaje (💬) o acción (🔧) del agente, con ✗ si falló. Por
 # defecto las últimas 20 líneas; --follow sigue mostrando lo nuevo hasta que termina (Ctrl+C sale
-# sin afectar a la tarea); --json no se combina con --follow. Sale con 1 si no hay ejecuciones
+# sin afectar a la tarea); --json no se combina con --follow. Sale con 1 si no hay ejecuciones.
+# Una tarea que falla o se cancela durante la preparación (copia espejo o sandbox) no deja log:
+# sin --follow se ve la ejecución anterior (o ninguna); --follow avisa que dejó su lugar sin que
+# el agente empezara. El motivo está en el comentario del issue
 agent-runner progress --issue <n> [--repo owner/name] [--all] [--follow | --json]
 
 # Sandbox reutilizable: lo elimina (la próxima tarea lo crea de nuevo). Se niega si hay una

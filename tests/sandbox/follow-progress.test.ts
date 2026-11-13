@@ -158,6 +158,39 @@ describe("followRunProgress", () => {
     expect(output.filter((line) => line.startsWith("▶"))).toHaveLength(1);
   });
 
+  describe("la preparación termina sin que el agente empiece (falla o se cancela antes de abrir el log)", () => {
+    const starting: RunProgress = {
+      issue: 22,
+      state: "starting",
+      slotSince: "2026-11-13T16:43:44.000Z",
+      progress: { turns: 0, tokens: 0, lines: [] },
+    };
+    const PREP_FAILED =
+      "La tarea dejó su lugar sin que el agente empezara: falló o se canceló durante la preparación " +
+      "(sincronizar el repo o crear el sandbox). El motivo está en el comentario del issue.";
+
+    it("sin ejecuciones anteriores: lo explica en lugar de decir que se borraron los logs", async () => {
+      const { output, follow } = setup(starting, [starting, undefined]);
+
+      await follow();
+
+      expect(output.at(-1)).toBe(PREP_FAILED);
+      expect(output.join("\n")).not.toContain("se borraron");
+    });
+
+    it("con una ejecución anterior del issue: no la confunde con la nueva", async () => {
+      // Al soltarse el lugar, la más reciente vuelve a ser la anterior (iniciada antes de tomar el lugar).
+      const previous = { ...finished([tool(1, "Bash vieja")]), issue: 22, startedAt: "2026-11-13T10:00:00.000Z" };
+      const { output, follow } = setup(starting, [starting, previous]);
+
+      await follow();
+
+      expect(output.at(-1)).toBe(PREP_FAILED);
+      expect(output.join("\n")).not.toContain("▶");
+      expect(output.join("\n")).not.toContain("Bash vieja");
+    });
+  });
+
   it("si la ejecución desaparece (logs borrados), lo dice y termina", async () => {
     const { output, follow } = setup(running([tool(1, "Bash uno")]), [undefined]);
 
