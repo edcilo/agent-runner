@@ -129,4 +129,23 @@ describe("formatStatus", () => {
     expect(text).toContain("AGENT_GH_TOKEN: vence 2027-01-06 (88 días)");
     expect(text).toContain("AGENT_SANDBOX_GH_TOKEN: sin vencimiento");
   });
+
+  it("sugiere `progress` para cada lugar ocupado con dueño conocido (Fase 10, D9)", async () => {
+    const deps = setup();
+    vi.mocked(deps.slots).mockResolvedValue([
+      { index: 1, busy: true, owner: { repo: "edcilo/otro", issue: 4, pid: 9, startedAt: "2026-10-10T16:00:00.000Z" } },
+      { index: 2, busy: false },
+      { index: 3, busy: true },
+    ]);
+
+    const lines = formatStatus(await collectStatus(deps)).split("\n");
+    const start = lines.indexOf("Lugares de agentes (2 de 3 ocupados)");
+
+    expect(lines.slice(start + 1, start + 5)).toEqual([
+      "  1: edcilo/otro #4 (desde 2026-10-10T16:00:00.000Z)",
+      "     → agent-runner progress --issue 4 --repo edcilo/otro --follow",
+      "  2: libre",
+      "  3: ocupado",
+    ]);
+  });
 });

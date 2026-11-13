@@ -126,7 +126,13 @@ export function formatStatus(status: StatusReport): string {
     `Sandboxes: ${status.sandboxes.length ? status.sandboxes.join(", ") : "—"}`,
     "",
     `Lugares de agentes (${status.slots.filter((slot) => slot.busy).length} de ${status.slots.length} ocupados)`,
-    ...formatSlots(status.slots).map((line) => `  ${line}`),
+    ...formatSlots(status.slots).flatMap((line, index) => {
+      const owner = status.slots[index]?.owner;
+      // Fase 10 (D9): cómo ver qué hace el agente. Con --repo, porque el lugar puede ser de otro repo.
+      return owner
+        ? [`  ${line}`, `     → agent-runner progress --issue ${owner.issue} --repo ${owner.repo} --follow`]
+        : [`  ${line}`];
+    }),
     "",
     "Últimas ejecuciones",
     ...(status.recentRuns.length
