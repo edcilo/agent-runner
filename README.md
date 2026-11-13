@@ -192,7 +192,7 @@ Si algo falla, la tarjeta pasa a *Blocked* y el comentario del issue explica el 
 - abre un issue **"Rotar tokens del agente"** cuando a un token le quedan 14 días o menos;
 - si la sesión de Docker de `sbx` caducó, abre el issue **"Iniciar sesión en Docker (`sbx login`)"** y termina en rojo (llega el correo de GitHub) con la anotación "Sesión de Docker caducada", sin dejar de hacer lo demás. Cuando `sbx` vuelve a responder, cierra el issue y reintenta las tareas que fallaron por eso.
 
-Para ver el estado de todo, usa `agent-runner status`.
+Para ver el estado de todo, usa `agent-runner status`. Para ver qué hace el agente en una tarea, mientras trabaja o después, usa `agent-runner progress --issue <n> --repo owner/name --follow` en la Mac (no necesita token; `status` lo sugiere en cada lugar ocupado).
 
 ### Revisión del PR
 
@@ -339,6 +339,13 @@ agent-runner maintain [--dry-run]
 # Estado: issues por etiqueta, sandboxes, lugares de agentes (quién ocupa cada uno), últimas ejecuciones,
 # uso de Max y vencimiento de tokens
 agent-runner status [--json]
+
+# Progreso de la ejecución más reciente de un issue en esta Mac (no necesita token; lee los logs
+# locales): estado (preparando, en curso, terminada o interrumpida), tiempo, turnos, tokens, costo
+# al terminar, PR y una línea por mensaje (💬) o acción (🔧) del agente, con ✗ si falló. Por
+# defecto las últimas 20 líneas; --follow sigue mostrando lo nuevo hasta que termina (Ctrl+C sale
+# sin afectar a la tarea); --json no se combina con --follow. Sale con 1 si no hay ejecuciones
+agent-runner progress --issue <n> [--repo owner/name] [--all] [--follow | --json]
 
 # Sandbox reutilizable: lo elimina (la próxima tarea lo crea de nuevo). Se niega si hay una
 # tarea en agent:working, salvo con --force
@@ -561,6 +568,9 @@ src/
     claude-output.ts     # interpreta stream-json: resultado, consumo, uso de Max y progreso
     failures.ts          # clasificación de fallos y sugerencias
     run-log.ts           # log completo y log de eventos de cada ejecución
+    progress.ts          # lee el log de eventos: turnos, tokens y una línea por mensaje o acción
+    run-progress.ts      # ejecución más reciente de un issue, su estado y la salida de `progress`
+    follow-progress.ts   # `progress --follow`
     lifecycle.ts         # reutilizar, reiniciar o recrear el sandbox del repo
     slots.ts             # límite global de agentes (locks lockf)
   init/

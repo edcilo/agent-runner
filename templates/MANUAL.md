@@ -183,6 +183,14 @@ GH_TOKEN=$(gh auth token) AGENT_REPO={{repo}} agent-runner status
 
 Muestra las tareas por estado, los sandboxes, las últimas ejecuciones, el uso de Claude Max y el vencimiento de los tokens.
 
+**¿Qué está haciendo el agente en una tarea?** En la Mac (no necesita token):
+
+```bash
+agent-runner progress --issue <n> --repo {{repo}} --follow
+```
+
+Muestra el estado (preparando, en curso, terminada o interrumpida), cuánto lleva, los turnos y los tokens, y una línea por cada mensaje (💬) o acción (🔧) del agente, con ✗ si falló. Con `--follow` sigue mostrando lo nuevo hasta que termina y cierra con el resumen (costo y PR); Ctrl+C sale sin afectar a la tarea. Sin `--follow` muestra las últimas 20 líneas (`--all`, todas).
+
 **Cancelar una tarea en curso:** Actions → el run de *Agent run* → **Cancel workflow**. La tarea queda en *Blocked* como interrumpida.
 
 ---
