@@ -42,15 +42,15 @@ mkdir -p /tmp/claude-login && sbx run claude /tmp/claude-login
 sbx secret ls                          # (global) service anthropic (oauth configured)
 ```
 
-La credencial de Claude queda en el llavero de macOS como secret global `anthropic` y `sbx` la inyecta en cada sandbox: el agente no puede leerla. El sandbox de ese login ya no hace falta (`sbx rm` con su nombre, que muestra `sbx ls`). Con una API key en lugar de la suscripción: `sbx secret set anthropic` ([documentación](https://docs.docker.com/ai/sandboxes/agents/claude-code/)).
+La credencial de Claude queda en el llavero de macOS como secret global `anthropic` y `sbx` la inyecta en cada sandbox: el agente no puede leerla. El sandbox de ese login ya no hace falta (`sbx rm` con su nombre, que muestra `sbx ls`). Este login también vence: si las tareas fallan con `api_error` y "this login reached its time limit", repite el `sbx run claude` y `/login`. Con una API key en lugar de la suscripción: `sbx secret set anthropic` ([documentación](https://docs.docker.com/ai/sandboxes/agents/claude-code/)).
 
 ### 3. Instalar `agent-runner`
 
 Siempre una versión fija (la última está en las [etiquetas](https://github.com/edcilo/agent-runner/tags) del repo):
 
 ```bash
-f=$(mktemp) && gh api repos/edcilo/agent-runner/contents/scripts/install.sh -H 'Accept: application/vnd.github.raw' > "$f" && sh "$f" 0.2.6
-agent-runner --version                 # 0.2.6
+f=$(mktemp) && gh api repos/edcilo/agent-runner/contents/scripts/install.sh -H 'Accept: application/vnd.github.raw' > "$f" && sh "$f" 0.4.1
+agent-runner --version                 # 0.4.1
 ```
 
 El instalador clona el tag por SSH, compila e instala el paquete en el bin global de npm de nvm. Detalles en [Instalación](#instalación).
@@ -259,7 +259,7 @@ Los workflows reutilizables (`@v0`) se actualizan solos al publicarse una versi�
 | `busy` | La Mac tuvo `AGENT_MAX_CONCURRENT` agentes ocupados durante `AGENT_SLOT_WAIT_MINUTES`. El mantenimiento lo reintenta solo |
 | `docker_login` | `sbx` no tiene sesión de Docker (`not signed in to Docker`): ejecuta `sbx login` en la Mac. El mantenimiento reintenta la tarea sola cuando `sbx` vuelve a responder |
 | `max_turns` · `prompt_too_long` | Límite de turnos o de contexto |
-| `api_error` · `execution_error` | Error de la API de Claude o de la ejecución |
+| `api_error` · `execution_error` | Error de la API de Claude o de la ejecución. Con "this login reached its time limit", venció el login de Claude de `sbx`: renuévalo (ver [Docker Sandboxes y la credencial de Claude](#2-docker-sandboxes-y-la-credencial-de-claude)) y vuelve a poner `agent:ready` |
 | `timeout` | El agente superó `agent.timeoutMinutes`. El comentario muestra el **último progreso** (su último mensaje y su última acción) |
 | `invalid_output` · `no_pr` | Salida no interpretable o el agente terminó sin abrir un PR |
 | `draft_pr` | El agente abrió el PR en borrador: la verificación no pasó |
@@ -503,10 +503,11 @@ No se usa `npm i -g git+ssh://…#vX.Y.Z`: en una instalación global, npm prepa
 - un tag mayor móvil (`v0`) apunta a la última `v0.x.y`. Es el que usan los workflows reutilizables (`@v0`).
 
 **Publicar una versión:**
-1. sube `version` en `package.json`;
-2. haz commit y crea el tag `vX.Y.Z`;
-3. mueve el tag mayor: `git tag -f v0 && git push origin vX.Y.Z && git push -f origin v0`;
-4. instala en la Mac con el instalador de arriba.
+1. sube `version` en `package.json` y `package-lock.json` (`npm version X.Y.Z --no-git-tag-version`);
+2. comprueba con `npm test` y `npm run typecheck`, haz commit (`chore: release X.Y.Z`) y súbelo a `main`;
+3. crea el tag y mueve el tag mayor: `git tag vX.Y.Z && git tag -f v0 && git push origin vX.Y.Z && git push -f origin v0`;
+4. con los runners libres (`agent-runner status`), instala en la Mac con el instalador de arriba;
+5. si cambiaron las plantillas (`templates/`), corre `agent-runner init` en cada repo (ver [Actualizar](#actualizar)).
 
 **Workflow y CLI se actualizan por separado:** al mover `v0`, los repos usan el workflow nuevo enseguida, pero la Mac sigue con el CLI instalado. Por eso el workflow pasa la versión mínima que necesita (`agent-runner --requires 0.2.0 run …`). Si el CLI es más viejo, falla con código 2 antes de hacer nada y muestra el comando para actualizarlo.
 
