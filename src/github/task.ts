@@ -1,3 +1,4 @@
+import { HEADING_KEYS, taskMessages } from "../orchestrator/task-messages.js";
 /** Marca invisible que llevan los comentarios del orquestador, para distinguirlos de los humanos. */
 export const AGENT_COMMENT_MARKER = "<!-- agent-runner -->";
 
@@ -33,18 +34,8 @@ export interface Task {
   comments: TaskComment[];
 }
 
-/** Encabezados del Issue Form (`.github/ISSUE_TEMPLATE/agent-task.yml`). */
-const SECTION_HEADINGS: Record<string, keyof TaskSections> = {
-  Objetivo: "objective",
-  Contexto: "context",
-  "Criterios de aceptación": "acceptanceCriteria",
-  "Archivos o módulos implicados": "files",
-  Restricciones: "constraints",
-  "Cómo verificar": "verification",
-  "Rama destino": "targetBranch",
-};
-
-const REQUIRED_HEADINGS = ["Objetivo", "Contexto", "Criterios de aceptación", "Cómo verificar"];
+/** Secciones obligatorias del Issue Form (`.github/ISSUE_TEMPLATE/agent-task.yml`). */
+const REQUIRED_SECTIONS: (keyof TaskSections)[] = ["objective", "context", "acceptanceCriteria", "verification"];
 
 const NO_RESPONSE = "_No response_";
 const EMPTY_CHECKBOX = /^\s*-\s*\[\s?\]\s*$/;
@@ -62,7 +53,8 @@ export function parseIssueBody(body: string | null | undefined): {
     if (FENCE.test(line)) inFence = !inFence;
 
     const heading = inFence ? undefined : /^###\s+(.+?)\s*$/.exec(line)?.[1];
-    const key = heading ? SECTION_HEADINGS[heading] : undefined;
+    // Se aceptan los encabezados de los dos idiomas: un repo puede cambiar de idioma con tareas abiertas.
+    const key = heading ? HEADING_KEYS[heading] : undefined;
     if (key) {
       current = raw[key] = [];
     } else {
@@ -78,10 +70,9 @@ export function parseIssueBody(body: string | null | undefined): {
     sections[key] = key === "targetBranch" ? content.replace(/^`+|`+$/g, "").trim() : content;
   }
 
-  const missing = REQUIRED_HEADINGS.filter((heading) => {
-    const key = SECTION_HEADINGS[heading];
-    return key === undefined || sections[key] === undefined;
-  });
+  // Lo que falta se nombra con los encabezados del idioma del repo (va en su comentario).
+  const headings = taskMessages().headings;
+  const missing = REQUIRED_SECTIONS.filter((key) => sections[key] === undefined).map((key) => headings[key]);
 
   return { sections, missing };
 }

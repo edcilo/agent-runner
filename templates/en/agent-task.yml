@@ -1,0 +1,79 @@
+name: Agent task
+description: Task the agent (Claude Code) will implement and deliver as a pull request.
+projects: ["{{owner}}/{{project}}"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Describe the task in as much detail as possible: the agent only knows what you write here and the repository's code.
+        When the task is reviewed and complete, add the `agent:ready` label so the agent takes it.
+
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal
+      description: What must be achieved, in one or two sentences.
+      placeholder: Add a GET /health endpoint that responds 200 with the service status.
+    validations:
+      required: true
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Context
+      description: Why it's needed, background, links or relevant previous decisions.
+      placeholder: The load balancer needs an endpoint to check that the instance is alive.
+    validations:
+      required: true
+
+  - type: textarea
+    id: criteria
+    attributes:
+      label: Acceptance criteria
+      description: Verifiable conditions the result must meet. One per line.
+      value: |
+        - [ ]
+    validations:
+      required: true
+
+  - type: textarea
+    id: files
+    attributes:
+      label: Files or modules involved
+      description: Paths, modules or components that will probably need changes (optional).
+      placeholder: |
+        - src/server.ts
+        - src/routes/
+    validations:
+      required: false
+
+  - type: textarea
+    id: constraints
+    attributes:
+      label: Constraints
+      description: What the agent must NOT do, or limits to respect (optional).
+      placeholder: |
+        - Don't add new dependencies.
+        - Don't modify the CI configuration.
+    validations:
+      required: false
+
+  - type: textarea
+    id: verification
+    attributes:
+      label: How to verify
+      description: Commands or steps to check that the task is complete.
+      placeholder: |
+        npm test
+        curl -i http://localhost:3000/health
+    validations:
+      required: true
+
+  - type: input
+    id: target-branch
+    attributes:
+      label: Target branch
+      description: Branch the PR will go to (optional). Empty = the branch configured in `pullRequest.base` of `.github/agent-runner.yml`. It must exist in the repository.
+      placeholder: {{baseYaml}}
+    validations:
+      required: false

@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import type { Octokit } from "octokit";
 import { MODEL_LABELS } from "../config/models.js";
 import { REPO_CONFIG_PATH } from "../config/repo-config.js";
@@ -245,7 +245,17 @@ export function renderRepoConfig(answers: InitAnswers, project: number): string 
 }
 
 const TEMPLATES = new URL("../../templates/", import.meta.url);
-const template = (name: string) => readFileSync(new URL(name, TEMPLATES), "utf8");
+/**
+ * Plantilla en el idioma del repo: las de `en` están en `templates/en/`; las de `es`, en `templates/`
+ * (los repos en `es` reciben lo mismo que antes). Una plantilla sin versión en inglés usa la de `es`.
+ */
+const template = (name: string, lang: Lang) => {
+  if (lang === "en") {
+    const english = new URL(`en/${name}`, TEMPLATES);
+    if (existsSync(english)) return readFileSync(english, "utf8");
+  }
+  return readFileSync(new URL(name, TEMPLATES), "utf8");
+};
 
 /** Archivos que genera init a partir de las plantillas del paquete (además del config). */
 const TEMPLATE_FILES: Record<string, string> = {
@@ -316,7 +326,7 @@ export function planFiles({ repo, project, answers, existing, hasAgentsMd }: Pla
   );
 
   for (const [path, name] of Object.entries(TEMPLATE_FILES)) {
-    const content = render(template(name), vars);
+    const content = render(template(name, answers.language ?? "es"), vars);
     const current = existing[path];
     if (path === "MANUAL.md" && current !== undefined && !current.includes(MANUAL_MARK)) {
       files.push({ path, content: current, action: "keep", note: msg().files.manualKept });

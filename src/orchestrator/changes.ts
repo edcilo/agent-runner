@@ -1,5 +1,5 @@
 import type { Task, TaskComment } from "../github/task.js";
-import { SECTION_TITLES } from "./task-file.js";
+import { sectionTitles } from "./task-file.js";
 import { repoMessages } from "./messages.js";
 
 /** Qué cambió en la tarea mientras el agente trabajaba. */
@@ -22,7 +22,7 @@ export function detectTaskChanges(
   allowlist: readonly string[],
 ): TaskChanges | undefined {
   const title = before.title !== after.title;
-  const sections = SECTION_TITLES.filter(([key]) => before.sections[key] !== after.sections[key]).map(
+  const sections = sectionTitles().filter(([key]) => before.sections[key] !== after.sections[key]).map(
     ([, heading]) => heading,
   );
 
