@@ -186,6 +186,76 @@ export function requiredCliVersion(workflows: Record<string, string>): string | 
   return versions.sort(compareVersions).at(-1);
 }
 
+/** Política de Actions del repo (`GET /repos/{owner}/{repo}/actions/permissions`). */
+export interface ActionsPolicy {
+  enabled: boolean;
+  allowedActions?: string | undefined;
+  shaPinningRequired?: boolean | undefined;
+  /** `patterns_allowed`, solo con `allowedActions: "selected"`. */
+  patterns?: string[] | undefined;
+}
+
+/** Patrón de GitHub (`*` es comodín) contra una referencia `owner/repo/ruta@ref`. */
+function patternAllows(pattern: string, reference: string): boolean {
+  const regex = new RegExp(`^${pattern.split("*").map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`, "i");
+  return regex.test(reference);
+}
+
+/**
+ * En una organización es común que la política de Actions no deje usar workflows de otras cuentas
+ * (`local_only`) o solo algunos (`selected`). Entonces GitHub no crea el run y la tarea "no hace nada".
+ */
+export function actionsPolicyCheck(
+  policy: ActionsPolicy | undefined,
+  repo: string,
+  workflowsRepo = DEFAULT_WORKFLOWS_REPO,
+  ref = WORKFLOWS_REF,
+): Check {
+  const name = "Política de Actions";
+  const section = "Paquete";
+  const settings = `https://github.com/${repo}/settings/actions`;
+  const pattern = `${workflowsRepo}/.github/workflows/*@*`;
+  if (policy === undefined) {
+    return { section, name, status: "warn", detail: `no se pudo leer la política de Actions de ${repo} (hace falta admin)` };
+  }
+  if (!policy.enabled) {
+    return { section, name, status: "fail", detail: `Actions está desactivado en ${repo}`, fix: `Actívalo en ${settings}` };
+  }
+  const sameOwner = repo.split("/")[0]!.toLowerCase() === workflowsRepo.split("/")[0]!.toLowerCase();
+  const reference = `${workflowsRepo}/.github/workflows/run.yml@${ref}`;
+  const allowed =
+    policy.allowedActions === "all" ||
+    policy.allowedActions === undefined ||
+    sameOwner ||
+    (policy.allowedActions === "selected" && (policy.patterns ?? []).some((p) => patternAllows(p, reference)));
+  if (!allowed) {
+    return {
+      section,
+      name,
+      status: "fail",
+      detail:
+        policy.allowedActions === "local_only"
+          ? `${repo} solo permite acciones y workflows de su cuenta; los de ${workflowsRepo} no se ejecutarán`
+          : `ningún patrón permitido en ${repo} cubre los workflows de ${workflowsRepo}`,
+      fix: `En ${settings} (o en la política de la organización) permite el patrón ${pattern}`,
+    };
+  }
+  if (policy.shaPinningRequired) {
+    return {
+      section,
+      name,
+      status: "warn",
+      detail: `${repo} exige fijar las acciones por SHA, y los callers usan ${workflowsRepo}@${ref}; si GitHub lo aplica a los workflows reutilizables, no se ejecutarán`,
+    };
+  }
+  return {
+    section,
+    name,
+    status: "ok",
+    detail: policy.allowedActions === "all" || policy.allowedActions === undefined ? "permite todas las acciones" : `permite los workflows de ${workflowsRepo}`,
+  };
+}
+
 export function cliVersionCheck(installed: string, workflows: Record<string, string>, ref = WORKFLOWS_REF): Check {
   const required = requiredCliVersion(workflows);
   const base = { section: "Paquete", name: "Versión del CLI" };

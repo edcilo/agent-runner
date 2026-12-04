@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { DEFAULT_WORKFLOWS_REPO } from "../../src/version.js";
 import {
   accessCheck,
+  actionsPolicyCheck,
   cliVersionCheck,
   doctorExitCode,
   fileChecks,
@@ -26,6 +27,7 @@ describe("githubChecks", () => {
   const done = (steps: Extract<InitGithubResult, { outcome: "done" }>["steps"]): InitGithubResult => ({
     outcome: "done",
     repo: REPO,
+    ownerType: "User",
     dryRun: true,
     empty: false,
     defaultBranch: "main",
@@ -180,6 +182,55 @@ describe("accessCheck", () => {
       detail: "acme/agent-runner: privado, acceso a nivel user",
     });
     expect(accessCheck(priv("none"), "acme/web", "acme/agent-runner").fix).toContain("repos/acme/agent-runner/");
+  });
+});
+
+describe("actionsPolicyCheck", () => {
+  const WF = "edcilo/agent-runner";
+  const check = (policy: Parameters<typeof actionsPolicyCheck>[0], repo = "acme/web") =>
+    actionsPolicyCheck(policy, repo, WF, "v1");
+
+  it("permitir todo pasa", () => {
+    expect(check({ enabled: true, allowedActions: "all" })).toMatchObject({ status: "ok", detail: "permite todas las acciones" });
+  });
+
+  it("Actions desactivado falla", () => {
+    expect(check({ enabled: false })).toMatchObject({ status: "fail", detail: expect.stringMatching(/desactivado/) });
+  });
+
+  it("solo locales: falla con workflows de otra cuenta y pasa con los de la misma", () => {
+    const fail = check({ enabled: true, allowedActions: "local_only" });
+    expect(fail.status).toBe("fail");
+    expect(fail.detail).toContain(WF);
+    expect(fail.fix).toContain(`${WF}/.github/workflows/*@*`);
+    expect(check({ enabled: true, allowedActions: "local_only" }, "edcilo/web").status).toBe("ok");
+  });
+
+  it("seleccionadas: pasa si algún patrón cubre los workflows del paquete", () => {
+    for (const pattern of [`${WF}/.github/workflows/*@*`, "edcilo/*", `${WF}/*`, "*"]) {
+      expect(check({ enabled: true, allowedActions: "selected", patterns: [pattern] }).status, pattern).toBe("ok");
+    }
+  });
+
+  it("seleccionadas: falla si ningún patrón los cubre", () => {
+    const result = check({ enabled: true, allowedActions: "selected", patterns: ["actions/*", "edcilo/otro@*", `${WF}@v0`] });
+    expect(result.status).toBe("fail");
+    expect(result.fix).toContain(`${WF}/.github/workflows/*@*`);
+  });
+
+  it("seleccionadas con la misma cuenta pasa sin patrones", () => {
+    expect(check({ enabled: true, allowedActions: "selected", patterns: [] }, "EdCilo/web").status).toBe("ok");
+  });
+
+  it("exigir SHA avisa: los callers usan el tag mayor", () => {
+    expect(check({ enabled: true, allowedActions: "all", shaPinningRequired: true })).toMatchObject({
+      status: "warn",
+      detail: expect.stringContaining("@v1"),
+    });
+  });
+
+  it("si no se pudo leer la política, avisa", () => {
+    expect(check(undefined).status).toBe("warn");
   });
 });
 

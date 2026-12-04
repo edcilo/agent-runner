@@ -160,11 +160,20 @@ Deja **apagados** *Auto-add to project* (el Issue Form ya agrega los issues) y *
 agent-runner doctor owner/repo
 ```
 
-Revisa todo lo anterior salvo los workflows del Project (paso 5), que la API no expone: lo de `init`, el config y los archivos, los secrets, el acceso a los workflows y la versión del CLI, el runner en la Mac y en GitHub, `sbx`, y al final prueba el token del agente en un sandbox temporal del runner. Cada problema viene con cómo arreglarlo. Cuando diga **"Todo listo"**, el repo está activo.
+Revisa todo lo anterior salvo los workflows del Project (paso 5), que la API no expone: lo de `init`, el config y los archivos, los secrets, el acceso a los workflows, la política de Actions del repo y la versión del CLI, el runner en la Mac y en GitHub, `sbx`, y al final prueba el token del agente en un sandbox temporal del runner. Cada problema viene con cómo arreglarlo. Cuando diga **"Todo listo"**, el repo está activo.
 
 ### 7. Primera tarea
 
 Crea un issue con la plantilla **"Tarea para agente"** (con un usuario de la `allowlist`) y ponle `agent:ready`. En segundos la tarjeta pasa a *In progress* y el issue recibe el comentario "🤖 Tarea tomada por el agente" con el enlace al run; al terminar, otro comentario trae el PR (*In review*) o el motivo del fallo (*Blocked*). Empieza con una tarea pequeña para comprobar el `setup` y el `verify` de punta a punta.
+
+### Repos de una organización
+
+Los pasos son los mismos; `init` crea el Project en la organización y al final lista lo que esta puede pedir:
+
+- **`AGENT_GH_TOKEN` (clásico):** si la organización usa SAML SSO, autorízalo para ella (*Settings → Developer settings → Tokens → Configure SSO*).
+- **`AGENT_SANDBOX_GH_TOKEN` (fine-grained):** al crearlo, elige la organización como *Resource owner*. La organización puede exigir que un admin lo apruebe.
+- **Project:** la organización debe dejar a sus miembros crear Projects. Si no, `init` falla con qué revisar; un admin puede crearlo y tú pones su número en `project`.
+- **Políticas de Actions:** la organización debe permitir runners self-hosted en el repo y los workflows reutilizables de `workflows.repo` (patrón `owner/repo/.github/workflows/*@*` si solo permite algunos). `doctor` revisa la política del repo y que el runner esté registrado.
 
 ## Crear tareas
 

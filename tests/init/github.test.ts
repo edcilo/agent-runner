@@ -22,12 +22,14 @@ function fakeGateway(
   overrides: { repo?: Partial<RepoState>; labels?: LabelSpec[]; project?: ProjectState; configuredProject?: number } = {},
 ) {
   const calls: string[] = [];
+  const owners: string[] = [];
   let project = overrides.project;
   let labels = [...(overrides.labels ?? [])];
   const repo: RepoState = {
     id: "R_1",
     ownerId: "U_1",
     ownerLogin: "edcilo",
+    ownerType: "User",
     isPrivate: true,
     isEmpty: false,
     defaultBranch: "main",
@@ -47,7 +49,8 @@ function fakeGateway(
       labels = labels.map((l) => (l.name.toLowerCase() === label.name.toLowerCase() ? label : l));
     },
     configuredProject: async () => overrides.configuredProject,
-    async findProject(_owner, query) {
+    async findProject(owner, query) {
+      owners.push(owner);
       calls.push(`findProject ${JSON.stringify(query)}`);
       if ("number" in query) return project?.number === query.number ? project : undefined;
       return project?.title === query.title ? project : undefined;
@@ -76,7 +79,7 @@ function fakeGateway(
     },
   };
   // Las consultas no son cambios: los tests comparan solo las escrituras.
-  return { gateway, calls, writes: () => calls.filter((c) => !c.startsWith("findProject")) };
+  return { gateway, calls, owners, writes: () => calls.filter((c) => !c.startsWith("findProject")) };
 }
 
 const fullProject = (over: Partial<ProjectState> = {}): ProjectState => ({
@@ -247,5 +250,65 @@ describe("formatInitGithub", () => {
     const text = formatInitGithub(await initGithub(gateway, "edcilo/web", { dryRun: false }));
 
     expect(text).toMatch(/público/);
+  });
+});
+
+describe("repos de una organización", () => {
+  const org = { ownerId: "O_1", ownerLogin: "acme", ownerType: "Organization" as const };
+
+  it("busca y crea el Project en la organización, vinculado al repo", async () => {
+    const { gateway, owners, writes } = fakeGateway({ repo: org });
+
+    const result = await initGithub(gateway, "acme/web", { dryRun: false });
+
+    expect(owners).toEqual(["acme"]);
+    expect(writes()).toContain("createProject O_1 Agent – web R_1");
+    expect(result).toMatchObject({ outcome: "done", ownerType: "Organization" });
+  });
+
+  it("usa el Project de la organización configurado", async () => {
+    const project: ProjectState = {
+      id: "P_9",
+      number: 9,
+      url: "https://github.com/orgs/acme/projects/9",
+      title: "Tablero",
+      statusField: { id: "F_9", options: DEFAULT_OPTIONS },
+      linkedRepoIds: [],
+      itemCount: 3,
+    };
+    const { gateway, owners, writes } = fakeGateway({ repo: org, project, configuredProject: 9 });
+
+    const text = formatInitGithub(await initGithub(gateway, "acme/web", { dryRun: false }));
+
+    expect(owners).toEqual(["acme"]);
+    expect(writes()).toContain("linkProject P_9 R_1");
+    expect(text).toContain("https://github.com/orgs/acme/projects/9");
+  });
+
+  it("si la organización no deja crear el Project, explica qué revisar", async () => {
+    const { gateway } = fakeGateway({ repo: org });
+    gateway.createProject = async () => {
+      throw new Error("Resource not accessible by integration");
+    };
+
+    await expect(initGithub(gateway, "acme/web", { dryRun: false })).rejects.toThrow(
+      /No se pudo crear el Project en acme.*Resource not accessible.*project.*SSO/s,
+    );
+  });
+
+  it("el resumen avisa lo que pide una organización: SSO, Resource owner y políticas", async () => {
+    const { gateway } = fakeGateway({ repo: org });
+    const text = formatInitGithub(await initGithub(gateway, "acme/web", { dryRun: true }));
+
+    expect(text).toContain("organización acme");
+    expect(text).toMatch(/SSO/);
+    expect(text).toMatch(/Resource owner: acme/);
+    expect(text).toMatch(/doctor acme\/web/);
+  });
+
+  it("con una cuenta personal no agrega esas notas", async () => {
+    const { gateway } = fakeGateway();
+    const text = formatInitGithub(await initGithub(gateway, "edcilo/web", { dryRun: true }));
+    expect(text).not.toMatch(/SSO|Resource owner/);
   });
 });

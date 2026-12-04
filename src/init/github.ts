@@ -25,6 +25,8 @@ export interface RepoState {
   id: string;
   ownerId: string;
   ownerLogin: string;
+  /** Las organizaciones piden pasos extra: SSO, Resource owner del token y políticas de Actions. */
+  ownerType: "User" | "Organization";
   isPrivate: boolean;
   isEmpty: boolean;
   /** undefined en un repo vacío. */
@@ -113,6 +115,7 @@ export type InitGithubResult =
   | {
       outcome: "done";
       repo: string;
+      ownerType: "User" | "Organization";
       dryRun: boolean;
       empty: boolean;
       defaultBranch: string | undefined;
@@ -203,7 +206,15 @@ export async function initGithub(
   } else {
     steps.push({ kind: "project", action: "create", detail: `crear "${title}" vinculado al repo` });
     if (!dryRun) {
-      project = await gateway.createProject(repo.ownerId, title, repo.id);
+      project = await gateway.createProject(repo.ownerId, title, repo.id).catch((error: unknown) => {
+        throw new Error(
+          `No se pudo crear el Project en ${repo.ownerLogin}: ${(error as Error).message}\n` +
+            "Revisa que el token de gh tenga el scope project" +
+            (repo.ownerType === "Organization"
+              ? ", que esté autorizado para la organización si usa SAML SSO y que la organización deje a sus miembros crear Projects."
+              : "."),
+        );
+      });
       fresh = true;
     }
   }
@@ -241,6 +252,7 @@ export async function initGithub(
   return {
     outcome: "done",
     repo: repoName,
+    ownerType: repo.ownerType,
     dryRun,
     empty: repo.isEmpty,
     defaultBranch: repo.defaultBranch,
@@ -284,6 +296,15 @@ export function formatInitGithub(result: InitGithubResult): string {
     lines.push(`  En .github/agent-runner.yml: project: ${result.project.number}`);
     lines.push(`  Activa en la web (Project → Workflows): ${PROJECT_WORKFLOWS.join("; ")}.`);
   }
+  if (result.ownerType === "Organization") {
+    const org = result.repo.split("/")[0];
+    lines.push(
+      `Repo de la organización ${org}:`,
+      "  - AGENT_GH_TOKEN (clásico): si la organización usa SAML SSO, autorízalo (Settings → Tokens → Configure SSO).",
+      `  - AGENT_SANDBOX_GH_TOKEN (fine-grained): Resource owner: ${org}. La organización puede pedir la aprobación de un admin.`,
+      `  - La organización debe permitir runners self-hosted en el repo y los workflows reutilizables del paquete: agent-runner doctor ${result.repo} lo comprueba.`,
+    );
+  }
   lines.push(
     result.empty
       ? "El repo está vacío: los archivos del flujo irán en un commit directo."
@@ -303,7 +324,7 @@ const REPO_QUERY = /* GraphQL */ `
       deleteBranchOnMerge
       squashMergeAllowed
       defaultBranchRef { name }
-      owner { id login }
+      owner { __typename id login }
     }
   }
 `;
@@ -425,7 +446,7 @@ export function createInitGithubGateway(
           deleteBranchOnMerge: boolean;
           squashMergeAllowed: boolean;
           defaultBranchRef: { name: string } | null;
-          owner: { id: string; login: string };
+          owner: { __typename: string; id: string; login: string };
         } | null;
       }>(REPO_QUERY, { owner, name: repo });
       const r = data.repository;
@@ -434,6 +455,7 @@ export function createInitGithubGateway(
         id: r.id,
         ownerId: r.owner.id,
         ownerLogin: r.owner.login,
+        ownerType: r.owner.__typename === "Organization" ? "Organization" : "User",
         isPrivate: r.isPrivate,
         isEmpty: r.isEmpty,
         defaultBranch: r.defaultBranchRef?.name,

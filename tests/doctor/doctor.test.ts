@@ -7,6 +7,7 @@ const REPO = "edcilo/web";
 const github: InitGithubResult = {
   outcome: "done",
   repo: REPO,
+  ownerType: "User",
   dryRun: true,
   empty: false,
   defaultBranch: "main",
@@ -33,6 +34,7 @@ function fakeDeps(overrides: Partial<DoctorDeps> = {}) {
     }),
     secretNames: async () => ["AGENT_GH_TOKEN", "AGENT_SANDBOX_GH_TOKEN"],
     workflowsAccess: async () => ({ visibility: "public" }),
+    actionsPolicy: async () => ({ enabled: true, allowedActions: "all" }),
     packageWorkflows: async () => ({ "run.yml": 'AGENT_RUNNER_REQUIRES: "0.2.0"' }),
     runnerLocal: async () => ({
       repo: REPO,
@@ -133,6 +135,29 @@ describe("runDoctor", () => {
     const checks = await runDoctor(deps, options);
     expect(checks.find((check) => check.name === "sbx")).toMatchObject({ status: "fail", fix: expect.stringMatching(/sbx login/) });
     expect(calls).toEqual([]);
+  });
+
+  it("revisa la política de Actions del repo con el repo de workflows y el tag mayor", async () => {
+    const { deps } = fakeDeps({
+      files: async () => ({
+        input: {
+          repo: REPO,
+          defaultBranch: "main",
+          config: { found: true, base: "main", baseExists: true },
+          planned: [],
+          initPr: undefined,
+        },
+        template: undefined,
+        workflowsRepo: "acme/agent-runner",
+      }),
+      actionsPolicy: async () => ({ enabled: true, allowedActions: "local_only" }),
+    });
+    const checks = await runDoctor(deps, { ...options, sandboxTest: false });
+    expect(checks.find((check) => check.name === "Política de Actions")).toMatchObject({
+      section: "Paquete",
+      status: "fail",
+      fix: expect.stringContaining(`acme/agent-runner/.github/workflows/*@*`),
+    });
   });
 
   it("lee el acceso y la versión requerida del repo de workflows del config, en el tag mayor", async () => {

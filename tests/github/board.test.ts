@@ -113,6 +113,21 @@ describe("createProjectGateway", () => {
     });
   });
 
+  it("getStatusField sirve igual con el Project de una organización (repositoryOwner + ProjectV2Owner)", async () => {
+    const { octokit, graphql } = octokitWith({
+      repositoryOwner: { projectV2: { id: "PVT_9", field: { id: "FIELD_9", options: [] } } },
+    });
+
+    const field = await createProjectGateway(octokit, { owner: "acme", repo: "web" }).getStatusField("acme", 9);
+
+    expect(field.projectId).toBe("PVT_9");
+    const [query, variables] = graphql.mock.calls[0]!;
+    expect(query).toContain("repositoryOwner(login: $owner)");
+    expect(query).toContain("... on ProjectV2Owner");
+    expect(query).not.toMatch(/\buser\(|organization\(/);
+    expect(variables).toEqual({ owner: "acme", number: 9 });
+  });
+
   it("getStatusField falla si no encuentra el Project", async () => {
     const { octokit } = octokitWith({ repositoryOwner: { projectV2: null } });
 

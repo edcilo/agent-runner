@@ -653,6 +653,23 @@ export async function doctorCommand({ repo, sandboxTest }: { repo: string; sandb
         .catch(() => undefined);
       return { visibility, level };
     },
+    async actionsPolicy() {
+      try {
+        const { data } = await octokit.rest.actions.getGithubActionsPermissionsRepository(ref);
+        const patterns =
+          data.allowed_actions === "selected"
+            ? (await octokit.rest.actions.getAllowedActionsRepository(ref)).data.patterns_allowed
+            : undefined;
+        return {
+          enabled: data.enabled,
+          allowedActions: data.allowed_actions,
+          shaPinningRequired: (data as { sha_pinning_required?: boolean }).sha_pinning_required,
+          patterns,
+        };
+      } catch {
+        return undefined;
+      }
+    },
     async packageWorkflows(workflowsRepo, workflowsRef) {
       const [owner, name] = workflowsRepo.split("/") as [string, string];
       const { data } = await octokit.rest.repos.getContent({ owner, repo: name, path: ".github/workflows", ref: workflowsRef });

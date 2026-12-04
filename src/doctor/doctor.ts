@@ -2,6 +2,7 @@ import type { InitGithubResult } from "../init/github.js";
 import { DEFAULT_WORKFLOWS_REPO, WORKFLOWS_REF } from "../version.js";
 import {
   accessCheck,
+  actionsPolicyCheck,
   cliVersionCheck,
   fileChecks,
   githubChecks,
@@ -12,6 +13,7 @@ import {
   secretChecks,
   templateCheck,
   tokenTestCheck,
+  type ActionsPolicy,
   type Check,
   type WorkflowsAccess,
   type FileChecksInput,
@@ -41,6 +43,8 @@ export interface DoctorDeps {
   secretNames(): Promise<string[]>;
   /** Visibilidad del repo de los workflows reutilizables y, si es privado, su `access_level`. */
   workflowsAccess(workflowsRepo: string): Promise<WorkflowsAccess>;
+  /** Política de Actions del repo; undefined si no se pudo leer. */
+  actionsPolicy(): Promise<ActionsPolicy | undefined>;
   /** Workflows reutilizables del repo de workflows en el tag `ref`, por ruta. */
   packageWorkflows(workflowsRepo: string, ref: string): Promise<Record<string, string>>;
   runnerLocal(): Promise<RunnerLocalInput>;
@@ -85,6 +89,9 @@ export async function runDoctor(deps: DoctorDeps, options: DoctorOptions): Promi
   await section("Secrets", deps.secretNames, (names) => secretChecks(deps.repo, names));
   const workflowsRepo = files?.workflowsRepo ?? DEFAULT_WORKFLOWS_REPO;
   await section("Paquete", () => deps.workflowsAccess(workflowsRepo), (access) => [accessCheck(access, deps.repo, workflowsRepo)]);
+  await section("Paquete", deps.actionsPolicy, (policy) => [
+    actionsPolicyCheck(policy, deps.repo, workflowsRepo, WORKFLOWS_REF),
+  ]);
   await section(
     "Paquete",
     () => deps.packageWorkflows(workflowsRepo, WORKFLOWS_REF),
