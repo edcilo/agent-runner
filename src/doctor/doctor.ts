@@ -3,6 +3,7 @@ import { DEFAULT_WORKFLOWS_REPO, WORKFLOWS_REF } from "../version.js";
 import {
   accessCheck,
   tokenScopesCheck,
+  tokenIssueCheck,
   actionsPolicyCheck,
   cliVersionCheck,
   fileChecks,
@@ -44,6 +45,8 @@ export interface DoctorDeps {
   /** `workflowsRepo`: `workflows.repo` del config, si se pudo leer. */
   files(): Promise<{ input: FileChecksInput; template: string | undefined; workflowsRepo?: string }>;
   secretNames(): Promise<string[]>;
+  /** Issue "Rotar tokens del agente" abierto, si lo hay. */
+  tokenIssue(): Promise<{ number: number; url: string; body: string } | undefined>;
   /** Visibilidad del repo de los workflows reutilizables y, si es privado, su `access_level`. */
   workflowsAccess(workflowsRepo: string): Promise<WorkflowsAccess>;
   /** Política de Actions del repo; undefined si no se pudo leer. */
@@ -91,6 +94,7 @@ export async function runDoctor(deps: DoctorDeps, options: DoctorOptions): Promi
   if (github?.outcome === "refused") return checks;
   const files = await section("Archivos", deps.files, ({ input }) => fileChecks(input));
   await section("Secrets", deps.secretNames, (names) => secretChecks(deps.repo, names));
+  await section("Secrets", deps.tokenIssue, (issue) => [tokenIssueCheck(issue)]);
   const workflowsRepo = files?.workflowsRepo ?? DEFAULT_WORKFLOWS_REPO;
   await section("Paquete", () => deps.workflowsAccess(workflowsRepo), (access) => [accessCheck(access, deps.repo, workflowsRepo)]);
   await section("Paquete", deps.actionsPolicy, (policy) => [

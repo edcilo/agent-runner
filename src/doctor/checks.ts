@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { MAC_CONFIG_KEYS } from "../config/config.js";
 import type { InitGithubResult } from "../init/github.js";
 import type { PlannedFile } from "../init/files.js";
+import { hasInvalidTokens } from "../github/token-expiry.js";
 import { INIT_SCOPES, READ_SCOPES, missingScopes, refreshCommand } from "../github/scopes.js";
 import { compareVersions, DEFAULT_WORKFLOWS_REPO, installCommand, WORKFLOWS_REF } from "../version.js";
 
@@ -232,6 +233,22 @@ export function secretChecks(repo: string, existing: readonly string[]): Check[]
           fix: `gh secret set ${name} --repo ${repo}`,
         },
   );
+}
+
+/**
+ * Issue "Rotar tokens del agente" abierto por el mantenimiento. doctor no puede leer los secrets
+ * (solo el runner los recibe), así que el issue es la señal de que un token falla o está por vencer.
+ */
+export function tokenIssueCheck(issue: { number: number; url: string; body: string } | undefined): Check {
+  const base = { section: "Secrets", name: "Issue de tokens" };
+  if (!issue) return { ...base, status: "ok", detail: "el mantenimiento no reporta tokens inválidos ni por vencer" };
+  const invalid = hasInvalidTokens(issue.body);
+  return {
+    ...base,
+    status: invalid ? "fail" : "warn",
+    detail: invalid ? `#${issue.number}: GitHub rechaza un token del agente` : `#${issue.number}: hay tokens por vencer`,
+    fix: `Sigue los pasos de ${issue.url}`,
+  };
 }
 
 // --- Paquete: acceso a los workflows reutilizables y versión del CLI ---

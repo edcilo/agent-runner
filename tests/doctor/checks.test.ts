@@ -9,6 +9,7 @@ import {
   reposCheck,
   systemCheck,
   tokenScopesCheck,
+  tokenIssueCheck,
   actionsPolicyCheck,
   cliVersionCheck,
   doctorExitCode,
@@ -537,5 +538,21 @@ describe("checks de la Mac", () => {
       detail: "edcilo/web, acme/api (revisa cada uno con agent-runner doctor owner/name)",
     });
     expect(reposCheck([])).toMatchObject({ status: "ok", detail: expect.stringMatching(/ninguno.*init/) });
+  });
+});
+
+describe("tokenIssueCheck", () => {
+  it("sin issue abierto pasa", () => {
+    expect(tokenIssueCheck(undefined)).toMatchObject({ section: "Secrets", name: "Issue de tokens", status: "ok" });
+  });
+
+  it("con un token inválido falla y enlaza el issue", () => {
+    expect(
+      tokenIssueCheck({ number: 41, url: "https://github.com/o/r/issues/41", body: "| `AGENT_GH_TOKEN` | — | inválido |" }),
+    ).toMatchObject({ status: "fail", detail: expect.stringContaining("#41"), fix: expect.stringContaining("issues/41") });
+  });
+
+  it("con tokens por vencer avisa", () => {
+    expect(tokenIssueCheck({ number: 41, url: "u", body: "| `AGENT_GH_TOKEN` | 2027-01-06 | 3 |" }).status).toBe("warn");
   });
 });

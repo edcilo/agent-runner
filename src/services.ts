@@ -50,7 +50,7 @@ import { REPO_CONFIG_PATH, parseRepoConfig, type RepoConfig, type RepoFiles } fr
 import { formatInitRunner, initRunner, parseRunnerRelease, readPlistTemplate } from "./init/runner.js";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { basename, dirname } from "node:path";
-import { readTokenExpiration } from "./github/token-expiry.js";
+import { TOKEN_ROTATION_TITLE, readTokenExpiration } from "./github/token-expiry.js";
 import { collectStatus, formatStatus, type StatusReport } from "./orchestrator/status.js";
 import { readRecentRuns } from "./sandbox/run-log.js";
 import type { TokenProbe } from "./orchestrator/maintain.js";
@@ -701,6 +701,10 @@ export async function doctorCommand({ repo, sandboxTest }: { repo: string | unde
     async secretNames() {
       const { data } = await octokit.rest.actions.listRepoSecrets(ref);
       return data.secrets.map((secret) => secret.name);
+    },
+    async tokenIssue() {
+      const issue = await createMaintenanceGateway(octokit, ref).findOpenIssue(TOKEN_ROTATION_TITLE);
+      return issue && { ...issue, url: `https://github.com/${repo}/issues/${issue.number}` };
     },
     async workflowsAccess(workflowsRepo) {
       const [owner, name] = workflowsRepo.split("/") as [string, string];

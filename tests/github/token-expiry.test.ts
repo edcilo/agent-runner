@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
-import { parseTokenExpiration, readTokenExpiration, tokenRotationIssue } from "../../src/github/token-expiry.js";
+import {
+  hasInvalidTokens,
+  parseTokenExpiration,
+  readTokenExpiration,
+  tokenRotationIssue,
+  tokensResolvedComment,
+} from "../../src/github/token-expiry.js";
 
 const NOW = Date.parse("2026-12-25T12:00:00Z");
 
@@ -51,5 +57,30 @@ describe("tokenRotationIssue", () => {
     );
 
     expect(issue.body).toContain("| `AGENT_SANDBOX_GH_TOKEN` | 2026-12-24 | vencido |");
+  });
+});
+
+describe("tokens inválidos", () => {
+  const repo = { owner: "edcilo", repo: "web" };
+
+  it("el issue los marca como inválidos y lo dice en la introducción", () => {
+    const issue = tokenRotationIssue([], repo, ["AGENT_SANDBOX_GH_TOKEN"]);
+    expect(issue.body).toContain("| `AGENT_SANDBOX_GH_TOKEN` | — | inválido |");
+    expect(issue.body).toMatch(/GitHub rechaza/);
+    expect(hasInvalidTokens(issue.body)).toBe(true);
+  });
+
+  it("con solo tokens por vencer no hay inválidos", () => {
+    const issue = tokenRotationIssue([{ name: "AGENT_GH_TOKEN", expiresAt: NOW, daysLeft: 3 }], repo);
+    expect(hasInvalidTokens(issue.body)).toBe(false);
+    expect(issue.body).not.toMatch(/GitHub rechaza/);
+  });
+
+  it("el issue dice que se cierra solo", () => {
+    expect(tokenRotationIssue([], repo, ["AGENT_GH_TOKEN"]).body).toMatch(/lo cierra solo/);
+  });
+
+  it("comentario de cierre", () => {
+    expect(tokensResolvedComment()).toContain("Los tokens del agente funcionan");
   });
 });

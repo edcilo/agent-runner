@@ -369,7 +369,7 @@ describe("maintain: vencimiento de tokens", () => {
 
     expect(report.expiringTokens).toEqual([]);
     expect(report.tokenIssue).toBeUndefined();
-    expect(github.findOpenIssue).not.toHaveBeenCalledWith("Rotar tokens del agente");
+    expect(github.createIssue).not.toHaveBeenCalled();
   });
 
   it("dry-run reporta sin abrir el issue", async () => {
@@ -386,11 +386,73 @@ describe("maintain: vencimiento de tokens", () => {
   it("un error al leer un token se reporta sin mostrar el token", async () => {
     const { deps } = setup({ sandboxes: [] });
     withGithub(deps);
-    deps.tokens = [{ name: "AGENT_SANDBOX_GH_TOKEN", expiresAt: vi.fn(async () => Promise.reject(new Error("Bad credentials"))) }];
+    deps.tokens = [{ name: "AGENT_SANDBOX_GH_TOKEN", expiresAt: vi.fn(async () => Promise.reject(new Error("HTTP 502"))) }];
 
     const report = await maintain(deps, { dryRun: false });
 
-    expect(report.errors).toEqual(["token AGENT_SANDBOX_GH_TOKEN: Bad credentials"]);
+    expect(report.errors).toEqual(["token AGENT_SANDBOX_GH_TOKEN: HTTP 502"]);
+  });
+
+  const badCredentials = () => Object.assign(new Error("Bad credentials"), { status: 401 });
+
+  it("un token inválido (401) abre el issue y no cuenta como error", async () => {
+    const { deps } = setup({ sandboxes: [] });
+    const github = withGithub(deps);
+    deps.tokens = [
+      token("AGENT_GH_TOKEN", 60),
+      { name: "AGENT_SANDBOX_GH_TOKEN", expiresAt: vi.fn(async () => Promise.reject(badCredentials())) },
+    ];
+
+    const report = await maintain(deps, { dryRun: false });
+
+    expect(report.invalidTokens).toEqual(["AGENT_SANDBOX_GH_TOKEN"]);
+    expect(report.errors).toEqual([]);
+    expect(report.tokenIssue).toBe("created");
+    expect(github.createIssue).toHaveBeenCalledWith(
+      "Rotar tokens del agente",
+      expect.stringContaining("| `AGENT_SANDBOX_GH_TOKEN` | — | inválido |"),
+    );
+  });
+
+  it("con todos los tokens bien, cierra el issue abierto", async () => {
+    const { deps } = setup({ sandboxes: [] });
+    const github = withGithub(deps);
+    deps.tokens = [token("AGENT_GH_TOKEN", 60), token("AGENT_SANDBOX_GH_TOKEN", 90)];
+    vi.mocked(github.findOpenIssue).mockImplementation(async (title) =>
+      title === "Rotar tokens del agente" ? { number: 41, body: "x" } : undefined,
+    );
+
+    const report = await maintain(deps, { dryRun: false });
+
+    expect(report.tokenIssueClosed).toBe(41);
+    expect(github.closeIssue).toHaveBeenCalledWith(41, expect.stringContaining("Los tokens del agente funcionan"));
+  });
+
+  it("no cierra el issue si un token no se pudo leer, ni en dry-run", async () => {
+    const { deps } = setup({ sandboxes: [] });
+    const github = withGithub(deps);
+    vi.mocked(github.findOpenIssue).mockImplementation(async (title) =>
+      title === "Rotar tokens del agente" ? { number: 41, body: "x" } : undefined,
+    );
+    deps.tokens = [{ name: "AGENT_GH_TOKEN", expiresAt: vi.fn(async () => Promise.reject(new Error("HTTP 502"))) }];
+
+    await maintain(deps, { dryRun: false });
+    deps.tokens = [token("AGENT_GH_TOKEN", 60)];
+    await maintain(deps, { dryRun: true });
+
+    expect(github.closeIssue).not.toHaveBeenCalled();
+  });
+
+  it("el resumen cuenta los tokens inválidos", async () => {
+    const { deps } = setup({ sandboxes: [] });
+    withGithub(deps);
+    deps.tokens = [{ name: "AGENT_GH_TOKEN", expiresAt: vi.fn(async () => Promise.reject(badCredentials())) }];
+    const logs: string[] = [];
+    deps.log = (message) => logs.push(message);
+
+    await maintain(deps, { dryRun: false });
+
+    expect(logs.join("\n")).toContain("tokens inválidos: 1");
   });
 });
 

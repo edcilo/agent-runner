@@ -34,6 +34,7 @@ function fakeDeps(overrides: Partial<DoctorDeps> = {}) {
     }),
     secretNames: async () => ["AGENT_GH_TOKEN", "AGENT_SANDBOX_GH_TOKEN"],
     tokenScopes: async () => ["repo", "workflow", "project"],
+    tokenIssue: async () => undefined,
     workflowsAccess: async () => ({ visibility: "public" }),
     actionsPolicy: async () => ({ enabled: true, allowedActions: "all" }),
     packageWorkflows: async () => ({ "run.yml": 'AGENT_RUNNER_REQUIRES: "0.2.0"' }),
@@ -135,6 +136,15 @@ describe("runDoctor", () => {
     const { deps, calls } = fakeDeps({ sbxDiagnose: async () => "  ✗ Authentication — not signed in" });
     const checks = await runDoctor(deps, options);
     expect(checks.find((check) => check.name === "sbx")).toMatchObject({ status: "fail", fix: expect.stringMatching(/sbx login/) });
+    expect(calls).toEqual([]);
+  });
+
+  it("un issue de tokens con un token inválido es un fallo de Secrets y no lanza la prueba", async () => {
+    const { deps, calls } = fakeDeps({
+      tokenIssue: async () => ({ number: 41, url: "u", body: "| `AGENT_SANDBOX_GH_TOKEN` | — | inválido |" }),
+    });
+    const checks = await runDoctor(deps, options);
+    expect(checks.find((check) => check.name === "Issue de tokens")).toMatchObject({ section: "Secrets", status: "fail" });
     expect(calls).toEqual([]);
   });
 

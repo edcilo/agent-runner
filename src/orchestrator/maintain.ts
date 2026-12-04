@@ -6,7 +6,7 @@ import type { SbxClient } from "../sandbox/sbx.js";
 import { DOCKER_LOGIN_TITLE, dockerLoginIssue, dockerLoginResolvedComment } from "../github/docker-login.js";
 import type { RawComment } from "../github/issues.js";
 import { isDockerLoginError } from "../sandbox/failures.js";
-import { tokenRotationIssue, type ExpiringToken } from "../github/token-expiry.js";
+import { TOKEN_ROTATION_TITLE, tokenRotationIssue, tokensResolvedComment, type ExpiringToken } from "../github/token-expiry.js";
 import type { RecoverResult } from "./recover.js";
 import { planAutoRetry, type AutoRetryKind } from "./usage-limit.js";
 
@@ -88,8 +88,12 @@ export interface MaintenanceReport {
   dockerLoginExhausted: number[];
   /** Tokens que vencen dentro del aviso (fecha en ISO). */
   expiringTokens: { name: string; expiresAt: string; daysLeft: number }[];
-  /** Qué se hizo con el issue "Rotar tokens" (si hubo tokens por vencer y no es dry-run). */
+  /** Tokens que GitHub rechaza (401): revocados, regenerados o con otro valor en el secret. */
+  invalidTokens: string[];
+  /** Qué se hizo con el issue "Rotar tokens" (si hubo tokens por vencer o inválidos y no es dry-run). */
   tokenIssue?: IssueAction;
+  /** Issue "Rotar tokens" que se cerró porque todos los tokens funcionan y ninguno está por vencer. */
+  tokenIssueClosed?: number;
   /**
    * `sbx` sin sesión de Docker (Fase 9): el error crudo y qué se hizo con el issue
    * "Iniciar sesión en Docker" (sin `issue` en dry-run, sin GitHub o si falló).
@@ -128,6 +132,7 @@ export async function maintain(deps: MaintainDeps, { dryRun }: { dryRun: boolean
     dockerLoginRetries: [],
     dockerLoginExhausted: [],
     expiringTokens: [],
+    invalidTokens: [],
     errors: [],
   };
   const cutoff = deps.now() - deps.config.agent.retentionDays * DAY_MS;
@@ -186,6 +191,7 @@ export async function maintain(deps: MaintainDeps, { dryRun }: { dryRun: boolean
       `(agotadas ${report.usageLimitExhausted.length}) · sin lugar: ${report.busyRetries.length} ` +
       `(agotadas ${report.busyExhausted.length}) · tras \`sbx login\`: ${report.dockerLoginRetries.length} ` +
       `(agotadas ${report.dockerLoginExhausted.length}) · tokens por vencer: ${report.expiringTokens.length} · ` +
+      `${report.invalidTokens.length ? `tokens inválidos: ${report.invalidTokens.length} · ` : ""}` +
       `${report.dockerLogin ? "sesión de Docker: caducada · " : ""}errores: ${report.errors.length}`,
   );
   return report;
@@ -304,9 +310,13 @@ async function maintainTasks(
   }
 }
 
-/** D7: si algún token vence dentro del aviso, abre o actualiza el issue "Rotar tokens". */
+/**
+ * D7: si algún token vence dentro del aviso o GitHub lo rechaza (401), abre o actualiza el issue
+ * "Rotar tokens". Con todos los tokens leídos, funcionando y lejos de vencer, cierra el issue abierto.
+ */
 async function checkTokens(deps: MaintainDeps, report: MaintenanceReport, dryRun: boolean): Promise<void> {
   const expiring: ExpiringToken[] = [];
+  let unreadable = 0;
   for (const token of deps.tokens ?? []) {
     try {
       const expiresAt = await token.expiresAt();
@@ -314,7 +324,12 @@ async function checkTokens(deps: MaintainDeps, report: MaintenanceReport, dryRun
       const daysLeft = Math.floor((expiresAt - deps.now()) / DAY_MS);
       if (daysLeft <= deps.config.agent.tokenWarnDays) expiring.push({ name: token.name, expiresAt, daysLeft });
     } catch (error) {
-      report.errors.push(`token ${token.name}: ${(error as Error).message}`);
+      if ((error as { status?: number }).status === 401) {
+        report.invalidTokens.push(token.name);
+      } else {
+        unreadable += 1;
+        report.errors.push(`token ${token.name}: ${(error as Error).message}`);
+      }
     }
   }
   report.expiringTokens = expiring.map(({ name, expiresAt, daysLeft }) => ({
@@ -322,10 +337,22 @@ async function checkTokens(deps: MaintainDeps, report: MaintenanceReport, dryRun
     expiresAt: new Date(expiresAt).toISOString(),
     daysLeft,
   }));
-  if (expiring.length === 0 || dryRun || !deps.github) return;
+  if (dryRun || !deps.github) return;
 
   try {
-    report.tokenIssue = await upsertIssue(deps.github, tokenRotationIssue(expiring, deps.config.github));
+    if (expiring.length > 0 || report.invalidTokens.length > 0) {
+      report.tokenIssue = await upsertIssue(
+        deps.github,
+        tokenRotationIssue(expiring, deps.config.github, report.invalidTokens),
+      );
+      return;
+    }
+    // Un token que no se pudo leer (p. ej. un 502) no prueba que se haya arreglado.
+    if (unreadable > 0 || (deps.tokens ?? []).length === 0) return;
+    const open = await deps.github.findOpenIssue(TOKEN_ROTATION_TITLE);
+    if (!open) return;
+    await deps.github.closeIssue(open.number, tokensResolvedComment());
+    report.tokenIssueClosed = open.number;
   } catch (error) {
     report.errors.push(`issue de tokens: ${(error as Error).message}`);
   }

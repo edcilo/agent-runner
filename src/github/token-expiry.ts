@@ -39,18 +39,39 @@ const ROTATION_STEPS: Record<string, string> = {
     "https://github.com/settings/personal-access-tokens.",
 };
 
-export function tokenRotationIssue(tokens: readonly ExpiringToken[], { owner, repo }: RepoRef): {
+/** Fila de la tabla para un token que GitHub rechaza (401): lo lee `doctor` en el issue abierto. */
+const invalidRow = (name: string) => `| \`${name}\` | — | inválido |`;
+
+/** El issue abierto incluye algún token inválido (no solo por vencer). */
+export function hasInvalidTokens(body: string): boolean {
+  return /\| — \| inválido \|/.test(body);
+}
+
+export function tokenRotationIssue(
+  tokens: readonly ExpiringToken[],
+  { owner, repo }: RepoRef,
+  invalid: readonly string[] = [],
+): {
   title: string;
   body: string;
 } {
-  const rows = tokens.map(
-    ({ name, expiresAt, daysLeft }) =>
-      `| \`${name}\` | ${new Date(expiresAt).toISOString().slice(0, 10)} | ${daysLeft < 0 ? "vencido" : daysLeft} |`,
-  );
+  const rows = [
+    ...invalid.map(invalidRow),
+    ...tokens.map(
+      ({ name, expiresAt, daysLeft }) =>
+        `| \`${name}\` | ${new Date(expiresAt).toISOString().slice(0, 10)} | ${daysLeft < 0 ? "vencido" : daysLeft} |`,
+    ),
+  ];
   const steps = Object.values(ROTATION_STEPS).map((step) => `- ${step}`);
   const commands = Object.keys(ROTATION_STEPS).map((name) => `gh secret set ${name} -R ${owner}/${repo}`);
+  const intro =
+    invalid.length > 0
+      ? "🔑 **Tokens del agente inválidos.** GitHub rechaza " +
+        `${invalid.map((name) => `\`${name}\``).join(" y ")} ("Bad credentials"): venció, se revocó, se regeneró o ` +
+        "el secret tiene otro valor. Mientras tanto, el orquestador o el agente no funcionan."
+      : "🔑 **Tokens del agente por vencer.** Sin ellos, el orquestador o el agente dejan de funcionar.";
   const body = [
-    "🔑 **Tokens del agente por vencer.** Sin ellos, el orquestador o el agente dejan de funcionar.",
+    intro,
     "",
     "| Secret | Vence | Días restantes |",
     "|---|---|---|",
@@ -66,7 +87,11 @@ export function tokenRotationIssue(tokens: readonly ExpiringToken[], { owner, re
     ...commands,
     "```",
     "",
-    "Cierra este issue al terminar. El mantenimiento lo actualiza cada hora mientras siga abierto.",
+    "El mantenimiento actualiza este issue cada hora y lo cierra solo cuando los tokens funcionen y ninguno esté por vencer.",
   ].join("\n");
   return { title: TOKEN_ROTATION_TITLE, body };
+}
+
+export function tokensResolvedComment(): string {
+  return "✅ Los tokens del agente funcionan y ninguno está por vencer. Se cierra este issue.";
 }
