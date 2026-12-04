@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { DEFAULT_WORKFLOWS_REPO } from "../../src/version.js";
 import {
   accessCheck,
   cliVersionCheck,
@@ -133,33 +134,52 @@ describe("secretChecks", () => {
 });
 
 describe("accessCheck", () => {
-  it("acepta el acceso a nivel usuario", () => {
-    expect(accessCheck("user", "edcilo/web").status).toBe("ok");
+  const priv = (level?: string) => ({ visibility: "private", level });
+
+  it("un repo de workflows público vale para repos de cualquier cuenta", () => {
+    expect(accessCheck({ visibility: "public" }, "acme/web")).toMatchObject({
+      status: "ok",
+      detail: `${DEFAULT_WORKFLOWS_REPO}: público`,
+    });
+    expect(accessCheck({ visibility: "public" }, "edcilo/web").status).toBe("ok");
   });
 
-  it("otro nivel falla con el comando para corregirlo", () => {
-    const check = accessCheck("none", "edcilo/web");
+  it("privado: acepta el acceso a nivel usuario u organización", () => {
+    expect(accessCheck(priv("user"), "edcilo/web")).toMatchObject({
+      status: "ok",
+      detail: `${DEFAULT_WORKFLOWS_REPO}: privado, acceso a nivel user`,
+    });
+    expect(accessCheck(priv("organization"), "edcilo/web").status).toBe("ok");
+  });
+
+  it("privado: otro nivel falla con el comando para corregirlo", () => {
+    const check = accessCheck(priv("none"), "edcilo/web");
     expect(check.status).toBe("fail");
     expect(check.fix).toMatch(/access_level=user/);
   });
 
-  it("si no se pudo leer, avisa", () => {
-    expect(accessCheck(undefined, "edcilo/web").status).toBe("warn");
+  it("privado: si no se puede leer el nivel, solo avisa", () => {
+    expect(accessCheck(priv(undefined), "edcilo/web").status).toBe("warn");
   });
 
-  it("un repo de otra cuenta falla: access_level=user solo vale para los repos del mismo dueño", () => {
-    const check = accessCheck("user", "acme/web");
+  it("privado y de otra cuenta falla: GitHub solo lo deja usar desde repos del mismo dueño", () => {
+    const check = accessCheck(priv("user"), "acme/web");
     expect(check.status).toBe("fail");
     expect(check.detail).toMatch(/acme.*edcilo/);
-    expect(accessCheck("user", "EdCilo/web").status).toBe("ok");
+    expect(check.fix).toMatch(/--workflows/);
+    expect(accessCheck(priv("user"), "EdCilo/web").status).toBe("ok");
+  });
+
+  it("si no se puede leer el repo de workflows, avisa", () => {
+    expect(accessCheck({}, "acme/web")).toMatchObject({ status: "warn", detail: expect.stringContaining(DEFAULT_WORKFLOWS_REPO) });
   });
 
   it("usa el repo de workflows configurado", () => {
-    expect(accessCheck("user", "acme/web", "acme/agent-runner")).toMatchObject({
+    expect(accessCheck(priv("user"), "acme/web", "acme/agent-runner")).toMatchObject({
       status: "ok",
-      detail: "acme/agent-runner: acceso a nivel usuario",
+      detail: "acme/agent-runner: privado, acceso a nivel user",
     });
-    expect(accessCheck("none", "acme/web", "acme/agent-runner").fix).toContain("repos/acme/agent-runner/");
+    expect(accessCheck(priv("none"), "acme/web", "acme/agent-runner").fix).toContain("repos/acme/agent-runner/");
   });
 });
 

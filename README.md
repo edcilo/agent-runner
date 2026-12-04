@@ -11,7 +11,7 @@ Este README explica cómo **preparar la Mac** (una vez), **activar un repo** y *
 
 **Solo repositorios privados:** el runner ejecuta código en tu Mac y GitHub recomienda runners self-hosted solo en repos privados. `init` y `run` se niegan a trabajar con un repo público.
 
-**Solo repos de la cuenta `edcilo`:** los repos usan los workflows de `edcilo/agent-runner`, que es privado, y GitHub solo lo permite desde repos de la misma cuenta. `doctor` falla con un repo de otra cuenta o de una organización.
+**Repos de otras cuentas:** los repos usan los workflows de `workflows.repo` (por defecto `edcilo/agent-runner`). Si ese repo es público, cualquier repo puede usarlos. Si es privado, GitHub solo lo permite desde repos de la misma cuenta y con el acceso activado (paso 4); `doctor` lo comprueba y, si el repo es de otra cuenta, sugiere un fork con `init --workflows`.
 
 ## Preparar la Mac (una vez)
 
@@ -55,9 +55,9 @@ agent-runner --version                 # 0.4.1
 
 El instalador clona el tag por SSH, compila e instala el paquete en el bin global de npm de nvm. Detalles en [Instalación](#instalación).
 
-### 4. Acceso a los workflows del paquete (una vez, como dueño de `edcilo/agent-runner`)
+### 4. Acceso a los workflows del paquete (una vez, solo si el repo de los workflows es privado)
 
-Los repos llaman a los workflows reutilizables de este repo privado. GitHub solo lo permite con el acceso a nivel usuario activado:
+Los repos llaman a los workflows reutilizables de `workflows.repo`. Si ese repo es privado, GitHub solo lo permite con el acceso a nivel usuario activado (con un repo público no hace falta):
 
 ```bash
 gh api -X PUT repos/edcilo/agent-runner/actions/permissions/access -f access_level=user
@@ -475,7 +475,7 @@ jobs:
 ```
 
 - **Secrets explícitos**, no `secrets: inherit`: cada reutilizable recibe solo los tokens que usa (`diagnose.yml`, los dos y solo para `check_token`).
-- **Acceso:** como este repo es privado, sus workflows solo se pueden llamar con el acceso a nivel usuario activado (*Settings → Actions → General → Access*, o `gh api -X PUT repos/edcilo/agent-runner/actions/permissions/access -f access_level=user`). Sin él, GitHub rechaza el evento sin crear un run y la tarea "no hace nada".
+- **Acceso:** mientras este repo sea privado, sus workflows solo se pueden llamar con el acceso a nivel usuario activado (*Settings → Actions → General → Access*, o `gh api -X PUT repos/edcilo/agent-runner/actions/permissions/access -f access_level=user`). Sin él, GitHub rechaza el evento sin crear un run y la tarea "no hace nada".
 - **Versión mínima del CLI:** cada job declara `AGENT_RUNNER_REQUIRES` y llama a `agent-runner --requires "$AGENT_RUNNER_REQUIRES" …`. Si un cambio de los workflows necesita un CLI nuevo, sube ese valor en la misma versión. `tests/workflows.test.ts` comprueba que todas las llamadas lo pasen y que la versión no sea posterior a la de `package.json`.
 
 `agent-sandbox-test.yml` (pruebas manuales del sandbox: `-f mode=github|claude|all|agent`) no es reutilizable y vive solo en `docker-sandbox-test`.

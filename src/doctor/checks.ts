@@ -130,22 +130,35 @@ export function secretChecks(repo: string, existing: readonly string[]): Check[]
 
 // --- Paquete: acceso a los workflows reutilizables y versión del CLI ---
 
-export function accessCheck(level: string | undefined, repo: string, workflowsRepo = DEFAULT_WORKFLOWS_REPO): Check {
+/** Visibilidad del repo de los workflows y, si es privado, su `access_level`. Vacío si no se pudo leer. */
+export interface WorkflowsAccess {
+  visibility?: string | undefined;
+  level?: string | undefined;
+}
+
+const ALLOWED_LEVELS = ["user", "organization", "enterprise"];
+
+export function accessCheck(access: WorkflowsAccess, repo: string, workflowsRepo = DEFAULT_WORKFLOWS_REPO): Check {
   const name = "Acceso a los workflows";
   const section = "Paquete";
-  // Con access_level=user, GitHub solo deja llamar a los workflows desde repos del mismo dueño.
-  const packageOwner = workflowsRepo.split("/")[0]!;
+  if (access.visibility === undefined) {
+    return { section, name, status: "warn", detail: `no se pudo leer ${workflowsRepo}` };
+  }
+  // Los workflows de un repo público se pueden llamar desde cualquier repo.
+  if (access.visibility === "public") return { section, name, status: "ok", detail: `${workflowsRepo}: público` };
+  // Los de un repo privado, solo desde repos del mismo dueño y con el acceso abierto.
+  const workflowsOwner = workflowsRepo.split("/")[0]!;
   const owner = repo.split("/")[0]!;
-  if (owner.toLowerCase() !== packageOwner.toLowerCase()) {
+  if (owner.toLowerCase() !== workflowsOwner.toLowerCase()) {
     return {
       section,
       name,
       status: "fail",
-      detail: `${repo} es de ${owner}: los workflows de ${workflowsRepo} solo se pueden usar desde repos de ${packageOwner}`,
-      fix: `Usa un repo de ${packageOwner} (o transfiérelo a esa cuenta)`,
+      detail: `${repo} es de ${owner}: los workflows de ${workflowsRepo} (privado) solo se pueden usar desde repos de ${workflowsOwner}`,
+      fix: `Usa los workflows públicos (quita workflows.repo) o un fork en ${owner} con init --workflows ${owner}/<repo>`,
     };
   }
-  if (level === undefined) {
+  if (access.level === undefined) {
     return {
       section,
       name,
@@ -153,12 +166,14 @@ export function accessCheck(level: string | undefined, repo: string, workflowsRe
       detail: `no se pudo leer el acceso de ${workflowsRepo} (hace falta admin en ese repo)`,
     };
   }
-  if (level === "user") return { section, name, status: "ok", detail: `${workflowsRepo}: acceso a nivel usuario` };
+  if (ALLOWED_LEVELS.includes(access.level)) {
+    return { section, name, status: "ok", detail: `${workflowsRepo}: privado, acceso a nivel ${access.level}` };
+  }
   return {
     section,
     name,
     status: "fail",
-    detail: `${workflowsRepo} tiene access_level=${level}; los repos no pueden usar sus workflows`,
+    detail: `${workflowsRepo} tiene access_level=${access.level}; los repos no pueden usar sus workflows`,
     fix: `gh api -X PUT repos/${workflowsRepo}/actions/permissions/access -f access_level=user`,
   };
 }

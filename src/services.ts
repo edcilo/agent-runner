@@ -640,12 +640,18 @@ export async function doctorCommand({ repo, sandboxTest }: { repo: string; sandb
       const { data } = await octokit.rest.actions.listRepoSecrets(ref);
       return data.secrets.map((secret) => secret.name);
     },
-    async accessLevel(workflowsRepo) {
+    async workflowsAccess(workflowsRepo) {
       const [owner, name] = workflowsRepo.split("/") as [string, string];
-      return octokit
+      const visibility = await octokit.rest.repos
+        .get({ owner, repo: name })
+        .then(({ data }) => data.visibility ?? (data.private ? "private" : "public"))
+        .catch(() => undefined);
+      if (visibility === undefined || visibility === "public") return { visibility };
+      const level = await octokit
         .request("GET /repos/{owner}/{repo}/actions/permissions/access", { owner, repo: name })
         .then(({ data }) => (data as { access_level?: string }).access_level)
         .catch(() => undefined);
+      return { visibility, level };
     },
     async packageWorkflows(workflowsRepo, workflowsRef) {
       const [owner, name] = workflowsRepo.split("/") as [string, string];

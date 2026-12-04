@@ -32,7 +32,7 @@ function fakeDeps(overrides: Partial<DoctorDeps> = {}) {
       template: undefined,
     }),
     secretNames: async () => ["AGENT_GH_TOKEN", "AGENT_SANDBOX_GH_TOKEN"],
-    accessLevel: async () => "user",
+    workflowsAccess: async () => ({ visibility: "public" }),
     packageWorkflows: async () => ({ "run.yml": 'AGENT_RUNNER_REQUIRES: "0.2.0"' }),
     runnerLocal: async () => ({
       repo: REPO,
@@ -149,7 +149,7 @@ describe("runDoctor", () => {
         template: undefined,
         workflowsRepo: "acme/agent-runner",
       }),
-      accessLevel: async (workflowsRepo) => (read.push(`access ${workflowsRepo}`), "user"),
+      workflowsAccess: async (workflowsRepo) => (read.push(`access ${workflowsRepo}`), { visibility: "public" }),
       packageWorkflows: async (workflowsRepo, ref) => (read.push(`workflows ${workflowsRepo}@${ref}`), {}),
     });
 
@@ -160,7 +160,7 @@ describe("runDoctor", () => {
 
   it("sin config usa el repo de workflows por defecto", async () => {
     const read: string[] = [];
-    const { deps } = fakeDeps({ accessLevel: async (workflowsRepo) => (read.push(workflowsRepo), "user") });
+    const { deps } = fakeDeps({ workflowsAccess: async (workflowsRepo) => (read.push(workflowsRepo), { visibility: "public" }) });
     await runDoctor(deps, { ...options, sandboxTest: false });
     expect(read).toEqual([DEFAULT_WORKFLOWS_REPO]);
   });

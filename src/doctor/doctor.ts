@@ -13,6 +13,7 @@ import {
   templateCheck,
   tokenTestCheck,
   type Check,
+  type WorkflowsAccess,
   type FileChecksInput,
   type MacConfigInput,
   type RemoteRunner,
@@ -38,8 +39,8 @@ export interface DoctorDeps {
   /** `workflowsRepo`: `workflows.repo` del config, si se pudo leer. */
   files(): Promise<{ input: FileChecksInput; template: string | undefined; workflowsRepo?: string }>;
   secretNames(): Promise<string[]>;
-  /** `access_level` del repo de los workflows reutilizables; undefined si no se pudo leer. */
-  accessLevel(workflowsRepo: string): Promise<string | undefined>;
+  /** Visibilidad del repo de los workflows reutilizables y, si es privado, su `access_level`. */
+  workflowsAccess(workflowsRepo: string): Promise<WorkflowsAccess>;
   /** Workflows reutilizables del repo de workflows en el tag `ref`, por ruta. */
   packageWorkflows(workflowsRepo: string, ref: string): Promise<Record<string, string>>;
   runnerLocal(): Promise<RunnerLocalInput>;
@@ -83,7 +84,7 @@ export async function runDoctor(deps: DoctorDeps, options: DoctorOptions): Promi
   const files = await section("Archivos", deps.files, ({ input }) => fileChecks(input));
   await section("Secrets", deps.secretNames, (names) => secretChecks(deps.repo, names));
   const workflowsRepo = files?.workflowsRepo ?? DEFAULT_WORKFLOWS_REPO;
-  await section("Paquete", () => deps.accessLevel(workflowsRepo), (level) => [accessCheck(level, deps.repo, workflowsRepo)]);
+  await section("Paquete", () => deps.workflowsAccess(workflowsRepo), (access) => [accessCheck(access, deps.repo, workflowsRepo)]);
   await section(
     "Paquete",
     () => deps.packageWorkflows(workflowsRepo, WORKFLOWS_REF),
