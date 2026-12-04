@@ -25,6 +25,7 @@ import {
   type TemplateImage,
   type TokenTest,
 } from "./checks.js";
+import { doctorMessages as msg } from "./messages.js";
 
 /** `doctor owner/repo`: lee cada parte de la configuración y dice qué falta y cómo arreglarlo. No cambia nada, salvo lanzar el diagnóstico. */
 
@@ -84,33 +85,34 @@ export async function runDoctor(deps: DoctorDeps, options: DoctorOptions): Promi
       checks.push(...toChecks(value));
       return value;
     } catch (error) {
-      checks.push({ section: name, name: "Lectura", status: "fail", detail: (error as Error).message });
+      checks.push({ section: name, name: msg().readError, status: "fail", detail: (error as Error).message });
       return undefined;
     }
   };
 
-  await section("GitHub", deps.tokenScopes, (scopes) => [tokenScopesCheck(scopes)]);
-  const github = await section("GitHub", deps.github, githubChecks);
+  const m = msg();
+  await section(m.sections.github, deps.tokenScopes, (scopes) => [tokenScopesCheck(scopes)]);
+  const github = await section(m.sections.github, deps.github, githubChecks);
   if (github?.outcome === "refused") return checks;
-  const files = await section("Archivos", deps.files, ({ input }) => fileChecks(input));
-  await section("Secrets", deps.secretNames, (names) => secretChecks(deps.repo, names));
-  await section("Secrets", deps.tokenIssue, (issue) => [tokenIssueCheck(issue)]);
+  const files = await section(m.sections.files, deps.files, ({ input }) => fileChecks(input));
+  await section(m.sections.secrets, deps.secretNames, (names) => secretChecks(deps.repo, names));
+  await section(m.sections.secrets, deps.tokenIssue, (issue) => [tokenIssueCheck(issue)]);
   const workflowsRepo = files?.workflowsRepo ?? DEFAULT_WORKFLOWS_REPO;
-  await section("Paquete", () => deps.workflowsAccess(workflowsRepo), (access) => [accessCheck(access, deps.repo, workflowsRepo)]);
-  await section("Paquete", deps.actionsPolicy, (policy) => [
+  await section(m.sections.package, () => deps.workflowsAccess(workflowsRepo), (access) => [accessCheck(access, deps.repo, workflowsRepo)]);
+  await section(m.sections.package, deps.actionsPolicy, (policy) => [
     actionsPolicyCheck(policy, deps.repo, workflowsRepo, WORKFLOWS_REF),
   ]);
   await section(
-    "Paquete",
+    m.sections.package,
     () => deps.packageWorkflows(workflowsRepo, WORKFLOWS_REF),
     (workflows) => [cliVersionCheck(deps.version, workflows, WORKFLOWS_REF)],
   );
-  await section("Runner (Mac)", deps.runnerLocal, runnerLocalChecks);
-  await section("Runner (Mac)", deps.macConfig, macConfigChecks);
-  await section("Runner (GitHub)", deps.runners, (runners) => [runnerRemoteCheck(runners)]);
-  await section("Sandbox", deps.sbxDiagnose, (output) => [sbxCheck(output)]);
+  await section(m.sections.runnerMac, deps.runnerLocal, runnerLocalChecks);
+  await section(m.sections.runnerMac, deps.macConfig, macConfigChecks);
+  await section(m.sections.runnerGithub, deps.runners, (runners) => [runnerRemoteCheck(runners)]);
+  await section(m.sections.sandbox, deps.sbxDiagnose, (output) => [sbxCheck(output)]);
   if (files?.template !== undefined) {
-    await section("Sandbox", deps.templates, (images) => [templateCheck(files.template, images)!]);
+    await section(m.sections.sandbox, deps.templates, (images) => [templateCheck(files.template, images)!]);
   }
 
   checks.push(tokenTestCheck(await tokenTest(deps, options, checks, files?.input)));
@@ -125,11 +127,11 @@ async function tokenTest(
 ): Promise<TokenTest> {
   if (!sandboxTest) return { kind: "skipped", reason: "--skip-sandbox" };
   if (checks.some((check) => check.status === "fail")) {
-    return { kind: "skipped", reason: "primero corrige los problemas de arriba" };
+    return { kind: "skipped", reason: msg().tokenTest.fixFirst };
   }
   // El caller viejo no acepta el input de la prueba: GitHub rechazaría el dispatch.
   if (files?.planned.find((file) => file.path === DIAGNOSE)?.action !== "keep") {
-    return { kind: "skipped", reason: `${DIAGNOSE} no está al día` };
+    return { kind: "skipped", reason: msg().tokenTest.outdated(DIAGNOSE) };
   }
 
   const run = await deps.dispatchDiagnose();
@@ -137,7 +139,7 @@ async function tokenTest(
   for (;;) {
     const state = await deps.runStatus(run.id);
     if (state.status === "completed") {
-      return { kind: "run", conclusion: state.conclusion ?? "desconocido", url: run.url, failedSteps: state.failedSteps };
+      return { kind: "run", conclusion: state.conclusion ?? msg().tokenTest.unknown, url: run.url, failedSteps: state.failedSteps };
     }
     if (deps.now() >= deadline) return { kind: "timeout", url: run.url };
     await deps.sleep(pollMs);

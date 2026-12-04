@@ -11,6 +11,7 @@ import {
   type Check,
   type MacConfigInput,
 } from "./checks.js";
+import { doctorMessages as msg } from "./messages.js";
 
 /** `agent-runner doctor` sin repo: lo que la Mac necesita antes de activar cualquier repo. */
 export interface MacDoctorDeps {
@@ -36,25 +37,26 @@ export async function runMacDoctor(deps: MacDoctorDeps): Promise<Check[]> {
     try {
       checks.push(...toChecks(await read()));
     } catch (error) {
-      checks.push({ section: name, name: "Lectura", status: "fail", detail: (error as Error).message });
+      checks.push({ section: name, name: msg().readError, status: "fail", detail: (error as Error).message });
     }
   };
 
+  const m = msg();
   checks.push(systemCheck(deps.platform), nodeCheck(deps.nodeVersion), {
-    section: "Mac",
+    section: m.sections.mac,
     name: "agent-runner",
     status: "ok",
     detail: deps.version,
   });
-  await section("GitHub", deps.githubAccount, (account) =>
+  await section(m.sections.github, deps.githubAccount, (account) =>
     account ? [ghAccountCheck(account.login), tokenScopesCheck(account.scopes)] : [ghAccountCheck(undefined)],
   );
-  await section("Sandbox", deps.docker, (result) => [dockerCheck(result)]);
-  await section("Sandbox", deps.sbxDiagnose, (output) => [sbxCheck(output)]);
-  await section("Sandbox", deps.sbxSecrets, (output) => [claudeCheck(output)]);
-  await section("Configuración", deps.macConfig, (input) =>
-    macConfigChecks(input).map((check) => ({ ...check, section: "Configuración" })),
+  await section(m.sections.sandbox, deps.docker, (result) => [dockerCheck(result)]);
+  await section(m.sections.sandbox, deps.sbxDiagnose, (output) => [sbxCheck(output)]);
+  await section(m.sections.sandbox, deps.sbxSecrets, (output) => [claudeCheck(output)]);
+  await section(m.sections.config, deps.macConfig, (input) =>
+    macConfigChecks(input).map((check) => ({ ...check, section: m.sections.config })),
   );
-  await section("Repos", deps.repos, (repos) => [reposCheck(repos)]);
+  await section(m.sections.repos, deps.repos, (repos) => [reposCheck(repos)]);
   return checks;
 }

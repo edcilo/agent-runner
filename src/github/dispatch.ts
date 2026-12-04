@@ -1,4 +1,5 @@
 import type { Octokit } from "octokit";
+import { doctorMessages } from "../doctor/messages.js";
 
 /**
  * Versión de la API REST para `dispatches`: desde 2026-03-10 el endpoint responde 200 con el run y ya no
@@ -24,7 +25,7 @@ export async function dispatchWorkflow(
   });
   const run = data as unknown as { workflow_run_id?: number; html_url?: string } | undefined;
   if (typeof run?.workflow_run_id !== "number" || !run.html_url) {
-    throw new Error(`GitHub no devolvió el run de ${workflow}; búscalo en la pestaña Actions de ${repo.owner}/${repo.repo}`);
+    throw new Error(doctorMessages().tokenTest.noRun(workflow, `${repo.owner}/${repo.repo}`));
   }
   return { id: run.workflow_run_id, url: run.html_url };
 }

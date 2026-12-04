@@ -4,6 +4,7 @@ import type { InitGithubResult } from "../init/github.js";
 import type { PlannedFile } from "../init/files.js";
 import { hasInvalidTokens } from "../github/token-expiry.js";
 import { INIT_SCOPES, READ_SCOPES, missingScopes, refreshCommand } from "../github/scopes.js";
+import { doctorMessages as msg } from "./messages.js";
 import { compareVersions, DEFAULT_WORKFLOWS_REPO, installCommand, WORKFLOWS_REF } from "../version.js";
 
 /**
@@ -22,32 +23,25 @@ export interface Check {
   fix?: string;
 }
 
-const initFix = (repo: string) => `agent-runner init ${repo}`;
+const initFix = (repo: string) => msg().initFix(repo);
 
 // --- GitHub (reutiliza la simulación de init) ---
 
-const STEP_NAMES = { labels: "Etiquetas", project: "Project", link: "Vínculo", columns: "Columnas", settings: "Ajustes" };
-
 export function githubChecks(result: InitGithubResult): Check[] {
-  const section = "GitHub";
+  const m = msg();
+  const section = m.sections.github;
   if (result.outcome === "refused") {
     return [
-      {
-        section,
-        name: "Repo privado",
-        status: "fail",
-        detail: "el repo es público; el agente solo trabaja en repos privados",
-        fix: "Hazlo privado (Settings → General → Danger Zone)",
-      },
+      { section, name: m.github.privateRepo, status: "fail", detail: m.github.isPublic, fix: m.github.makePrivate },
     ];
   }
   return [
-    { section, name: "Repo privado", status: "ok", detail: "privado" },
+    { section, name: m.github.privateRepo, status: "ok", detail: m.github.private },
     ...result.steps.map((step): Check => ({
       section,
-      name: STEP_NAMES[step.kind],
+      name: m.steps[step.kind],
       status: step.action === "none" ? "ok" : "fail",
-      detail: step.action === "none" ? step.detail : `falta: ${step.detail}`,
+      detail: step.action === "none" ? step.detail : m.github.missing(step.detail),
       ...(step.action === "none" ? {} : { fix: initFix(result.repo) }),
     })),
   ];
@@ -56,23 +50,17 @@ export function githubChecks(result: InitGithubResult): Check[] {
 // --- Token de gh y la Mac ---
 
 /** Scopes del token de gh: los de lectura son obligatorios; los de escritura, los usa init. */
-export function tokenScopesCheck(scopes: readonly string[] | undefined, section = "GitHub"): Check {
-  const name = "Token de gh";
-  if (scopes === undefined) {
-    return {
-      section,
-      name,
-      status: "warn",
-      detail: "el token no informa scopes (fine-grained o de app): no se pueden revisar",
-    };
-  }
+export function tokenScopesCheck(scopes: readonly string[] | undefined, section = msg().sections.github): Check {
+  const m = msg();
+  const name = m.token.name;
+  if (scopes === undefined) return { section, name, status: "warn", detail: m.token.noScopes };
   const missingRead = missingScopes(scopes, READ_SCOPES);
   if (missingRead.length > 0) {
     return {
       section,
       name,
       status: "fail",
-      detail: `faltan ${missingRead.join(", ")} (tiene: ${scopes.join(", ") || "ninguno"})`,
+      detail: m.token.missing(missingRead.join(", "), scopes.join(", ")),
       fix: refreshCommand(missingRead),
     };
   }
@@ -82,56 +70,53 @@ export function tokenScopesCheck(scopes: readonly string[] | undefined, section 
       section,
       name,
       status: "warn",
-      detail: `init necesitará ${missingInit.join(", ")}`,
+      detail: m.token.initNeeds(missingInit.join(", ")),
       fix: refreshCommand(missingInit),
     };
   }
-  return { section, name, status: "ok", detail: `scopes: ${scopes.join(", ")}` };
+  return { section, name, status: "ok", detail: m.token.scopes(scopes.join(", ")) };
 }
 
 export function systemCheck(platform: string): Check {
+  const m = msg();
+  const base = { section: m.sections.mac, name: m.mac.system };
   return platform === "darwin"
-    ? { section: "Mac", name: "Sistema", status: "ok", detail: "macOS" }
-    : { section: "Mac", name: "Sistema", status: "fail", detail: `${platform}: agent-runner solo funciona en macOS` };
+    ? { ...base, status: "ok", detail: "macOS" }
+    : { ...base, status: "fail", detail: m.mac.onlyMac(platform) };
 }
 
 export const MIN_NODE_MAJOR = 24;
 
 export function nodeCheck(version: string): Check {
+  const m = msg();
+  const base = { section: m.sections.mac, name: "Node.js" };
   const major = Number(version.split(".")[0]);
   return major >= MIN_NODE_MAJOR
-    ? { section: "Mac", name: "Node.js", status: "ok", detail: version }
-    : {
-        section: "Mac",
-        name: "Node.js",
-        status: "fail",
-        detail: `${version}; hace falta ${MIN_NODE_MAJOR} o superior`,
-        fix: `nvm install ${MIN_NODE_MAJOR} y reinstala agent-runner`,
-      };
+    ? { ...base, status: "ok", detail: version }
+    : { ...base, status: "fail", detail: m.mac.nodeTooOld(version, MIN_NODE_MAJOR), fix: m.mac.nodeFix(MIN_NODE_MAJOR) };
 }
 
 export function ghAccountCheck(login: string | undefined): Check {
+  const m = msg();
+  const base = { section: m.sections.github, name: m.token.session };
   return login
-    ? { section: "GitHub", name: "Sesión de gh", status: "ok", detail: `sesión de ${login}` }
-    : { section: "GitHub", name: "Sesión de gh", status: "fail", detail: "sin sesión de gh ni GH_TOKEN", fix: "gh auth login" };
+    ? { ...base, status: "ok", detail: m.token.sessionOf(login) }
+    : { ...base, status: "fail", detail: m.token.noSession, fix: "gh auth login" };
 }
 
 /** `docker info`; undefined si el comando no existe. */
 export function dockerCheck(
   result: { exitCode: number | null; stdout: string; stderr: string; timedOut?: boolean } | undefined,
 ): Check {
-  const base = { section: "Sandbox", name: "Docker" };
-  if (result === undefined) {
-    return { ...base, status: "fail", detail: "docker no está instalado o no está en el PATH", fix: "Instala Docker Desktop" };
-  }
+  const m = msg();
+  const base = { section: m.sections.sandbox, name: "Docker" };
+  if (result === undefined) return { ...base, status: "fail", detail: m.mac.dockerMissing, fix: m.mac.installDocker };
   if (result.exitCode !== 0) {
     return {
       ...base,
       status: "fail",
-      detail: result.timedOut
-        ? "docker info no respondió a tiempo (Docker Desktop cerrado o arrancando)"
-        : result.stderr.trim().split("\n")[0] || "Docker no responde",
-      fix: "Abre Docker Desktop (el runner y sbx lo necesitan)",
+      detail: result.timedOut ? m.mac.dockerTimeout : result.stderr.trim().split("\n")[0] || m.mac.dockerDown,
+      fix: m.mac.openDocker,
     };
   }
   return { ...base, status: "ok", detail: `Docker ${result.stdout.trim()}` };
@@ -139,23 +124,18 @@ export function dockerCheck(
 
 /** `sbx secret ls`: la credencial de Claude es el secret global `anthropic`. */
 export function claudeCheck(secrets: string): Check {
-  const base = { section: "Sandbox", name: "Credencial de Claude" };
+  const m = msg();
+  const base = { section: m.sections.sandbox, name: m.mac.claude };
   return /\banthropic\b/.test(secrets)
-    ? { ...base, status: "ok", detail: "secret global anthropic en sbx" }
-    : {
-        ...base,
-        status: "fail",
-        detail: "sbx no tiene el secret anthropic",
-        fix: "mkdir -p /tmp/claude-login && sbx run claude /tmp/claude-login, y dentro /login",
-      };
+    ? { ...base, status: "ok", detail: m.mac.claudeOk }
+    : { ...base, status: "fail", detail: m.mac.claudeMissing, fix: m.mac.claudeFix };
 }
 
 /** Repos con runner en `~/.agent-runner`. */
 export function reposCheck(repos: readonly string[]): Check {
-  const base = { section: "Repos", name: "Repos activos" };
-  return repos.length > 0
-    ? { ...base, status: "ok", detail: `${repos.join(", ")} (revisa cada uno con agent-runner doctor owner/name)` }
-    : { ...base, status: "ok", detail: "ninguno todavía (activa uno con agent-runner init owner/name)" };
+  const m = msg();
+  const base = { section: m.sections.repos, name: m.mac.repos };
+  return { ...base, status: "ok", detail: repos.length > 0 ? m.mac.reposList(repos.join(", ")) : m.mac.noRepos };
 }
 
 // --- Archivos del flujo en la rama por defecto ---
@@ -174,41 +154,42 @@ export interface FileChecksInput {
 }
 
 export function fileChecks({ repo, defaultBranch, config, planned, initPr }: FileChecksInput): Check[] {
-  const section = "Archivos";
-  const where = defaultBranch ? `en ${defaultBranch}` : "(repo vacío)";
-  const pending = initPr ? `Revisa y mergea el PR de init: ${initPr}` : initFix(repo);
+  const m = msg();
+  const section = m.sections.files;
+  const where = defaultBranch ? m.files.onBranch(defaultBranch) : m.files.emptyRepo;
+  const pending = initPr ? m.files.reviewInitPr(initPr) : initFix(repo);
   if (!config.found) {
-    return [{ section, name: "Config", status: "fail", detail: `no hay .github/agent-runner.yml ${where}`, fix: pending }];
+    return [{ section, name: "Config", status: "fail", detail: m.files.noConfig(where), fix: pending }];
   }
   if ("error" in config) {
-    return [{ section, name: "Config", status: "fail", detail: config.error, fix: "Corrige .github/agent-runner.yml" }];
+    return [{ section, name: "Config", status: "fail", detail: config.error, fix: m.files.fixConfig }];
   }
 
   const checks: Check[] = [
-    { section, name: "Config", status: "ok", detail: `.github/agent-runner.yml ${where}` },
+    { section, name: "Config", status: "ok", detail: m.files.configAt(where) },
     config.baseExists
-      ? { section, name: "Rama destino", status: "ok", detail: config.base }
+      ? { section, name: m.files.base, status: "ok", detail: config.base }
       : {
           section,
-          name: "Rama destino",
+          name: m.files.base,
           status: "fail",
-          detail: `${config.base} no existe; las tareas quedarían en Blocked`,
-          fix: `Crea la rama ${config.base} o cambia pullRequest.base`,
+          detail: m.files.baseMissing(config.base),
+          fix: m.files.baseFix(config.base),
         },
   ];
 
   const missing = planned.filter((file) => file.action === "create").map((file) => file.path);
   const outdated = planned.filter((file) => file.action === "update").map((file) => file.path);
   const problems = [
-    missing.length > 0 ? `faltan: ${missing.join(", ")}` : "",
-    outdated.length > 0 ? `desactualizados: ${outdated.join(", ")}` : "",
+    missing.length > 0 ? m.files.missing(missing.join(", ")) : "",
+    outdated.length > 0 ? m.files.outdated(outdated.join(", ")) : "",
   ].filter(Boolean);
   checks.push(
     problems.length === 0
-      ? { section, name: "Archivos del flujo", status: "ok", detail: `${planned.length} al día` }
+      ? { section, name: m.files.flow, status: "ok", detail: m.files.upToDate(planned.length) }
       : {
           section,
-          name: "Archivos del flujo",
+          name: m.files.flow,
           status: missing.length > 0 ? "fail" : "warn",
           detail: problems.join("; "),
           fix: pending,
@@ -222,14 +203,16 @@ export function fileChecks({ repo, defaultBranch, config, planned, initPr }: Fil
 const SECRETS = ["AGENT_GH_TOKEN", "AGENT_SANDBOX_GH_TOKEN"];
 
 export function secretChecks(repo: string, existing: readonly string[]): Check[] {
+  const m = msg();
+  const section = m.sections.secrets;
   return SECRETS.map((name) =>
     existing.includes(name)
-      ? { section: "Secrets", name, status: "ok", detail: "configurado" }
+      ? { section, name, status: "ok", detail: m.secrets.set }
       : {
-          section: "Secrets",
+          section,
           name,
           status: "fail",
-          detail: "falta (init explica qué token crear)",
+          detail: m.secrets.missing,
           fix: `gh secret set ${name} --repo ${repo}`,
         },
   );
@@ -240,14 +223,15 @@ export function secretChecks(repo: string, existing: readonly string[]): Check[]
  * (solo el runner los recibe), así que el issue es la señal de que un token falla o está por vencer.
  */
 export function tokenIssueCheck(issue: { number: number; url: string; body: string } | undefined): Check {
-  const base = { section: "Secrets", name: "Issue de tokens" };
-  if (!issue) return { ...base, status: "ok", detail: "el mantenimiento no reporta tokens inválidos ni por vencer" };
+  const m = msg();
+  const base = { section: m.sections.secrets, name: m.secrets.issue };
+  if (!issue) return { ...base, status: "ok", detail: m.secrets.noIssue };
   const invalid = hasInvalidTokens(issue.body);
   return {
     ...base,
     status: invalid ? "fail" : "warn",
-    detail: invalid ? `#${issue.number}: GitHub rechaza un token del agente` : `#${issue.number}: hay tokens por vencer`,
-    fix: `Sigue los pasos de ${issue.url}`,
+    detail: invalid ? m.secrets.invalid(issue.number) : m.secrets.expiring(issue.number),
+    fix: m.secrets.followIssue(issue.url),
   };
 }
 
@@ -262,13 +246,12 @@ export interface WorkflowsAccess {
 const ALLOWED_LEVELS = ["user", "organization", "enterprise"];
 
 export function accessCheck(access: WorkflowsAccess, repo: string, workflowsRepo = DEFAULT_WORKFLOWS_REPO): Check {
-  const name = "Acceso a los workflows";
-  const section = "Paquete";
-  if (access.visibility === undefined) {
-    return { section, name, status: "warn", detail: `no se pudo leer ${workflowsRepo}` };
-  }
+  const m = msg();
+  const name = m.access.name;
+  const section = m.sections.package;
+  if (access.visibility === undefined) return { section, name, status: "warn", detail: m.access.unreadable(workflowsRepo) };
   // Los workflows de un repo público se pueden llamar desde cualquier repo.
-  if (access.visibility === "public") return { section, name, status: "ok", detail: `${workflowsRepo}: público` };
+  if (access.visibility === "public") return { section, name, status: "ok", detail: m.access.public(workflowsRepo) };
   // Los de un repo privado, solo desde repos del mismo dueño y con el acceso abierto.
   const workflowsOwner = workflowsRepo.split("/")[0]!;
   const owner = repo.split("/")[0]!;
@@ -277,26 +260,19 @@ export function accessCheck(access: WorkflowsAccess, repo: string, workflowsRepo
       section,
       name,
       status: "fail",
-      detail: `${repo} es de ${owner}: los workflows de ${workflowsRepo} (privado) solo se pueden usar desde repos de ${workflowsOwner}`,
-      fix: `Usa los workflows públicos (quita workflows.repo) o un fork en ${owner} con init --workflows ${owner}/<repo>`,
+      detail: m.access.otherOwner(repo, owner, workflowsRepo, workflowsOwner),
+      fix: m.access.otherOwnerFix(owner),
     };
   }
-  if (access.level === undefined) {
-    return {
-      section,
-      name,
-      status: "warn",
-      detail: `no se pudo leer el acceso de ${workflowsRepo} (hace falta admin en ese repo)`,
-    };
-  }
+  if (access.level === undefined) return { section, name, status: "warn", detail: m.access.levelUnreadable(workflowsRepo) };
   if (ALLOWED_LEVELS.includes(access.level)) {
-    return { section, name, status: "ok", detail: `${workflowsRepo}: privado, acceso a nivel ${access.level}` };
+    return { section, name, status: "ok", detail: m.access.privateLevel(workflowsRepo, access.level) };
   }
   return {
     section,
     name,
     status: "fail",
-    detail: `${workflowsRepo} tiene access_level=${access.level}; los repos no pueden usar sus workflows`,
+    detail: m.access.blocked(workflowsRepo, access.level),
     fix: `gh api -X PUT repos/${workflowsRepo}/actions/permissions/access -f access_level=user`,
   };
 }
@@ -334,15 +310,16 @@ export function actionsPolicyCheck(
   workflowsRepo = DEFAULT_WORKFLOWS_REPO,
   ref = WORKFLOWS_REF,
 ): Check {
-  const name = "Política de Actions";
-  const section = "Paquete";
+  const m = msg();
+  const name = m.policy.name;
+  const section = m.sections.package;
   const settings = `https://github.com/${repo}/settings/actions`;
   const pattern = `${workflowsRepo}/.github/workflows/*@*`;
   if (policy === undefined) {
-    return { section, name, status: "warn", detail: `no se pudo leer la política de Actions de ${repo} (hace falta admin)` };
+    return { section, name, status: "warn", detail: m.policy.unreadable(repo) };
   }
   if (!policy.enabled) {
-    return { section, name, status: "fail", detail: `Actions está desactivado en ${repo}`, fix: `Actívalo en ${settings}` };
+    return { section, name, status: "fail", detail: m.policy.disabled(repo), fix: m.policy.enable(settings) };
   }
   const sameOwner = repo.split("/")[0]!.toLowerCase() === workflowsRepo.split("/")[0]!.toLowerCase();
   const reference = `${workflowsRepo}/.github/workflows/run.yml@${ref}`;
@@ -358,9 +335,9 @@ export function actionsPolicyCheck(
       status: "fail",
       detail:
         policy.allowedActions === "local_only"
-          ? `${repo} solo permite acciones y workflows de su cuenta; los de ${workflowsRepo} no se ejecutarán`
-          : `ningún patrón permitido en ${repo} cubre los workflows de ${workflowsRepo}`,
-      fix: `En ${settings} (o en la política de la organización) permite el patrón ${pattern}`,
+          ? m.policy.localOnly(repo, workflowsRepo)
+          : m.policy.noPattern(repo, workflowsRepo),
+      fix: m.policy.allowPattern(settings, pattern),
     };
   }
   if (policy.shaPinningRequired) {
@@ -368,28 +345,32 @@ export function actionsPolicyCheck(
       section,
       name,
       status: "warn",
-      detail: `${repo} exige fijar las acciones por SHA, y los callers usan ${workflowsRepo}@${ref}; si GitHub lo aplica a los workflows reutilizables, no se ejecutarán`,
+      detail: m.policy.shaPinning(repo, `${workflowsRepo}@${ref}`),
     };
   }
   return {
     section,
     name,
     status: "ok",
-    detail: policy.allowedActions === "all" || policy.allowedActions === undefined ? "permite todas las acciones" : `permite los workflows de ${workflowsRepo}`,
+    detail:
+      policy.allowedActions === "all" || policy.allowedActions === undefined
+        ? m.policy.allowsAll
+        : m.policy.allowsWorkflows(workflowsRepo),
   };
 }
 
 export function cliVersionCheck(installed: string, workflows: Record<string, string>, ref = WORKFLOWS_REF): Check {
+  const m = msg();
   const required = requiredCliVersion(workflows);
-  const base = { section: "Paquete", name: "Versión del CLI" };
-  if (required === undefined) return { ...base, status: "warn", detail: `${installed}; los workflows no piden versión` };
+  const base = { section: m.sections.package, name: m.cli.name };
+  if (required === undefined) return { ...base, status: "warn", detail: m.cli.noRequirement(installed) };
   if (compareVersions(installed, required) >= 0) {
-    return { ...base, status: "ok", detail: `${installed} (los workflows @${ref} piden ${required})` };
+    return { ...base, status: "ok", detail: m.cli.ok(installed, ref, required) };
   }
   return {
     ...base,
     status: "fail",
-    detail: `la Mac tiene ${installed} y los workflows @${ref} piden ${required}`,
+    detail: m.cli.tooOld(installed, ref, required),
     fix: installCommand(required),
   };
 }
@@ -414,17 +395,18 @@ export interface RunnerLocalInput {
 }
 
 export function runnerLocalChecks(input: RunnerLocalInput): Check[] {
-  const section = "Runner (Mac)";
+  const m = msg();
+  const section = m.sections.runnerMac;
   const { repo, dir } = input;
   if (input.runnerFile === undefined) {
     const script = `~/.agent-runner/${repo}/${input.legacy ? "migrate-runner.sh" : "install-runner.sh"}`;
     return [
       {
         section,
-        name: "Instalación",
+        name: m.runner.install,
         status: "fail",
-        detail: input.legacy ? `el runner sigue en ~/actions-runner (ruta anterior)` : `no hay runner en ${dir}`,
-        fix: `${initFix(repo)} y ejecuta: sh ${script}`,
+        detail: input.legacy ? m.runner.legacy : m.runner.none(dir),
+        fix: m.runner.runScript(initFix(repo), script),
       },
     ];
   }
@@ -439,51 +421,51 @@ export function runnerLocalChecks(input: RunnerLocalInput): Check[] {
     return [
       {
         section,
-        name: "Instalación",
+        name: m.runner.install,
         status: "fail",
-        detail: `${dir} está registrado en ${url?.replace("https://github.com/", "") ?? "un repo desconocido"}`,
-        fix: `Quita ese runner (./config.sh remove) y vuelve a ejecutar ${initFix(repo)}`,
+        detail: m.runner.otherRepo(dir, url?.replace("https://github.com/", "") ?? m.runner.unknownRepo),
+        fix: m.runner.removeOther(initFix(repo)),
       },
     ];
   }
 
-  const checks: Check[] = [{ section, name: "Instalación", status: "ok", detail: dir }];
+  const checks: Check[] = [{ section, name: m.runner.install, status: "ok", detail: dir }];
   if (input.servicePath === undefined || input.plist === undefined) {
     checks.push({
       section,
-      name: "Servicio",
+      name: m.runner.service,
       status: "fail",
-      detail: "el servicio de launchd no está instalado",
+      detail: m.runner.noService,
       fix: `cd ${dir} && GITHUB_ACTIONS_RUNNER_SERVICE_TEMPLATE="$PWD/.agent-runner.plist.template" ./svc.sh install && ./svc.sh start`,
     });
     return checks;
   }
   checks.push(
     input.loaded
-      ? { section, name: "Servicio", status: "ok", detail: "cargado en launchd" }
-      : { section, name: "Servicio", status: "fail", detail: "no está cargado en launchd", fix: `cd ${dir} && ./svc.sh start` },
+      ? { section, name: m.runner.service, status: "ok", detail: m.runner.loaded }
+      : { section, name: m.runner.service, status: "fail", detail: m.runner.notLoaded, fix: `cd ${dir} && ./svc.sh start` },
   );
   const session = /<key>SessionCreate<\/key>\s*<(true|false)\s*\/>/.exec(input.plist)?.[1];
   checks.push(
     session === "false"
-      ? { section, name: "SessionCreate", status: "ok", detail: "false (acceso al llavero para sbx)" }
+      ? { section, name: "SessionCreate", status: "ok", detail: m.runner.sessionOk }
       : {
           section,
           name: "SessionCreate",
           status: "fail",
-          detail: `${session ?? "sin definir"}: sin acceso al llavero, sbx no encuentra la credencial de Claude`,
+          detail: m.runner.sessionBad(session),
           fix: `plutil -replace SessionCreate -bool false ${input.servicePath} && cd ${dir} && ./svc.sh stop && ./svc.sh start`,
         },
   );
   checks.push(
     input.missingBins.length === 0
-      ? { section, name: "PATH del runner", status: "ok", detail: "encuentra las herramientas del flujo" }
+      ? { section, name: m.runner.path, status: "ok", detail: m.runner.pathOk }
       : {
           section,
-          name: "PATH del runner",
+          name: m.runner.path,
           status: "fail",
-          detail: `no encuentra: ${input.missingBins.join(", ")}`,
-          fix: `Agrega sus directorios a ${dir}/.path y reinicia el servicio (./svc.sh stop && ./svc.sh start)`,
+          detail: m.runner.pathMissing(input.missingBins.join(", ")),
+          fix: m.runner.pathFix(dir),
         },
   );
   return checks;
@@ -512,17 +494,18 @@ export interface MacConfigInput {
 
 /** El archivo global de la Mac y los ajustes que el `.env` de este runner pisa (ganan sobre config.env). */
 export function macConfigChecks({ path, values, runnerDir, runnerEnv }: MacConfigInput): Check[] {
-  const section = "Runner (Mac)";
+  const m = msg();
+  const section = m.sections.runnerMac;
   const entries = Object.entries(values ?? {});
   const checks: Check[] = [
     {
       section,
-      name: "Configuración global",
+      name: m.runner.globalConfig,
       status: "ok",
       detail:
         values === undefined
-          ? `sin ${path}: valores por defecto`
-          : `${path}: ${entries.length ? entries.map(([key, value]) => `${key}=${value}`).join(", ") : "vacío"}`,
+          ? m.runner.noGlobalConfig(path)
+          : `${path}: ${entries.length ? entries.map(([key, value]) => `${key}=${value}`).join(", ") : m.runner.empty}`,
     },
   ];
   const overridden = (runnerEnv ?? "")
@@ -535,44 +518,42 @@ export function macConfigChecks({ path, values, runnerDir, runnerEnv }: MacConfi
       section,
       name: "Runner .env",
       status: "warn",
-      detail: `${envFile} define ${overridden.join(", ")}: en este runner gana sobre config.env`,
-      fix: `Quítalo de ${envFile}, ponlo en ${path} y reinicia el runner (cd ${runnerDir} && ./svc.sh stop && ./svc.sh start)`,
+      detail: m.runner.envOverrides(envFile, overridden.join(", ")),
+      fix: m.runner.envFix(envFile, path, runnerDir),
     });
   }
   return checks;
 }
 
 export function runnerRemoteCheck(runners: readonly RemoteRunner[]): Check {
-  const base = { section: "Runner (GitHub)", name: RUNNER_NAME };
+  const m = msg();
+  const base = { section: m.sections.runnerGithub, name: RUNNER_NAME };
   const runner = runners.find((r) => r.name === RUNNER_NAME);
-  if (!runner) return { ...base, status: "fail", detail: "no está registrado en el repo", fix: "Ejecuta el script de init" };
+  if (!runner) return { ...base, status: "fail", detail: m.runner.notRegistered, fix: m.runner.runInitScript };
   if (!runner.labels.includes("agent")) {
-    return { ...base, status: "fail", detail: "no tiene la etiqueta agent", fix: "Agrégala en Settings → Actions → Runners" };
+    return { ...base, status: "fail", detail: m.runner.noLabel, fix: m.runner.addLabel };
   }
   if (runner.status !== "online") {
-    return { ...base, status: "fail", detail: runner.status, fix: "Arranca el servicio del runner (./svc.sh start)" };
+    return { ...base, status: "fail", detail: runner.status, fix: m.runner.startService };
   }
-  return { ...base, status: "ok", detail: runner.busy ? "online (ocupado con un job)" : "online" };
+  return { ...base, status: "ok", detail: runner.busy ? m.runner.busy : m.runner.online };
 }
 
 // --- sbx en la Mac ---
 
 /** `sbx diagnose`: cada `✗` es un fallo; sin sesión de Docker (vence), ninguna tarea crea su sandbox. */
 export function sbxCheck(diagnose: string): Check {
-  const base = { section: "Sandbox", name: "sbx" };
+  const m = msg();
+  const base = { section: m.sections.sandbox, name: "sbx" };
   const results = diagnose.split("\n").filter((line) => /^\s*[✓!✗⊘]\s/.test(line));
-  if (results.length === 0) {
-    return { ...base, status: "warn", detail: "sbx diagnose no devolvió resultados", fix: "Ejecuta sbx diagnose" };
-  }
+  if (results.length === 0) return { ...base, status: "warn", detail: m.sbx.noResults, fix: m.sbx.runDiagnose };
   const failed = results.filter((line) => line.trim().startsWith("✗")).map((line) => line.trim().slice(1).trim());
-  if (failed.length === 0) return { ...base, status: "ok", detail: "sbx diagnose sin errores" };
+  if (failed.length === 0) return { ...base, status: "ok", detail: m.sbx.ok };
   return {
     ...base,
     status: "fail",
     detail: failed.join("; "),
-    fix: failed.some((line) => line.startsWith("Authentication"))
-      ? "sbx login (la sesión de Docker vence; ejecútalo desde tu terminal)"
-      : "Revisa sbx diagnose",
+    fix: failed.some((line) => line.startsWith("Authentication")) ? m.sbx.login : m.sbx.reviewDiagnose,
   };
 }
 
@@ -591,22 +572,23 @@ const shortRef = (ref: string) => ref.replace(/^docker\.io\/(library\/)?/, "");
 
 export function templateCheck(template: string | undefined, images: readonly TemplateImage[]): Check | undefined {
   if (template === undefined) return undefined;
-  const base = { section: "Sandbox", name: `Plantilla ${template}` };
+  const m = msg();
+  const base = { section: m.sections.sandbox, name: m.sbx.template(template) };
   const wanted = shortRef(template.includes(":") ? template : `${template}:latest`);
   const image = images.find((candidate) => shortRef(imageRef(candidate)) === wanted);
   if (!image) {
-    return { ...base, status: "fail", detail: "no está cargada en sbx (sbx template ls)", fix: "Constrúyela y cárgala con sbx template load" };
+    return { ...base, status: "fail", detail: m.sbx.templateMissing, fix: m.sbx.templateLoad };
   }
   const official = images.find((candidate) => imageRef(candidate) === BASE_TEMPLATE);
   if (official && Date.parse(official.created_at) > Date.parse(image.created_at)) {
     return {
       ...base,
       status: "warn",
-      detail: `la base claude-code-docker (${official.created_at.slice(0, 10)}) es más nueva que la plantilla (${image.created_at.slice(0, 10)})`,
-      fix: "Reconstruye la plantilla sobre la base actual y vuelve a cargarla",
+      detail: m.sbx.templateStale(official.created_at.slice(0, 10), image.created_at.slice(0, 10)),
+      fix: m.sbx.templateRebuild,
     };
   }
-  return { ...base, status: "ok", detail: `cargada (${image.created_at.slice(0, 10)})` };
+  return { ...base, status: "ok", detail: m.sbx.templateLoaded(image.created_at.slice(0, 10)) };
 }
 
 // --- Prueba del token del agente en un sandbox (en el runner) ---
@@ -617,19 +599,18 @@ export type TokenTest =
   | { kind: "run"; conclusion: string; url: string; failedSteps: string[] };
 
 export function tokenTestCheck(test: TokenTest): Check {
-  const base = { section: "Sandbox", name: "Token del agente" };
-  if (test.kind === "skipped") return { ...base, status: "skip", detail: `no se probó: ${test.reason}` };
+  const m = msg();
+  const base = { section: m.sections.sandbox, name: m.tokenTest.name };
+  if (test.kind === "skipped") return { ...base, status: "skip", detail: m.tokenTest.skipped(test.reason) };
   if (test.kind === "timeout") {
-    return { ...base, status: "warn", detail: "el run no terminó a tiempo (¿runner ocupado?)", fix: `Revisa: ${test.url}` };
+    return { ...base, status: "warn", detail: m.tokenTest.timeout, fix: m.tokenTest.review(test.url) };
   }
-  if (test.conclusion === "success") {
-    return { ...base, status: "ok", detail: `en un sandbox del runner: gh, lectura y push (${test.url})` };
-  }
+  if (test.conclusion === "success") return { ...base, status: "ok", detail: m.tokenTest.ok(test.url) };
   return {
     ...base,
     status: "fail",
-    detail: `${test.conclusion}${test.failedSteps.length > 0 ? ` en: ${test.failedSteps.join(", ")}` : ""}`,
-    fix: `Revisa el log: ${test.url}`,
+    detail: `${test.conclusion}${test.failedSteps.length > 0 ? m.tokenTest.failedIn(test.failedSteps.join(", ")) : ""}`,
+    fix: m.tokenTest.reviewLog(test.url),
   };
 }
 
@@ -650,12 +631,8 @@ export function formatDoctor(repo: string, checks: readonly Check[]): string {
   }
   const failed = checks.filter((check) => check.status === "fail").length;
   const warned = checks.filter((check) => check.status === "warn").length;
-  lines.push(
-    "",
-    failed === 0
-      ? `Todo listo${warned > 0 ? ` (${warned} aviso${warned === 1 ? "" : "s"})` : ""}.`
-      : `${failed} problema${failed === 1 ? "" : "s"}${warned > 0 ? ` y ${warned} aviso${warned === 1 ? "" : "s"}` : ""}.`,
-  );
+  const m = msg();
+  lines.push("", failed === 0 ? m.summary.ready(warned) : m.summary.problems(failed, warned));
   return lines.join("\n");
 }
 

@@ -1,6 +1,7 @@
 import type { Mirror } from "../sandbox/mirror.js";
 import type { GitIdentity } from "../sandbox/prompts.js";
 import type { SbxClient } from "../sandbox/sbx.js";
+import { doctorMessages as msg } from "./messages.js";
 
 /**
  * `sandbox check-token`: prueba el token del agente como lo usa el agente, en un sandbox temporal
@@ -44,25 +45,22 @@ const quote = (value: string) => `'${value.replace(/'/g, `'\\''`)}'`;
 const tail = (text: string) => text.trim().split("\n").slice(-3).join(" | ").slice(0, 300);
 
 export async function checkAgentToken(deps: TokenCheckDeps, options: TokenCheckOptions): Promise<TokenCheckResult> {
+  const m = msg().check;
   const steps: TokenCheckStep[] = [];
   const expiresAt = await deps.expiresAt();
   const daysLeft = expiresAt === undefined ? undefined : Math.floor((expiresAt - deps.now()) / DAY_MS);
   steps.push(
     daysLeft === undefined
-      ? { name: "Vencimiento", ok: true, detail: "sin vencimiento" }
+      ? { name: m.expiry, ok: true, detail: m.noExpiry }
       : daysLeft < 0
-        ? { name: "Vencimiento", ok: false, detail: `venció el ${new Date(expiresAt!).toISOString().slice(0, 10)}` }
-        : { name: "Vencimiento", ok: true, detail: `vence en ${daysLeft} días` },
+        ? { name: m.expiry, ok: false, detail: m.expired(new Date(expiresAt!).toISOString().slice(0, 10)) }
+        : { name: m.expiry, ok: true, detail: m.expiresIn(daysLeft) },
   );
 
   steps.push(
     await deps.identity().then(
-      ({ name, email }) => ({ name: "Identidad de los commits", ok: true, detail: `${name} <${email}>` }),
-      (error: unknown) => ({
-        name: "Identidad de los commits",
-        ok: false,
-        detail: `no se pudo leer la cuenta del token: ${(error as Error).message}`,
-      }),
+      ({ name, email }) => ({ name: m.identity, ok: true, detail: `${name} <${email}>` }),
+      (error: unknown) => ({ name: m.identity, ok: false, detail: m.identityError((error as Error).message) }),
     ),
   );
 
@@ -74,20 +72,16 @@ export async function checkAgentToken(deps: TokenCheckDeps, options: TokenCheckO
     await deps.sbx.setGitHubToken(name, options.token);
     const inRepo = (command: string) => ["sh", "-c", `cd ${quote(mirror.path)} && ${command}`];
     const probes: [string, string[], string][] = [
-      ["gh en el sandbox", ["gh", "auth", "status"], "autenticado por el proxy de sbx"],
-      ["Lectura (git ls-remote)", inRepo("git ls-remote --exit-code origin HEAD"), "lee el repo"],
-      [
-        "Escritura (git push --dry-run)",
-        inRepo(`git push --dry-run origin ${quote(`HEAD:refs/heads/${options.branch}`)}`),
-        "puede hacer push de ramas",
-      ],
+      [m.gh, ["gh", "auth", "status"], m.ghOk],
+      [m.read, inRepo("git ls-remote --exit-code origin HEAD"), m.readOk],
+      [m.write, inRepo(`git push --dry-run origin ${quote(`HEAD:refs/heads/${options.branch}`)}`), m.writeOk],
     ];
     for (const [stepName, args, success] of probes) {
       const result = await deps.sbx.exec(name, args, { timeoutMs: EXEC_TIMEOUT_MS });
       steps.push(
         result.exitCode === 0
           ? { name: stepName, ok: true, detail: success }
-          : { name: stepName, ok: false, detail: `salió con ${result.exitCode}: ${tail(result.stderr || result.stdout)}` },
+          : { name: stepName, ok: false, detail: m.exited(result.exitCode, tail(result.stderr || result.stdout)) },
       );
     }
   } catch (error) {

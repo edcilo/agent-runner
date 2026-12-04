@@ -77,6 +77,7 @@ import { createCommandRunner, runChecked } from "./system/command.js";
 import { doctorExitCode, formatDoctor, type TemplateImage } from "./doctor/checks.js";
 import { runDoctor, type DoctorDeps } from "./doctor/doctor.js";
 import { runMacDoctor } from "./doctor/mac.js";
+import { doctorMessages } from "./doctor/messages.js";
 import { dispatchWorkflow } from "./github/dispatch.js";
 import { INIT_SCOPES, READ_SCOPES, parseScopes, readTokenScopes, requireScopes } from "./github/scopes.js";
 import { checkAgentToken, formatTokenCheck } from "./doctor/token-check.js";
@@ -608,7 +609,7 @@ async function macDoctorCommand() {
       if (!token) return undefined;
       const octokit = new Octokit({ auth: token });
       const { data, headers } = await octokit.request("GET /user").catch((error: { status?: number }) => {
-        if (error.status === 401) throw new Error("el token no es válido: vuelve a iniciar sesión con gh auth login o revisa GH_TOKEN");
+        if (error.status === 401) throw new Error(doctorMessages().token.invalid);
         throw error;
       });
       return { login: data.login, scopes: parseScopes(headers["x-oauth-scopes"] as string | undefined) };
@@ -643,7 +644,7 @@ async function macDoctorCommand() {
       return repos;
     },
   });
-  return { text: formatDoctor("(Mac)", checks), exitCode: doctorExitCode(checks) };
+  return { text: formatDoctor(doctorMessages().summary.mac, checks), exitCode: doctorExitCode(checks) };
 }
 
 /** `doctor owner/name`: solo lectura, salvo el diagnóstico con la prueba del token del agente. */
