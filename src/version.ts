@@ -6,7 +6,7 @@ export const VERSION = (
   JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string }
 ).version;
 
-/** Repo del paquete: instalador y, por defecto, los workflows reutilizables. */
+/** Repo del paquete y, por defecto, de los workflows reutilizables. */
 export const PACKAGE_REPO = "edcilo/agent-runner";
 
 /** Repo de los workflows reutilizables si `.github/agent-runner.yml` no indica otro (`workflows.repo`). */
@@ -18,13 +18,12 @@ export const workflowsRef = (version: string) => `v${version.split(".")[0]}`;
 /** Tag de los workflows que corresponde a este CLI. */
 export const WORKFLOWS_REF = workflowsRef(VERSION);
 
-/**
- * Descarga `scripts/install.sh` del repo privado con `gh` y lo ejecuta con la versión indicada. Se
- * descarga a un archivo antes de ejecutarlo: con `gh api … | sh`, una descarga fallida deja a `sh`
- * sin nada que ejecutar y sale con 0 sin instalar.
- */
-export const installCommand = (version: string) =>
-  `f=$(mktemp) && gh api repos/${PACKAGE_REPO}/contents/scripts/install.sh -H 'Accept: application/vnd.github.raw' > "$f" && sh "$f" ${version}`;
+/** Nombre del paquete en npm; el comando sigue siendo `agent-runner`. */
+export const PACKAGE_NAME = "@edcilo/agent-runner";
+
+/** Instala o actualiza el CLI con la versión exacta, desde npm (D7). */
+export const installCommand = (version: string) => `npm i -g ${PACKAGE_NAME}@${version}`;
+
 const SEMVER = /^(\d+)\.(\d+)\.(\d+)$/;
 
 /** Negativo si `a` es anterior a `b`, 0 si son iguales, positivo si es posterior (solo `X.Y.Z`). */

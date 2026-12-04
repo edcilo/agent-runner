@@ -84,7 +84,7 @@ describe("--requires", () => {
 
     expect(handlers.run).not.toHaveBeenCalled();
     expect(exitCodes).toEqual([2]);
-    expect(output.join("\n")).toContain(`> "$f" && sh "$f" 999.0.0`);
+    expect(output.join("\n")).toContain("npm i -g @edcilo/agent-runner@999.0.0");
   });
 
   it("aplica a cualquier comando (mantenimiento)", async () => {

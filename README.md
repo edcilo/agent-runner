@@ -46,15 +46,15 @@ La credencial de Claude queda en el llavero de macOS como secret global `anthrop
 
 ### 3. Instalar `agent-runner`
 
-Siempre una versión fija (la última está en las [etiquetas](https://github.com/edcilo/agent-runner/tags) del repo):
+Siempre una versión fija (la última está en [npm](https://www.npmjs.com/package/@edcilo/agent-runner)):
 
 ```bash
-f=$(mktemp) && gh api repos/edcilo/agent-runner/contents/scripts/install.sh -H 'Accept: application/vnd.github.raw' > "$f" && sh "$f" 0.4.1
-agent-runner --version                 # 0.4.1
+npm i -g @edcilo/agent-runner@X.Y.Z
+agent-runner --version                 # X.Y.Z
 agent-runner doctor                    # revisa la Mac: macOS, Node, gh y sus scopes, Docker, sbx, credencial de Claude
 ```
 
-El instalador clona el tag por SSH, compila e instala el paquete en el bin global de npm de nvm. Detalles en [Instalación](#instalación).
+Queda en el bin global de npm de nvm. Detalles en [Instalación](#instalación).
 
 ### 4. Acceso a los workflows del paquete (una vez, solo si el repo de los workflows es privado)
 
@@ -236,9 +236,9 @@ Qué tener en cuenta:
 
 ## Actualizar
 
-1. Instala la versión nueva con el instalador (los runners deben estar libres; `agent-runner status` lo muestra):
+1. Instala la versión nueva (los runners deben estar libres; `agent-runner status` lo muestra):
    ```bash
-   f=$(mktemp) && gh api repos/edcilo/agent-runner/contents/scripts/install.sh -H 'Accept: application/vnd.github.raw' > "$f" && sh "$f" X.Y.Z
+   npm i -g @edcilo/agent-runner@X.Y.Z
    ```
    Los runners usan el CLI nuevo desde la siguiente tarea, sin reiniciarlos.
 2. Corre `agent-runner doctor owner/repo` en cada repo. Si dice que los archivos del flujo están desactualizados (plantillas nuevas), vuelve a correr `agent-runner init owner/repo`: abre un PR solo con lo que cambió. Tu `.github/agent-runner.yml` no se toca.
@@ -453,7 +453,7 @@ Cada repo tiene su runner `mac-agent` (etiqueta `agent`) en `~/.agent-runner/<ow
   GITHUB_ACTIONS_RUNNER_SERVICE_TEMPLATE="$PWD/.agent-runner.plist.template" ./svc.sh install
   plutil -extract SessionCreate raw "$(cat .service)"   # false
   ```
-- Si cambias de versión de Node con nvm, repite la instalación (`scripts/install.sh X.Y.Z`) y actualiza la ruta del bin en `.path` del runner.
+- Si cambias de versión de Node con nvm, repite la instalación (`npm i -g @edcilo/agent-runner@X.Y.Z`) y actualiza la ruta del bin en `.path` del runner.
 - El runner ejecuta el paquete instalado en el npm global, no una copia de trabajo: el código de una rama del agente nunca llega al runner sin una versión publicada.
 
 ### Workflows
@@ -501,17 +501,13 @@ jobs:
 
 ### Instalación
 
-En la Mac, con una versión fija desde este repo privado. El instalador (`scripts/install.sh`) clona el tag por SSH, compila, empaqueta con `npm pack` e instala el paquete en el bin global de npm (una copia, no un symlink):
+En la Mac, con una versión fija desde npm. El paquete publicado ya viene compilado (`dist/`), así que la instalación no compila nada:
 
 ```bash
-f=$(mktemp) && gh api repos/edcilo/agent-runner/contents/scripts/install.sh -H 'Accept: application/vnd.github.raw' > "$f" && sh "$f" X.Y.Z
+npm i -g @edcilo/agent-runner@X.Y.Z
 ```
 
-Se descarga a un archivo antes de ejecutarlo: con `gh api … | sh`, una descarga fallida deja a `sh` sin nada que ejecutar y sale con 0 sin instalar. Si el script llega cortado, falla con "install.sh está incompleto".
-
-Con una copia local del repo también sirve `scripts/install.sh X.Y.Z`. Al terminar comprueba que `agent-runner --version` sea la versión pedida.
-
-No se usa `npm i -g git+ssh://…#vX.Y.Z`: en una instalación global, npm prepara la dependencia git sin sus devDependencies y el script `prepare` falla (no encuentra `tsc`).
+Las versiones 0.x se instalaban con `scripts/install.sh` desde los tags del repo; ese instalador se retiró en la 1.0.
 
 `agent-runner` queda en el bin global de npm de nvm, que está en el `PATH` del runner (`.path` en el directorio del runner, que `config.sh` copia de la terminal donde se registró).
 
@@ -526,7 +522,7 @@ No se usa `npm i -g git+ssh://…#vX.Y.Z`: en una instalación global, npm prepa
 1. sube `version` en `package.json` y `package-lock.json` (`npm version X.Y.Z --no-git-tag-version`);
 2. comprueba con `npm test` y `npm run typecheck`, haz commit (`chore: release X.Y.Z`) y súbelo a `main`;
 3. crea el tag y mueve el tag mayor: `git tag vX.Y.Z && git tag -f v0 && git push origin vX.Y.Z && git push -f origin v0`;
-4. con los runners libres (`agent-runner status`), instala en la Mac con el instalador de arriba;
+4. con los runners libres (`agent-runner status`), instala en la Mac con `npm i -g @edcilo/agent-runner@X.Y.Z`;
 5. si cambiaron las plantillas (`templates/`), corre `agent-runner init` en cada repo (ver [Actualizar](#actualizar)).
 
 **Workflow y CLI se actualizan por separado:** al mover `v0`, los repos usan el workflow nuevo enseguida, pero la Mac sigue con el CLI instalado. Por eso el workflow pasa la versión mínima que necesita (`agent-runner --requires 0.2.0 run …`). Si el CLI es más viejo, falla con código 2 antes de hacer nada y muestra el comando para actualizarlo.
@@ -538,7 +534,7 @@ npm test            # vitest
 npm run test:watch
 npm run typecheck   # tsc --noEmit
 npm run dev -- show --issue 1   # ejecuta src/cli.ts con tsx, sin compilar
-npm link            # opcional: usa esta copia como `agent-runner` global (se deshace reinstalando el tag)
+npm run build && npm link   # opcional: usa esta copia como `agent-runner` global (se deshace con npm i -g @edcilo/agent-runner@X.Y.Z)
 ```
 
 Estructura:

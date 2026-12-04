@@ -40,9 +40,8 @@ describe("requiredVersionProblem", () => {
 
     expect(message).toContain("0.2.0");
     expect(message).toContain("0.1.0");
-    expect(message).toContain(
-      `f=$(mktemp) && gh api repos/edcilo/agent-runner/contents/scripts/install.sh -H 'Accept: application/vnd.github.raw' > "$f" && sh "$f" 0.2.0`,
-    );
+    expect(message).toContain("npm i -g @edcilo/agent-runner@0.2.0");
+    expect(message).not.toContain("install.sh");
   });
 
   it.each(["2", "v0.2.0", "0.2", "0.2.0-beta", ""])("rechaza una versión requerida inválida: %j", (required) => {

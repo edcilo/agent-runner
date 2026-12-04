@@ -256,7 +256,7 @@ describe("cliVersionCheck", () => {
   it("un CLI más viejo falla con el comando de instalación", () => {
     const check = cliVersionCheck("0.1.2", workflows);
     expect(check.status).toBe("fail");
-    expect(check.fix).toMatch(/install\.sh .*&& sh "\$f" 0\.2\.0$/);
+    expect(check.fix).toBe("npm i -g @edcilo/agent-runner@0.2.0");
   });
 
   it("un CLI igual o más nuevo está bien", () => {
