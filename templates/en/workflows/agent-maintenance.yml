@@ -1,0 +1,29 @@
+name: Agent maintenance
+
+# Agent maintenance in the repo (agent-runner reusable workflow, @{{workflowsRef}}).
+on:
+  schedule:
+    # Every hour, at minute 23 (away from the top of the hour, when GitHub is busiest).
+    - cron: "23 * * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Only show what it would do, without changing anything"
+        type: boolean
+        default: true
+
+permissions: {}
+
+jobs:
+  maintain:
+    # One maintenance at a time; if they pile up, the most recent one is enough.
+    concurrency:
+      group: agent-maintenance
+      cancel-in-progress: false
+    uses: {{workflowsRepo}}/.github/workflows/maintenance.yml@{{workflowsRef}}
+    with:
+      # A scheduled run has no inputs: real changes.
+      dry_run: ${{ inputs.dry_run == true }}
+    secrets:
+      AGENT_GH_TOKEN: ${{ secrets.AGENT_GH_TOKEN }}
+      AGENT_SANDBOX_GH_TOKEN: ${{ secrets.AGENT_SANDBOX_GH_TOKEN }}

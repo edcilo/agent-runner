@@ -3,7 +3,7 @@ import { requireScopes } from "../../src/github/scopes.js";
 import { setLang } from "../../src/i18n/index.js";
 import { detectStack, formatInitFiles, languageConflict, resolveAnswers, type InitAnswers } from "../../src/init/files.js";
 import {
-  STATUS_COLUMNS,
+  statusColumns,
   formatInitGithub,
   initGithub,
   type InitGithubGateway,
@@ -72,7 +72,7 @@ describe("init in English", () => {
             number: 3,
             url: "u",
             title: "Agent – web",
-            statusField: { id: "F", options: STATUS_COLUMNS.map((c, i) => ({ id: `s${i}`, ...c })) },
+            statusField: { id: "F", options: statusColumns("es").map((c, i) => ({ id: `s${i}`, ...c })) },
             linkedRepoIds: [],
             itemCount: 0,
           },

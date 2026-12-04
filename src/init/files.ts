@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import type { Octokit } from "octokit";
 import { MODEL_LABELS } from "../config/models.js";
 import { REPO_CONFIG_PATH } from "../config/repo-config.js";
@@ -205,37 +205,34 @@ const TIMEOUT_MINUTES = 45;
 export function renderRepoConfig(answers: InitAnswers, project: number): string {
   const flow = (items: string[]) => `[${items.map((item) => JSON.stringify(item)).join(", ")}]`;
   const sandbox = (["setup", "verify", "image"] as const).filter((key) => answers[key] !== undefined);
+  // Los comentarios van en el idioma del repo; sin `language`, en español (como antes).
+  const c = msg(answers.language ?? "es").repo.config;
   return [
-    "# Configuración de agent-runner para este repositorio (la generó `agent-runner init`).",
-    "# El orquestador la lee siempre desde la rama por defecto, nunca desde la rama del agente.",
+    c.header,
+    c.defaultBranch,
     "",
-    ...(answers.language
-      ? [`language: ${answers.language} # idioma de lo que ve el repo: issues, comentarios, MANUAL.md (en o es)`, ""]
-      : []),
-    "# Usuarios que pueden crear tareas y poner agent:ready.",
+    ...(answers.language ? [`language: ${answers.language} # ${c.language}`, ""] : []),
+    c.allowlist,
     `allowlist: ${flow(answers.allowlist)}`,
-    "# Número del Project (tablero) del dueño del repositorio.",
+    c.project,
     `project: ${project}`,
     "",
     "pullRequest:",
-    `  base: ${JSON.stringify(answers.base)} # rama destino de los PR y base de la rama del agente`,
-    `protectedBranches: ${flow(answers.protectedBranches)} # el agente nunca debe hacer push a estas ramas`,
+    `  base: ${JSON.stringify(answers.base)} # ${c.base}`,
+    `protectedBranches: ${flow(answers.protectedBranches)} # ${c.protectedBranches}`,
     "",
     "agent:",
-    `  model: ${answers.model} # modelo por defecto; la etiqueta model:* lo cambia por tarea`,
+    `  model: ${answers.model} # ${c.model}`,
     `  timeoutMinutes: ${TIMEOUT_MINUTES}`,
-    '  protectedPaths: [".github/"] # el agente no debe modificarlas',
+    `  protectedPaths: [".github/"] # ${c.protectedPaths}`,
     "",
-    "# Entorno del sandbox (opcional):",
-    "#   setup: se ejecuta antes que Claude (dependencias); el sandbox se reutiliza entre tareas",
-    "#   verify: tests con el Docker del repo (p. ej. `docker compose run --rm test`)",
-    "#   image: imagen para `docker run` si el repo no tiene Docker propio",
+    ...c.sandbox,
     sandbox.length === 0 ? "sandbox: {}" : "sandbox:",
     ...sandbox.map((key) => `  ${key}: ${JSON.stringify(answers[key])}`),
     ...(answers.workflowsRepo !== undefined && answers.workflowsRepo !== DEFAULT_WORKFLOWS_REPO
       ? [
           "",
-          `# Repo de los workflows reutilizables que llaman los agent-*.yml (por defecto, ${DEFAULT_WORKFLOWS_REPO}).`,
+          c.workflows(DEFAULT_WORKFLOWS_REPO),
           "workflows:",
           `  repo: ${JSON.stringify(answers.workflowsRepo)}`,
         ]
@@ -247,15 +244,9 @@ export function renderRepoConfig(answers: InitAnswers, project: number): string 
 const TEMPLATES = new URL("../../templates/", import.meta.url);
 /**
  * Plantilla en el idioma del repo: las de `en` están en `templates/en/`; las de `es`, en `templates/`
- * (los repos en `es` reciben lo mismo que antes). Una plantilla sin versión en inglés usa la de `es`.
+ * (los repos en `es` reciben lo mismo que antes).
  */
-const template = (name: string, lang: Lang) => {
-  if (lang === "en") {
-    const english = new URL(`en/${name}`, TEMPLATES);
-    if (existsSync(english)) return readFileSync(english, "utf8");
-  }
-  return readFileSync(new URL(name, TEMPLATES), "utf8");
-};
+const template = (name: string, lang: Lang) => readFileSync(new URL(lang === "en" ? `en/${name}` : name, TEMPLATES), "utf8");
 
 /** Archivos que genera init a partir de las plantillas del paquete (además del config). */
 const TEMPLATE_FILES: Record<string, string> = {
@@ -271,11 +262,14 @@ const TEMPLATE_FILES: Record<string, string> = {
 
 export const FLOW_FILES = Object.keys(TEMPLATE_FILES);
 
-/** Marca del MANUAL generado: sin ella, un MANUAL.md existente es del repo y no se reemplaza. */
-const MANUAL_MARK = "Este archivo lo genera `agent-runner init`";
+/**
+ * Marca del MANUAL generado (en cualquier idioma): sin ella, un MANUAL.md existente es del repo y no
+ * se reemplaza.
+ */
+const MANUAL_MARKS = (["es", "en"] as const).map((lang) => msg(lang).repo.manualMark);
 
 // Párrafos separados por una línea en blanco: así lo deja Prettier (no falla `prettier --check`).
-const CLAUDE_MD = "# CLAUDE.md\n\n<!-- Generado por agent-runner init: las convenciones del repo están en AGENTS.md. -->\n\n@AGENTS.md\n";
+const claudeMd = (lang: Lang) => `# CLAUDE.md\n\n<!-- ${msg(lang).repo.claudeMd} -->\n\n@AGENTS.md\n`;
 
 export interface PlanInput {
   repo: string;
@@ -299,6 +293,7 @@ function render(text: string, vars: Record<string, string>): string {
 }
 
 export function planFiles({ repo, project, answers, existing, hasAgentsMd }: PlanInput): PlannedFile[] {
+  const lang = answers.language ?? "es";
   const vars = {
     repo,
     owner: repo.split("/")[0] ?? repo,
@@ -326,16 +321,16 @@ export function planFiles({ repo, project, answers, existing, hasAgentsMd }: Pla
   );
 
   for (const [path, name] of Object.entries(TEMPLATE_FILES)) {
-    const content = render(template(name, answers.language ?? "es"), vars);
+    const content = render(template(name, lang), vars);
     const current = existing[path];
-    if (path === "MANUAL.md" && current !== undefined && !current.includes(MANUAL_MARK)) {
+    if (path === "MANUAL.md" && current !== undefined && !MANUAL_MARKS.some((mark) => current.includes(mark))) {
       files.push({ path, content: current, action: "keep", note: msg().files.manualKept });
     } else {
       files.push(plan(path, content));
     }
   }
 
-  if (hasAgentsMd && existing["CLAUDE.md"] === undefined) files.push(plan("CLAUDE.md", CLAUDE_MD));
+  if (hasAgentsMd && existing["CLAUDE.md"] === undefined) files.push(plan("CLAUDE.md", claudeMd(lang)));
   return files;
 }
 
@@ -359,14 +354,14 @@ export interface InitFilesResult {
   url: string | undefined;
 }
 
-function prBody(files: PlannedFile[]): string {
+function prBody(files: PlannedFile[], lang: Lang): string {
+  const m = msg(lang).repo.pr;
   return [
-    "Configura el flujo de `agent-runner` en este repositorio (generado por `agent-runner init`).",
+    m.intro,
     "",
-    ...files.map((file) => `- \`${file.path}\` (${file.action === "create" ? "nuevo" : "actualizado"})`),
+    ...files.map((file) => `- \`${file.path}\` (${file.action === "create" ? m.created : m.updated})`),
     "",
-    "Al mergear, los workflows quedan activos. Antes de la primera tarea, revisa los pasos que imprimió `init` " +
-      "(secrets y runner) y ejecuta `agent-runner doctor`.",
+    m.outro,
   ].join("\n");
 }
 
@@ -390,7 +385,7 @@ export async function initFiles(
           branch: INIT_BRANCH,
           files: changes,
           title: COMMIT_MESSAGE,
-          body: prBody(changes),
+          body: prBody(changes, input.answers.language ?? "es"),
         });
   return { mode, dryRun, files, url };
 }

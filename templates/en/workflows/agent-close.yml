@@ -1,0 +1,22 @@
+name: Agent close
+
+# When an issue is closed, removes its agent:* labels (agent-runner reusable workflow, @{{workflowsRef}}).
+on:
+  issues:
+    types: [closed]
+
+permissions: {}
+
+jobs:
+  close:
+    # Only issues with some agent:* label, so other issues don't take up the runner.
+    if: contains(join(github.event.issue.labels.*.name, ','), 'agent:')
+    # Same group as agent-run: if the agent is still working on the issue, it waits for it to finish.
+    concurrency:
+      group: agent-issue-${{ github.event.issue.number }}
+      cancel-in-progress: false
+    uses: {{workflowsRepo}}/.github/workflows/close.yml@{{workflowsRef}}
+    with:
+      issue: ${{ github.event.issue.number }}
+    secrets:
+      AGENT_GH_TOKEN: ${{ secrets.AGENT_GH_TOKEN }}

@@ -1,0 +1,27 @@
+name: Agent run
+
+# Calls the agent-runner reusable workflow (@{{workflowsRef}}). The trigger, the label filter, the
+# concurrency and the permissions live here; the job runs on the repo's self-hosted runner.
+on:
+  issues:
+    types: [labeled]
+
+# The GITHUB_TOKEN isn't used; everything goes through AGENT_GH_TOKEN.
+permissions: {}
+
+jobs:
+  run:
+    # Only the agent:ready label. The allowlist is in .github/agent-runner.yml: the orchestrator
+    # checks the issue author and who added the label (sender) before changing anything.
+    if: github.event.label.name == 'agent:ready'
+    # At the job level (not the workflow level): only the jobs that pass the `if` compete.
+    concurrency:
+      group: agent-issue-${{ github.event.issue.number }}
+      cancel-in-progress: false
+    uses: {{workflowsRepo}}/.github/workflows/run.yml@{{workflowsRef}}
+    with:
+      issue: ${{ github.event.issue.number }}
+      sender: ${{ github.event.sender.login }}
+    secrets:
+      AGENT_GH_TOKEN: ${{ secrets.AGENT_GH_TOKEN }}
+      AGENT_SANDBOX_GH_TOKEN: ${{ secrets.AGENT_SANDBOX_GH_TOKEN }}

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  AGENT_LABEL_SPECS,
-  STATUS_COLUMNS,
+  agentLabelSpecs,
+  statusColumns,
   formatInitGithub,
   initGithub,
   projectTitle,
@@ -89,7 +89,7 @@ const fullProject = (over: Partial<ProjectState> = {}): ProjectState => ({
   title: "Agent – web",
   statusField: {
     id: "F_1",
-    options: STATUS_COLUMNS.map((c, i) => ({ id: `s${i}`, ...c })),
+    options: statusColumns("es").map((c, i) => ({ id: `s${i}`, ...c })),
   },
   linkedRepoIds: ["R_1"],
   itemCount: 4,
@@ -120,7 +120,7 @@ describe("initGithub", () => {
     expect(result.outcome).toBe("done");
     if (result.outcome !== "done") return;
     expect(result.project).toEqual({ number: 7, url: "https://github.com/users/edcilo/projects/7", title: "Agent – web" });
-    expect(calls.filter((c) => c.startsWith("createLabel"))).toHaveLength(AGENT_LABEL_SPECS.length);
+    expect(calls.filter((c) => c.startsWith("createLabel"))).toHaveLength(agentLabelSpecs("es").length);
     expect(calls).toContain("createProject U_1 Agent – web R_1");
     expect(calls).not.toContain("linkProject P_new R_1");
     // Proyecto recién creado: las columnas por defecto se reemplazan; "Done" conserva su id.
@@ -133,7 +133,7 @@ describe("initGithub", () => {
   it("es idempotente: si todo está, no cambia nada", async () => {
     const { gateway, writes, calls } = fakeGateway({
       repo: { deleteBranchOnMerge: true },
-      labels: [...AGENT_LABEL_SPECS],
+      labels: [...agentLabelSpecs("es")],
       project: fullProject(),
     });
 
@@ -144,7 +144,7 @@ describe("initGithub", () => {
   });
 
   it("actualiza etiquetas con otro color o descripción (sin importar mayúsculas)", async () => {
-    const [ready, ...rest] = AGENT_LABEL_SPECS;
+    const [ready, ...rest] = agentLabelSpecs("es");
     const { gateway, writes, calls } = fakeGateway({
       repo: { deleteBranchOnMerge: true },
       labels: [{ ...ready!, name: "Agent:Ready", color: "000000" }, ...rest],
@@ -159,7 +159,7 @@ describe("initGithub", () => {
   it("vincula un Project existente que no está vinculado al repo", async () => {
     const { gateway, writes, calls } = fakeGateway({
       repo: { deleteBranchOnMerge: true },
-      labels: [...AGENT_LABEL_SPECS],
+      labels: [...agentLabelSpecs("es")],
       project: fullProject({ linkedRepoIds: [] }),
     });
 
@@ -171,7 +171,7 @@ describe("initGithub", () => {
   it("en un Project existente agrega las columnas que faltan y conserva las demás con su id", async () => {
     const { gateway, writes, calls } = fakeGateway({
       repo: { deleteBranchOnMerge: true },
-      labels: [...AGENT_LABEL_SPECS],
+      labels: [...agentLabelSpecs("es")],
       project: fullProject({ statusField: { id: "F_1", options: DEFAULT_OPTIONS } }),
     });
 
@@ -185,7 +185,7 @@ describe("initGithub", () => {
   it("falla con instrucciones si el Project no tiene campo Status", async () => {
     const { gateway } = fakeGateway({
       repo: { deleteBranchOnMerge: true },
-      labels: [...AGENT_LABEL_SPECS],
+      labels: [...agentLabelSpecs("es")],
       project: fullProject({ statusField: undefined }),
     });
 
@@ -213,7 +213,7 @@ describe("Project configurado en agent-runner.yml", () => {
   it("usa el número de project del config en vez de buscar por título", async () => {
     const { gateway, writes, calls } = fakeGateway({
       repo: { deleteBranchOnMerge: true },
-      labels: [...AGENT_LABEL_SPECS],
+      labels: [...agentLabelSpecs("es")],
       project: fullProject({ number: 1, title: "Agent Workflow" }),
       configuredProject: 1,
     });

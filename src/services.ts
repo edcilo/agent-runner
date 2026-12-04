@@ -446,11 +446,14 @@ export async function initCommand({ repo, dryRun, yes, answers: flags }: InitCom
   // Antes de tocar nada: sin los scopes, init fallaría a medias con un error de la API.
   requireScopes(await readTokenScopes(octokit), dryRun ? READ_SCOPES : INIT_SCOPES, dryRun ? "init --dry-run" : "init");
   const files = createRepoFiles(octokit, mac.github);
-  const github = await initGithub(createInitGithubGateway(octokit, mac.github, files), repo, { dryRun });
-  if (github.outcome === "refused") return { text: formatInitGithub(github), refused: true };
+  const githubGateway = createInitGithubGateway(octokit, mac.github, files);
+  // Primero solo se lee GitHub (rama por defecto, repo vacío); las etiquetas y columnas se crean
+  // después, cuando ya se conoce el idioma del repo.
+  const probe = await initGithub(githubGateway, repo, { dryRun: true });
+  if (probe.outcome === "refused") return { text: formatInitGithub(probe), refused: true };
 
-  const branch = github.defaultBranch;
-  const { existing, rootNames, read } = await readFlowState(octokit, mac.github, files, github.empty ? undefined : branch);
+  const branch = probe.defaultBranch;
+  const { existing, rootNames, read } = await readFlowState(octokit, mac.github, files, probe.empty ? undefined : branch);
 
   // Con un agent-runner.yml existente se conservan sus valores y no se pregunta nada.
   let answers: InitAnswers;
@@ -476,7 +479,7 @@ export async function initCommand({ repo, dryRun, yes, answers: flags }: InitCom
       console.error(`[agent-runner] ${initMessages().files.baseNotProtected(answers.base)}`);
     }
     // `run` bloquea las tareas si la rama destino no existe; se avisa ahora, sin impedir init.
-    if (branch && !github.empty && answers.base !== branch) {
+    if (branch && !probe.empty && answers.base !== branch) {
       const exists = await createBranchFinder(octokit, mac.github).find(answers.base);
       if (!exists) {
         console.error(`[agent-runner] ${initMessages().files.baseMissing(answers.base, repo)}`);
@@ -484,6 +487,8 @@ export async function initCommand({ repo, dryRun, yes, answers: flags }: InitCom
     }
   }
 
+  const github = await initGithub(githubGateway, repo, { dryRun, language: answers.language ?? "es" });
+  if (github.outcome === "refused") return { text: formatInitGithub(github), refused: true };
   const result = await initFiles(
     createInitFilesGateway(octokit, mac.github),
     {
@@ -674,7 +679,11 @@ export async function doctorCommand({ repo, sandboxTest }: { repo: string | unde
 
   const scopes = readTokenScopes(octokit);
   let github: Promise<InitGithubResult> | undefined;
-  const readGithub = () => (github ??= initGithub(createInitGithubGateway(octokit, ref, files), repo, { dryRun: true }));
+  // Las descripciones de etiquetas y columnas se comparan en el idioma del repo.
+  const readGithub = () =>
+    (github ??= readRepoLanguage(files).then((language) =>
+      initGithub(createInitGithubGateway(octokit, ref, files), repo, { dryRun: true, language: language ?? "es" }),
+    ));
   const defaultBranch = async () => {
     const result = await readGithub();
     return result.outcome === "done" && !result.empty ? result.defaultBranch : undefined;

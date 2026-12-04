@@ -1,0 +1,23 @@
+name: Agent merged
+
+# When an agent PR is merged into any branch, closes its issue (agent-runner reusable workflow,
+# @{{workflowsRef}}). Private repos only: in a public repo, a PR from a fork could trigger this
+# workflow on the Mac.
+on:
+  pull_request:
+    types: [closed]
+
+permissions: {}
+
+jobs:
+  merged:
+    # Only PRs merged from an agent/issue-* branch of the same repo; the orchestrator checks it again.
+    if: >-
+      github.event.pull_request.merged &&
+      startsWith(github.event.pull_request.head.ref, 'agent/issue-') &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    uses: {{workflowsRepo}}/.github/workflows/merged.yml@{{workflowsRef}}
+    with:
+      pr: ${{ github.event.pull_request.number }}
+    secrets:
+      AGENT_GH_TOKEN: ${{ secrets.AGENT_GH_TOKEN }}

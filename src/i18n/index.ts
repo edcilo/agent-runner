@@ -36,7 +36,10 @@ export function currentLang(): Lang {
   return override ?? resolveLang();
 }
 
-/** Devuelve el catálogo del idioma actual cada vez que se llama. */
-export function localized<T>(catalogs: { es: T; en: NoInfer<T> }): () => T {
-  return () => catalogs[currentLang()];
+/**
+ * Devuelve el catálogo del idioma actual cada vez que se llama, o el de `lang` si se indica (p. ej.
+ * `init` escribe en el idioma del repo mientras muestra su salida en el de la Mac).
+ */
+export function localized<T>(catalogs: { es: T; en: NoInfer<T> }): (lang?: Lang) => T {
+  return (lang) => catalogs[lang ?? currentLang()];
 }

@@ -1,0 +1,22 @@
+name: Agent diagnose
+
+# Diagnostics of the runner environment (agent-runner reusable workflow, @{{workflowsRef}}). Launched by hand
+# (gh workflow run agent-diagnose.yml) or by `agent-runner doctor`, which turns on check_token.
+on:
+  workflow_dispatch:
+    inputs:
+      check_token:
+        description: "Test the agent token in a temporary sandbox"
+        type: boolean
+        default: false
+
+permissions: {}
+
+jobs:
+  diagnose:
+    uses: {{workflowsRepo}}/.github/workflows/diagnose.yml@{{workflowsRef}}
+    with:
+      check_token: ${{ inputs.check_token == true }}
+    secrets:
+      AGENT_GH_TOKEN: ${{ secrets.AGENT_GH_TOKEN }}
+      AGENT_SANDBOX_GH_TOKEN: ${{ secrets.AGENT_SANDBOX_GH_TOKEN }}

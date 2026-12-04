@@ -1,0 +1,29 @@
+name: Agent review
+
+# `agent:ready` on an agent PR: the agent works on its branch again to address the review
+# comments (agent-runner reusable workflow, @{{workflowsRef}}). Private repos only: in a public
+# repo, a PR from a fork could trigger this workflow on the Mac.
+on:
+  pull_request:
+    types: [labeled]
+
+# The GITHUB_TOKEN isn't used; everything goes through AGENT_GH_TOKEN.
+permissions: {}
+
+jobs:
+  review:
+    # Only the agent:ready label on a PR from an agent/issue-* branch of the same repo. The
+    # allowlist (who added the label) is checked by the orchestrator.
+    if: >-
+      github.event.label.name == 'agent:ready' &&
+      startsWith(github.event.pull_request.head.ref, 'agent/issue-') &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    concurrency:
+      group: agent-review-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
+    uses: {{workflowsRepo}}/.github/workflows/review.yml@{{workflowsRef}}
+    with:
+      pr: ${{ github.event.pull_request.number }}
+      sender: ${{ github.event.sender.login }}
+    secrets:
+      AGENT_GH_TOKEN: ${{ secrets.AGENT_GH_TOKEN }}

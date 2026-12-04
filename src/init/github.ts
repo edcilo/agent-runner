@@ -3,6 +3,7 @@ import { parse } from "yaml";
 import { LABELS, STATUSES } from "../config/config.js";
 import { MODEL_LABELS } from "../config/models.js";
 import { REPO_CONFIG_PATH, type RepoFiles } from "../config/repo-config.js";
+import type { Lang } from "../i18n/index.js";
 import { initMessages as msg } from "./messages.js";
 
 /** `init`, lado de GitHub: etiquetas, Project con sus columnas y ajustes de merge. Es idempotente. */
@@ -67,12 +68,12 @@ export interface InitGithubGateway {
   updateRepoSettings(settings: RepoSettings): Promise<void>;
 }
 
-const LABEL_DETAILS: Record<string, Omit<LabelSpec, "name">> = {
-  [LABELS.ready]: { color: "0E8A16", description: "Tarea revisada; el agente puede tomarla" },
-  [LABELS.working]: { color: "FBCA04", description: "El agente está ejecutando la tarea" },
-  [LABELS.changed]: { color: "C5DEF5", description: "Reencolar al terminar la ejecución actual (opcional)" },
-  [LABELS.review]: { color: "1D76DB", description: "PR abierto, pendiente de revisión humana" },
-  [LABELS.failed]: { color: "D93F0B", description: "La ejecución falló; ver comentario en el issue" },
+const LABEL_COLORS: Record<string, string> = {
+  [LABELS.ready]: "0E8A16",
+  [LABELS.working]: "FBCA04",
+  [LABELS.changed]: "C5DEF5",
+  [LABELS.review]: "1D76DB",
+  [LABELS.failed]: "D93F0B",
 };
 
 const MODEL_LABEL_COLORS: Record<string, string> = { "model:opus": "5319E7", "model:sonnet": "BFD4F2" };
@@ -84,24 +85,40 @@ function modelDisplayName(model: string): string {
   return major ? `Claude ${name} ${major}.${minor}` : model;
 }
 
-export const AGENT_LABEL_SPECS: readonly LabelSpec[] = [
-  ...Object.values(LABELS).map((name) => ({ name, ...LABEL_DETAILS[name]! })),
-  ...Object.entries(MODEL_LABELS).map(([name, model]) => ({
-    name,
-    color: MODEL_LABEL_COLORS[name] ?? "EDEDED",
-    description: `El agente usa ${modelDisplayName(model)} (${model})`,
-  })),
-];
+/** Etiquetas del flujo, con la descripción en el idioma del repo. */
+export function agentLabelSpecs(lang: Lang): LabelSpec[] {
+  const m = msg(lang).repo.labels;
+  return [
+    ...(Object.entries(LABELS) as [keyof typeof LABELS, string][]).map(([key, name]) => ({
+      name,
+      color: LABEL_COLORS[name]!,
+      description: m[key],
+    })),
+    ...Object.entries(MODEL_LABELS).map(([name, model]) => ({
+      name,
+      color: MODEL_LABEL_COLORS[name] ?? "EDEDED",
+      description: m.model(`${modelDisplayName(model)} (${model})`),
+    })),
+  ];
+}
 
-/** Columnas del campo *Status*, en orden. */
-export const STATUS_COLUMNS: readonly Omit<StatusOption, "id">[] = [
-  { name: STATUSES.backlog, color: "GRAY", description: "Tarea en redacción o revisión; el agente no la toma" },
-  { name: STATUSES.ready, color: "GREEN", description: "Etiqueta agent:ready; en cola para el agente" },
-  { name: STATUSES.inProgress, color: "YELLOW", description: "Etiqueta agent:working; el agente está ejecutando" },
-  { name: STATUSES.review, color: "BLUE", description: "Etiqueta agent:review; PR abierto, pendiente de revisión" },
-  { name: STATUSES.blocked, color: "RED", description: "Etiqueta agent:failed; la ejecución falló" },
-  { name: STATUSES.done, color: "PURPLE", description: "Issue cerrado; PR mergeado" },
-];
+/** Columnas del campo *Status*, en orden; la descripción, en el idioma del repo. */
+export function statusColumns(lang: Lang): Omit<StatusOption, "id">[] {
+  const m = msg(lang).repo.columns;
+  const colors: Record<keyof typeof STATUSES, string> = {
+    backlog: "GRAY",
+    ready: "GREEN",
+    inProgress: "YELLOW",
+    review: "BLUE",
+    blocked: "RED",
+    done: "PURPLE",
+  };
+  return (Object.entries(STATUSES) as [keyof typeof STATUSES, string][]).map(([key, name]) => ({
+    name,
+    color: colors[key],
+    description: m[key],
+  }));
+}
 
 export const projectTitle = (repo: string) => `Agent – ${repo.split("/")[1] ?? repo}`;
 
@@ -132,21 +149,28 @@ const sameLabel = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
  * Las existentes conservan su id (y su valor en las tarjetas). En un Project recién creado se
  * descartan las columnas por defecto que no son del flujo; en uno existente se conservan al final.
  */
-export function planStatusOptions(current: readonly StatusOption[], fresh: boolean): StatusOption[] | undefined {
-  if (STATUS_COLUMNS.every((column) => current.some((option) => option.name === column.name))) return undefined;
-  const wanted = STATUS_COLUMNS.map((column) => {
+export function planStatusOptions(
+  current: readonly StatusOption[],
+  fresh: boolean,
+  lang: Lang = "es",
+): StatusOption[] | undefined {
+  const columns = statusColumns(lang);
+  if (columns.every((column) => current.some((option) => option.name === column.name))) return undefined;
+  const wanted = columns.map((column) => {
     const existing = current.find((option) => option.name === column.name);
     return existing ? { ...existing } : { ...column };
   });
-  const extras = fresh ? [] : current.filter((option) => !STATUS_COLUMNS.some((c) => c.name === option.name));
+  const extras = fresh ? [] : current.filter((option) => !columns.some((c) => c.name === option.name));
   return [...wanted, ...extras];
 }
 
 export async function initGithub(
   gateway: InitGithubGateway,
   repoName: string,
-  { dryRun }: { dryRun: boolean },
+  { dryRun, language = "es" }: { dryRun: boolean; /** Idioma del repo: descripciones de etiquetas y columnas. */ language?: Lang },
 ): Promise<InitGithubResult> {
+  const labelSpecs = agentLabelSpecs(language);
+  const columns = statusColumns(language);
   const repo = await gateway.repo();
   // El agente se niega a trabajar en repos públicos (ver run): no se prepara nada.
   if (!repo.isPrivate) return { outcome: "refused", reason: "public-repo", repo: repoName };
@@ -166,8 +190,8 @@ export async function initGithub(
 
   // Etiquetas
   const existing = await gateway.labels();
-  const missing = AGENT_LABEL_SPECS.filter((spec) => !existing.some((label) => sameLabel(label.name, spec.name)));
-  const outdated = AGENT_LABEL_SPECS.filter((spec) =>
+  const missing = labelSpecs.filter((spec) => !existing.some((label) => sameLabel(label.name, spec.name)));
+  const outdated = labelSpecs.filter((spec) =>
     existing.some(
       (label) =>
         sameLabel(label.name, spec.name) &&
@@ -181,7 +205,7 @@ export async function initGithub(
     action: missing.length > 0 ? "create" : outdated.length > 0 ? "update" : "none",
     detail:
       missing.length + outdated.length === 0
-        ? m.labelsUpToDate(AGENT_LABEL_SPECS.length)
+        ? m.labelsUpToDate(labelSpecs.length)
         : [
             missing.length > 0 ? m.create(missing.map((l) => l.name).join(", ")) : "",
             outdated.length > 0 ? m.update(outdated.map((l) => l.name).join(", ")) : "",
@@ -213,18 +237,18 @@ export async function initGithub(
   }
 
   if (!project) {
-    steps.push({ kind: "columns", action: "update", detail: STATUS_COLUMNS.map((c) => c.name).join(", ") });
+    steps.push({ kind: "columns", action: "update", detail: columns.map((c) => c.name).join(", ") });
   } else {
     const field = project.statusField;
     if (!field) {
       throw new Error(m.noStatusField(project.number));
     }
-    const options = planStatusOptions(field.options, fresh || project.itemCount === 0);
+    const options = planStatusOptions(field.options, fresh || project.itemCount === 0, language);
     if (options) await write(() => gateway.setStatusOptions(field.id, options));
     steps.push({
       kind: "columns",
       action: options ? "update" : "none",
-      detail: options ? options.map((o) => o.name).join(", ") : m.columnsUpToDate(STATUS_COLUMNS.length),
+      detail: options ? options.map((o) => o.name).join(", ") : m.columnsUpToDate(columns.length),
     });
   }
 
