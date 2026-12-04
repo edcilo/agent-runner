@@ -31,7 +31,7 @@ gh auth refresh -s project,workflow    # init necesita repo, project y workflow
 gh auth status                         # Token scopes: … project, repo, workflow
 ```
 
-`init` y `doctor` usan esta sesión (`gh auth token`) si no defines `GH_TOKEN`.
+`init` y `doctor` usan esta sesión (`gh auth token`) si no defines `GH_TOKEN`. Antes de empezar, `init` revisa los scopes del token (`repo` y `read:project` con `--dry-run`; además `workflow` y `project` sin él) y, si falta alguno, dice qué `gh auth refresh` correr. Con un token fine-grained o de app no se pueden revisar.
 
 ### 2. Docker Sandboxes y la credencial de Claude
 
@@ -51,6 +51,7 @@ Siempre una versión fija (la última está en las [etiquetas](https://github.co
 ```bash
 f=$(mktemp) && gh api repos/edcilo/agent-runner/contents/scripts/install.sh -H 'Accept: application/vnd.github.raw' > "$f" && sh "$f" 0.4.1
 agent-runner --version                 # 0.4.1
+agent-runner doctor                    # revisa la Mac: macOS, Node, gh y sus scopes, Docker, sbx, credencial de Claude
 ```
 
 El instalador clona el tag por SSH, compila e instala el paquete en el bin global de npm de nvm. Detalles en [Instalación](#instalación).
@@ -303,14 +304,18 @@ Los workflows reutilizables (`@v0`) se actualizan solos al publicarse una versi�
 agent-runner init <owner/name> [--dry-run] [--yes] [--allowlist a,b] [--base <rama>] [--protected a,b]
                   [--model <id>] [--setup <cmd>] [--verify <cmd>] [--image <imagen>] [--workflows <owner/name>]
 
+# Sin repo: revisa la Mac (macOS, Node 24+, sesión de gh y sus scopes, Docker Desktop, sbx diagnose, credencial
+# de Claude en sbx, config.env y los repos con runner).
+agent-runner doctor
+
 # Comprueba que un repo esté listo y dice qué falta y cómo arreglarlo (código 1 si algo falla). Mismo token
-# que init (GH_TOKEN o la sesión de `gh`). Revisa: lo de init (en simulación), el config, la rama destino y
+# que init (GH_TOKEN o la sesión de `gh`). Revisa: los scopes del token, lo de init (en simulación), el config, la rama destino y
 # que los archivos del flujo estén al día, los secrets, el acceso a los workflows de agent-runner y la versión que piden (@v0), el runner en la
 # Mac (instalación, servicio cargado, SessionCreate=false y herramientas en su .path), el runner en GitHub
 # (online, etiqueta agent) y la plantilla propia de sbx si se usa. Al final lanza agent-diagnose.yml con
 # check_token (prueba el token del agente en un sandbox temporal del runner) y espera el resultado; no se
 # lanza si hay problemas antes. --skip-sandbox la omite.
-agent-runner doctor <owner/name> [--skip-sandbox]
+agent-runner doctor [<owner/name>] [--skip-sandbox]
 
 # La prueba del token que lanza doctor (la ejecuta agent-diagnose.yml): sandbox temporal doctor-<repo> con el
 # token del agente por el proxy de sbx, gh auth status, git ls-remote y git push --dry-run; luego lo borra.
@@ -557,6 +562,7 @@ src/
     meta.ts              # metadatos invisibles en los comentarios (reintentos, revisión atendida)
     maintenance-gateway.ts # consultas del mantenimiento (issues por etiqueta, timeline)
     token-expiry.ts      # vencimiento de los tokens e issue "Rotar tokens"
+    scopes.ts            # scopes del token de gh que piden init y doctor
     docker-login.ts      # issue "Iniciar sesión en Docker (`sbx login`)"
     repo-files.ts        # archivos y visibilidad del repo (API)
   orchestrator/
@@ -595,6 +601,7 @@ src/
     runner.ts            # script install-runner.sh
   doctor/
     doctor.ts            # orden de las comprobaciones y prueba del token
+    mac.ts               # doctor sin repo: la Mac
     checks.ts            # cada comprobación y cómo arreglarla
     token-check.ts       # prueba del token del agente en un sandbox temporal
   system/command.ts      # ejecución de procesos (sin shell, timeout, stdin, salida incremental)

@@ -45,7 +45,8 @@ export interface CliHandlers {
   sandboxReset(options: { repo?: string; force: boolean }): Promise<{ sandbox: string; removed: boolean }>;
   sandboxLs(): Promise<string>;
   init(options: InitCommandOptions): Promise<{ text: string; refused: boolean }>;
-  doctor(options: { repo: string; sandboxTest: boolean }): Promise<{ text: string; exitCode: number }>;
+  /** Sin repo, revisa solo la Mac. */
+  doctor(options: { repo: string | undefined; sandboxTest: boolean }): Promise<{ text: string; exitCode: number }>;
   checkToken(): Promise<{ text: string; ok: boolean }>;
   progress(options: { issue: number; repo?: string }): Promise<{ repo: string; run?: RunProgress }>;
 }
@@ -211,10 +212,12 @@ export function createProgram({
 
   program
     .command("doctor")
-    .description("Comprueba la configuración de un repo (GitHub, archivos, secrets, runner y token del agente)")
-    .argument("<owner/name>", "repositorio", parseRepo)
+    .description(
+      "Comprueba la configuración de un repo (GitHub, archivos, secrets, runner y token del agente); sin repo, la de la Mac",
+    )
+    .argument("[owner/name]", "repositorio (sin él, revisa la Mac)", parseRepo)
     .option("--skip-sandbox", "no lanza el diagnóstico que prueba el token del agente en un sandbox")
-    .action(async (repo: string, { skipSandbox }: { skipSandbox?: boolean }) =>
+    .action(async (repo: string | undefined, { skipSandbox }: { skipSandbox?: boolean }) =>
       guarded(async () => {
         const result = await handlers.doctor({ repo, sandboxTest: skipSandbox !== true });
         print(result.text);

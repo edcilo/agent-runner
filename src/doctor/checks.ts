@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { MAC_CONFIG_KEYS } from "../config/config.js";
 import type { InitGithubResult } from "../init/github.js";
 import type { PlannedFile } from "../init/files.js";
+import { INIT_SCOPES, READ_SCOPES, missingScopes, refreshCommand } from "../github/scopes.js";
 import { compareVersions, DEFAULT_WORKFLOWS_REPO, installCommand, WORKFLOWS_REF } from "../version.js";
 
 /**
@@ -49,6 +50,111 @@ export function githubChecks(result: InitGithubResult): Check[] {
       ...(step.action === "none" ? {} : { fix: initFix(result.repo) }),
     })),
   ];
+}
+
+// --- Token de gh y la Mac ---
+
+/** Scopes del token de gh: los de lectura son obligatorios; los de escritura, los usa init. */
+export function tokenScopesCheck(scopes: readonly string[] | undefined, section = "GitHub"): Check {
+  const name = "Token de gh";
+  if (scopes === undefined) {
+    return {
+      section,
+      name,
+      status: "warn",
+      detail: "el token no informa scopes (fine-grained o de app): no se pueden revisar",
+    };
+  }
+  const missingRead = missingScopes(scopes, READ_SCOPES);
+  if (missingRead.length > 0) {
+    return {
+      section,
+      name,
+      status: "fail",
+      detail: `faltan ${missingRead.join(", ")} (tiene: ${scopes.join(", ") || "ninguno"})`,
+      fix: refreshCommand(missingRead),
+    };
+  }
+  const missingInit = missingScopes(scopes, INIT_SCOPES);
+  if (missingInit.length > 0) {
+    return {
+      section,
+      name,
+      status: "warn",
+      detail: `init necesitará ${missingInit.join(", ")}`,
+      fix: refreshCommand(missingInit),
+    };
+  }
+  return { section, name, status: "ok", detail: `scopes: ${scopes.join(", ")}` };
+}
+
+export function systemCheck(platform: string): Check {
+  return platform === "darwin"
+    ? { section: "Mac", name: "Sistema", status: "ok", detail: "macOS" }
+    : { section: "Mac", name: "Sistema", status: "fail", detail: `${platform}: agent-runner solo funciona en macOS` };
+}
+
+export const MIN_NODE_MAJOR = 24;
+
+export function nodeCheck(version: string): Check {
+  const major = Number(version.split(".")[0]);
+  return major >= MIN_NODE_MAJOR
+    ? { section: "Mac", name: "Node.js", status: "ok", detail: version }
+    : {
+        section: "Mac",
+        name: "Node.js",
+        status: "fail",
+        detail: `${version}; hace falta ${MIN_NODE_MAJOR} o superior`,
+        fix: `nvm install ${MIN_NODE_MAJOR} y reinstala agent-runner`,
+      };
+}
+
+export function ghAccountCheck(login: string | undefined): Check {
+  return login
+    ? { section: "GitHub", name: "Sesión de gh", status: "ok", detail: `sesión de ${login}` }
+    : { section: "GitHub", name: "Sesión de gh", status: "fail", detail: "sin sesión de gh ni GH_TOKEN", fix: "gh auth login" };
+}
+
+/** `docker info`; undefined si el comando no existe. */
+export function dockerCheck(
+  result: { exitCode: number | null; stdout: string; stderr: string; timedOut?: boolean } | undefined,
+): Check {
+  const base = { section: "Sandbox", name: "Docker" };
+  if (result === undefined) {
+    return { ...base, status: "fail", detail: "docker no está instalado o no está en el PATH", fix: "Instala Docker Desktop" };
+  }
+  if (result.exitCode !== 0) {
+    return {
+      ...base,
+      status: "fail",
+      detail: result.timedOut
+        ? "docker info no respondió a tiempo (Docker Desktop cerrado o arrancando)"
+        : result.stderr.trim().split("\n")[0] || "Docker no responde",
+      fix: "Abre Docker Desktop (el runner y sbx lo necesitan)",
+    };
+  }
+  return { ...base, status: "ok", detail: `Docker ${result.stdout.trim()}` };
+}
+
+/** `sbx secret ls`: la credencial de Claude es el secret global `anthropic`. */
+export function claudeCheck(secrets: string): Check {
+  const base = { section: "Sandbox", name: "Credencial de Claude" };
+  return /\banthropic\b/.test(secrets)
+    ? { ...base, status: "ok", detail: "secret global anthropic en sbx" }
+    : {
+        ...base,
+        status: "fail",
+        detail: "sbx no tiene el secret anthropic",
+        fix: "mkdir -p /tmp/claude-login && sbx run claude /tmp/claude-login, y dentro /login",
+      };
+}
+
+/** Repos con runner en `~/.agent-runner`. */
+export function reposCheck(repos: readonly string[]): Check {
+  const base = { section: "Repos", name: "Repos activos" };
+  return repos.length > 0
+    ? { ...base, status: "ok", detail: `${repos.join(", ")} (revisa cada uno con agent-runner doctor owner/name)` }
+    : { ...base, status: "ok", detail: "ninguno todavía (activa uno con agent-runner init owner/name)" };
 }
 
 // --- Archivos del flujo en la rama por defecto ---

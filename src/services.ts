@@ -75,6 +75,8 @@ import { readRunProgress, type RunProgress } from "./sandbox/run-progress.js";
 import { createCommandRunner, runChecked } from "./system/command.js";
 import { doctorExitCode, formatDoctor, type TemplateImage } from "./doctor/checks.js";
 import { runDoctor, type DoctorDeps } from "./doctor/doctor.js";
+import { runMacDoctor } from "./doctor/mac.js";
+import { INIT_SCOPES, READ_SCOPES, parseScopes, readTokenScopes, requireScopes } from "./github/scopes.js";
 import { checkAgentToken, formatTokenCheck } from "./doctor/token-check.js";
 import { VERSION } from "./version.js";
 
@@ -394,14 +396,17 @@ const answersFromConfig = (current: RepoConfig): InitAnswers => ({
 });
 
 /** Entorno de `init` y `doctor` en la Mac: AGENT_REPO del argumento y, sin GH_TOKEN, la sesión de `gh`. */
+/** El token sale por stdout y no se registra; sin gh o sin sesión, undefined. */
+async function ghAuthToken() {
+  const result = await createCommandRunner()
+    .run("gh", ["auth", "token"])
+    .catch(() => undefined);
+  return result?.exitCode === 0 ? result.stdout : undefined;
+}
+
+/** Sin gh o sin sesión, loadMacConfig avisa que falta GH_TOKEN. */
 async function macEnv(repo: string) {
-  return withGhCliToken({ ...process.env, AGENT_REPO: repo }, async () => {
-    // El token sale por stdout y no se registra; sin gh o sin sesión, loadMacConfig avisa que falta GH_TOKEN.
-    const result = await createCommandRunner()
-      .run("gh", ["auth", "token"])
-      .catch(() => undefined);
-    return result?.exitCode === 0 ? result.stdout : undefined;
-  });
+  return withGhCliToken({ ...process.env, AGENT_REPO: repo }, ghAuthToken);
 }
 
 export interface InitCommandOptions {
@@ -419,6 +424,8 @@ export interface InitCommandOptions {
 export async function initCommand({ repo, dryRun, yes, answers: flags }: InitCommandOptions, ask?: Ask) {
   const mac = loadMac(await macEnv(repo));
   const octokit = new Octokit({ auth: mac.github.token });
+  // Antes de tocar nada: sin los scopes, init fallaría a medias con un error de la API.
+  requireScopes(await readTokenScopes(octokit), dryRun ? READ_SCOPES : INIT_SCOPES, dryRun ? "init --dry-run" : "init");
   const files = createRepoFiles(octokit, mac.github);
   const github = await initGithub(createInitGithubGateway(octokit, mac.github, files), repo, { dryRun });
   if (github.outcome === "refused") return { text: formatInitGithub(github), refused: true };
@@ -583,8 +590,60 @@ const DOCTOR_POLL_MS = 10_000;
 /** Herramientas que el runner debe encontrar con el PATH de `.path`. */
 const RUNNER_BINS = ["node", "agent-runner", "gh", "git", "docker", "sbx"];
 
+/** `doctor` sin repo: la Mac (sistema, gh, Docker, sbx, credencial de Claude, config.env y repos activos). */
+async function macDoctorCommand() {
+  const runner = createCommandRunner();
+  const home = process.env.AGENT_HOME ?? join(homedir(), ".agent-runner");
+  const token = (await withGhCliToken(process.env, ghAuthToken)).GH_TOKEN;
+  const checks = await runMacDoctor({
+    platform: process.platform,
+    nodeVersion: process.versions.node,
+    version: VERSION,
+    async githubAccount() {
+      if (!token) return undefined;
+      const octokit = new Octokit({ auth: token });
+      const { data, headers } = await octokit.request("GET /user").catch((error: { status?: number }) => {
+        if (error.status === 401) throw new Error("el token no es válido: vuelve a iniciar sesión con gh auth login o revisa GH_TOKEN");
+        throw error;
+      });
+      return { login: data.login, scopes: parseScopes(headers["x-oauth-scopes"] as string | undefined) };
+    },
+    docker: () =>
+      runner.run("docker", ["info", "--format", "{{.ServerVersion}}"], { timeoutMs: 30_000 }).catch(() => undefined),
+    async sbxDiagnose() {
+      const { stdout, stderr } = await runner.run("sbx", ["diagnose"], { timeoutMs: 60_000 });
+      return `${stdout}\n${stderr}`;
+    },
+    async sbxSecrets() {
+      // Solo nombres de servicio; sbx nunca muestra los valores.
+      const { stdout } = await runChecked(runner, "sbx", ["secret", "ls"], { timeoutMs: 30_000 });
+      return stdout;
+    },
+    async macConfig() {
+      const path = macConfigPath(process.env);
+      const text = readMacConfigFile(path);
+      return { path, values: text === undefined ? undefined : parseMacConfigFile(text), runnerDir: home, runnerEnv: undefined };
+    },
+    async repos() {
+      const repos: string[] = [];
+      for (const owner of await subdirs(home)) {
+        for (const name of await subdirs(join(home, owner))) {
+          const registered = await access(join(home, owner, name, "runner", ".runner")).then(
+            () => true,
+            () => false,
+          );
+          if (registered) repos.push(`${owner}/${name}`);
+        }
+      }
+      return repos;
+    },
+  });
+  return { text: formatDoctor("(Mac)", checks), exitCode: doctorExitCode(checks) };
+}
+
 /** `doctor owner/name`: solo lectura, salvo el diagnóstico con la prueba del token del agente. */
-export async function doctorCommand({ repo, sandboxTest }: { repo: string; sandboxTest: boolean }) {
+export async function doctorCommand({ repo, sandboxTest }: { repo: string | undefined; sandboxTest: boolean }) {
+  if (repo === undefined) return macDoctorCommand();
   const mac = loadMac(await macEnv(repo));
   const octokit = new Octokit({ auth: mac.github.token });
   // Solo owner y repo: mac.github lleva el token, que no debe ir en los parámetros de una petición.
@@ -595,6 +654,7 @@ export async function doctorCommand({ repo, sandboxTest }: { repo: string; sandb
   const runnerDir = join(home, ref.owner, ref.repo, "runner");
   const readText = (path: string) => readFile(path, "utf8").catch(() => undefined);
 
+  const scopes = readTokenScopes(octokit);
   let github: Promise<InitGithubResult> | undefined;
   const readGithub = () => (github ??= initGithub(createInitGithubGateway(octokit, ref, files), repo, { dryRun: true }));
   const defaultBranch = async () => {
@@ -603,6 +663,7 @@ export async function doctorCommand({ repo, sandboxTest }: { repo: string; sandb
   };
 
   const deps: DoctorDeps = {
+    tokenScopes: () => scopes,
     repo,
     version: VERSION,
     github: readGithub,

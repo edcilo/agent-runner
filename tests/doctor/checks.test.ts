@@ -2,6 +2,13 @@ import { describe, expect, it } from "vitest";
 import { DEFAULT_WORKFLOWS_REPO } from "../../src/version.js";
 import {
   accessCheck,
+  claudeCheck,
+  dockerCheck,
+  ghAccountCheck,
+  nodeCheck,
+  reposCheck,
+  systemCheck,
+  tokenScopesCheck,
   actionsPolicyCheck,
   cliVersionCheck,
   doctorExitCode,
@@ -451,5 +458,84 @@ describe("formatDoctor y doctorExitCode", () => {
   it("sale con 1 si algo falla; los avisos no cuentan", () => {
     expect(doctorExitCode(checks)).toBe(1);
     expect(doctorExitCode(checks.filter((check) => check.status !== "fail"))).toBe(0);
+  });
+});
+
+describe("tokenScopesCheck", () => {
+  it("con los scopes de init pasa", () => {
+    expect(tokenScopesCheck(["repo", "workflow", "project", "read:org"])).toMatchObject({
+      section: "GitHub",
+      name: "Token de gh",
+      status: "ok",
+      detail: "scopes: repo, workflow, project, read:org",
+    });
+  });
+
+  it("sin los de lectura falla", () => {
+    expect(tokenScopesCheck(["repo", "workflow"])).toMatchObject({
+      status: "fail",
+      detail: expect.stringContaining("read:project"),
+      fix: "gh auth refresh -h github.com -s project",
+    });
+  });
+
+  it("sin los que solo usa init avisa", () => {
+    expect(tokenScopesCheck(["repo", "read:project"])).toMatchObject({
+      status: "warn",
+      detail: expect.stringMatching(/init.*workflow, project/),
+      fix: "gh auth refresh -h github.com -s workflow,project",
+    });
+  });
+
+  it("un token sin scopes clásicos avisa que no se pueden revisar", () => {
+    expect(tokenScopesCheck(undefined)).toMatchObject({ status: "warn", detail: expect.stringMatching(/fine-grained/) });
+  });
+
+  it("acepta otra sección", () => {
+    expect(tokenScopesCheck(["repo"], "Mac").section).toBe("Mac");
+  });
+});
+
+describe("checks de la Mac", () => {
+  it("systemCheck: solo macOS", () => {
+    expect(systemCheck("darwin").status).toBe("ok");
+    expect(systemCheck("linux")).toMatchObject({ status: "fail", detail: expect.stringContaining("linux") });
+  });
+
+  it("nodeCheck: 24 o superior", () => {
+    expect(nodeCheck("24.21.0")).toMatchObject({ status: "ok", detail: "24.21.0" });
+    expect(nodeCheck("25.0.1").status).toBe("ok");
+    expect(nodeCheck("22.11.0")).toMatchObject({ status: "fail", fix: expect.stringContaining("nvm install 24") });
+  });
+
+  it("ghAccountCheck: cuenta o cómo iniciar sesión", () => {
+    expect(ghAccountCheck("octocat")).toMatchObject({ status: "ok", detail: "sesión de octocat" });
+    expect(ghAccountCheck(undefined)).toMatchObject({ status: "fail", fix: "gh auth login" });
+  });
+
+  it("dockerCheck: Docker Desktop abierto", () => {
+    expect(dockerCheck({ exitCode: 0, stdout: "29.1.2\n", stderr: "" })).toMatchObject({ status: "ok", detail: "Docker 29.1.2" });
+    expect(dockerCheck({ exitCode: 1, stdout: "", stderr: "Cannot connect to the Docker daemon" })).toMatchObject({
+      status: "fail",
+      fix: expect.stringContaining("Docker Desktop"),
+    });
+    expect(dockerCheck({ exitCode: null, stdout: "", stderr: "", timedOut: true })).toMatchObject({
+      status: "fail",
+      detail: expect.stringMatching(/no respondió a tiempo/),
+    });
+    expect(dockerCheck(undefined)).toMatchObject({ status: "fail", detail: expect.stringMatching(/no está instalado/) });
+  });
+
+  it("claudeCheck: secret global anthropic en sbx", () => {
+    expect(claudeCheck("(global) service anthropic (oauth configured)\n").status).toBe("ok");
+    expect(claudeCheck("no secrets\n")).toMatchObject({ status: "fail", fix: expect.stringContaining("sbx run claude") });
+  });
+
+  it("reposCheck: repos activos o cómo activar uno", () => {
+    expect(reposCheck(["edcilo/web", "acme/api"])).toMatchObject({
+      status: "ok",
+      detail: "edcilo/web, acme/api (revisa cada uno con agent-runner doctor owner/name)",
+    });
+    expect(reposCheck([])).toMatchObject({ status: "ok", detail: expect.stringMatching(/ninguno.*init/) });
   });
 });

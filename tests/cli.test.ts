@@ -345,6 +345,12 @@ describe("agent-runner doctor", () => {
     await expect(parse("doctor", "web")).rejects.toThrow(/owner\/name/);
     expect(handlers.doctor).not.toHaveBeenCalled();
   });
+
+  it("sin repo revisa la Mac", async () => {
+    const { parse, handlers } = setup();
+    await parse("doctor");
+    expect(handlers.doctor).toHaveBeenCalledWith({ repo: undefined, sandboxTest: true });
+  });
 });
 
 describe("agent-runner sandbox check-token", () => {

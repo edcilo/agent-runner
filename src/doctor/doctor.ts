@@ -2,6 +2,7 @@ import type { InitGithubResult } from "../init/github.js";
 import { DEFAULT_WORKFLOWS_REPO, WORKFLOWS_REF } from "../version.js";
 import {
   accessCheck,
+  tokenScopesCheck,
   actionsPolicyCheck,
   cliVersionCheck,
   fileChecks,
@@ -36,6 +37,8 @@ export interface DoctorDeps {
   repo: string;
   /** Versión del CLI instalado. */
   version: string;
+  /** Scopes del token de gh; undefined si no es un token clásico. */
+  tokenScopes(): Promise<string[] | undefined>;
   /** `init` en simulación. */
   github(): Promise<InitGithubResult>;
   /** `workflowsRepo`: `workflows.repo` del config, si se pudo leer. */
@@ -83,6 +86,7 @@ export async function runDoctor(deps: DoctorDeps, options: DoctorOptions): Promi
     }
   };
 
+  await section("GitHub", deps.tokenScopes, (scopes) => [tokenScopesCheck(scopes)]);
   const github = await section("GitHub", deps.github, githubChecks);
   if (github?.outcome === "refused") return checks;
   const files = await section("Archivos", deps.files, ({ input }) => fileChecks(input));

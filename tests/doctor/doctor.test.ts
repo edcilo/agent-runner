@@ -33,6 +33,7 @@ function fakeDeps(overrides: Partial<DoctorDeps> = {}) {
       template: undefined,
     }),
     secretNames: async () => ["AGENT_GH_TOKEN", "AGENT_SANDBOX_GH_TOKEN"],
+    tokenScopes: async () => ["repo", "workflow", "project"],
     workflowsAccess: async () => ({ visibility: "public" }),
     actionsPolicy: async () => ({ enabled: true, allowedActions: "all" }),
     packageWorkflows: async () => ({ "run.yml": 'AGENT_RUNNER_REQUIRES: "0.2.0"' }),
@@ -91,7 +92,7 @@ describe("runDoctor", () => {
   it("un repo público corta el resto", async () => {
     const { deps, calls } = fakeDeps({ github: async () => ({ outcome: "refused", reason: "public-repo", repo: REPO }) });
     const checks = await runDoctor(deps, options);
-    expect(checks.map((check) => check.name)).toEqual(["Repo privado"]);
+    expect(checks.map((check) => check.name)).toEqual(["Token de gh", "Repo privado"]);
     expect(calls).toEqual([]);
   });
 
@@ -135,6 +136,12 @@ describe("runDoctor", () => {
     const checks = await runDoctor(deps, options);
     expect(checks.find((check) => check.name === "sbx")).toMatchObject({ status: "fail", fix: expect.stringMatching(/sbx login/) });
     expect(calls).toEqual([]);
+  });
+
+  it("empieza por los scopes del token de gh", async () => {
+    const { deps } = fakeDeps({ tokenScopes: async () => ["repo"] });
+    const checks = await runDoctor(deps, { ...options, sandboxTest: false });
+    expect(checks[0]).toMatchObject({ section: "GitHub", name: "Token de gh", status: "fail" });
   });
 
   it("revisa la política de Actions del repo con el repo de workflows y el tag mayor", async () => {
