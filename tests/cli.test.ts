@@ -246,6 +246,20 @@ describe("agent-runner init", () => {
     expect(exitCodes).toEqual([0]);
   });
 
+  it("--workflows elige el repo de los workflows reutilizables (owner/name)", async () => {
+    const { parse, handlers } = setup();
+
+    await parse("init", "acme/web", "--yes", "--workflows", "acme/agent-runner");
+
+    expect(handlers.init).toHaveBeenCalledWith({
+      repo: "acme/web",
+      dryRun: false,
+      yes: true,
+      answers: { workflowsRepo: "acme/agent-runner" },
+    });
+    await expect(parse("init", "acme/web", "--workflows", "agent-runner")).rejects.toThrow(/owner\/name/);
+  });
+
   it("con la sesión de Docker caducada imprime el reporte, una anotación de error y termina con 1", async () => {
     const { parse, output, exitCodes } = setup({
       maintain: vi.fn().mockResolvedValue({

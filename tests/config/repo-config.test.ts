@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { ConfigError } from "../../src/config/config.js";
 import { loadRepoConfig, parseRepoConfig, REPO_CONFIG_PATH, type RepoFiles } from "../../src/config/repo-config.js";
+import { DEFAULT_WORKFLOWS_REPO } from "../../src/version.js";
 
 const minimal = `
 allowlist: [edcilo]
@@ -16,6 +17,7 @@ describe("parseRepoConfig", () => {
       protectedBranches: ["main"],
       agent: { model: "claude-opus-5-5", timeoutMinutes: 45, protectedPaths: [".github/"] },
       sandbox: {},
+      workflows: { repo: DEFAULT_WORKFLOWS_REPO },
     });
   });
 
@@ -35,6 +37,8 @@ sandbox:
   verify: docker compose run --rm test
   image: node:22
   template: agent-node
+workflows:
+  repo: acme/agent-runner
 `);
 
     expect(config).toEqual({
@@ -49,7 +53,13 @@ sandbox:
         image: "node:22",
         template: "agent-node",
       },
+      workflows: { repo: "acme/agent-runner" },
     });
+  });
+
+  it("workflows.repo debe ser owner/name", () => {
+    expect(() => parseRepoConfig(`${minimal}workflows:\n  repo: agent-runner\n`)).toThrow(/workflows\.repo/);
+    expect(() => parseRepoConfig(`${minimal}workflows:\n  ref: v1\n`)).toThrow(/workflows.*ref/);
   });
 
   it("sin protectedBranches protege la rama destino de los PR", () => {

@@ -181,6 +181,7 @@ export function createProgram({
     .option("--setup <comando>", "sandbox.setup")
     .option("--verify <comando>", "sandbox.verify")
     .option("--image <imagen>", "sandbox.image")
+    .option("--workflows <owner/name>", "repo de los workflows reutilizables (por defecto, el del paquete)", parseRepo)
     .action(
       async (
         repo: string,
@@ -194,12 +195,13 @@ export function createProgram({
           setup?: string;
           verify?: string;
           image?: string;
+          workflows?: string;
         },
       ) =>
         guarded(async () => {
-          const { dryRun, yes, protected: protectedBranches, ...rest } = options;
+          const { dryRun, yes, protected: protectedBranches, workflows: workflowsRepo, ...rest } = options;
           const answers = Object.fromEntries(
-            Object.entries({ ...rest, protectedBranches }).filter(([, value]) => value !== undefined),
+            Object.entries({ ...rest, protectedBranches, workflowsRepo }).filter(([, value]) => value !== undefined),
           );
           const result = await handlers.init({ repo, dryRun: dryRun === true, yes: yes === true, answers });
           print(result.text);

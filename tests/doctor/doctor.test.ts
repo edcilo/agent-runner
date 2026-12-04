@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { runDoctor, type DoctorDeps } from "../../src/doctor/doctor.js";
 import type { InitGithubResult } from "../../src/init/github.js";
+import { DEFAULT_WORKFLOWS_REPO, WORKFLOWS_REF } from "../../src/version.js";
 
 const REPO = "edcilo/web";
 const github: InitGithubResult = {
@@ -132,6 +133,36 @@ describe("runDoctor", () => {
     const checks = await runDoctor(deps, options);
     expect(checks.find((check) => check.name === "sbx")).toMatchObject({ status: "fail", fix: expect.stringMatching(/sbx login/) });
     expect(calls).toEqual([]);
+  });
+
+  it("lee el acceso y la versión requerida del repo de workflows del config, en el tag mayor", async () => {
+    const read: string[] = [];
+    const { deps } = fakeDeps({
+      files: async () => ({
+        input: {
+          repo: REPO,
+          defaultBranch: "main",
+          config: { found: true, base: "main", baseExists: true },
+          planned: [],
+          initPr: undefined,
+        },
+        template: undefined,
+        workflowsRepo: "acme/agent-runner",
+      }),
+      accessLevel: async (workflowsRepo) => (read.push(`access ${workflowsRepo}`), "user"),
+      packageWorkflows: async (workflowsRepo, ref) => (read.push(`workflows ${workflowsRepo}@${ref}`), {}),
+    });
+
+    await runDoctor(deps, { ...options, sandboxTest: false });
+
+    expect(read).toEqual(["access acme/agent-runner", `workflows acme/agent-runner@${WORKFLOWS_REF}`]);
+  });
+
+  it("sin config usa el repo de workflows por defecto", async () => {
+    const read: string[] = [];
+    const { deps } = fakeDeps({ accessLevel: async (workflowsRepo) => (read.push(workflowsRepo), "user") });
+    await runDoctor(deps, { ...options, sandboxTest: false });
+    expect(read).toEqual([DEFAULT_WORKFLOWS_REPO]);
   });
 
   it("comprueba la plantilla propia si el config la declara", async () => {

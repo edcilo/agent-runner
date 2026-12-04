@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { MAC_CONFIG_KEYS } from "../config/config.js";
 import type { InitGithubResult } from "../init/github.js";
 import type { PlannedFile } from "../init/files.js";
-import { compareVersions, installCommand, PACKAGE_REPO } from "../version.js";
+import { compareVersions, DEFAULT_WORKFLOWS_REPO, installCommand, WORKFLOWS_REF } from "../version.js";
 
 /**
  * `doctor`: cada comprobación es una función pura sobre datos ya leídos; dice qué está mal y cómo
@@ -130,18 +130,18 @@ export function secretChecks(repo: string, existing: readonly string[]): Check[]
 
 // --- Paquete: acceso a los workflows reutilizables y versión del CLI ---
 
-export function accessCheck(level: string | undefined, repo: string): Check {
+export function accessCheck(level: string | undefined, repo: string, workflowsRepo = DEFAULT_WORKFLOWS_REPO): Check {
   const name = "Acceso a los workflows";
   const section = "Paquete";
   // Con access_level=user, GitHub solo deja llamar a los workflows desde repos del mismo dueño.
-  const packageOwner = PACKAGE_REPO.split("/")[0]!;
+  const packageOwner = workflowsRepo.split("/")[0]!;
   const owner = repo.split("/")[0]!;
   if (owner.toLowerCase() !== packageOwner.toLowerCase()) {
     return {
       section,
       name,
       status: "fail",
-      detail: `${repo} es de ${owner}: los workflows de ${PACKAGE_REPO} solo se pueden usar desde repos de ${packageOwner}`,
+      detail: `${repo} es de ${owner}: los workflows de ${workflowsRepo} solo se pueden usar desde repos de ${packageOwner}`,
       fix: `Usa un repo de ${packageOwner} (o transfiérelo a esa cuenta)`,
     };
   }
@@ -150,16 +150,16 @@ export function accessCheck(level: string | undefined, repo: string): Check {
       section,
       name,
       status: "warn",
-      detail: `no se pudo leer el acceso de ${PACKAGE_REPO} (hace falta admin en ese repo)`,
+      detail: `no se pudo leer el acceso de ${workflowsRepo} (hace falta admin en ese repo)`,
     };
   }
-  if (level === "user") return { section, name, status: "ok", detail: `${PACKAGE_REPO}: acceso a nivel usuario` };
+  if (level === "user") return { section, name, status: "ok", detail: `${workflowsRepo}: acceso a nivel usuario` };
   return {
     section,
     name,
     status: "fail",
-    detail: `${PACKAGE_REPO} tiene access_level=${level}; los repos no pueden usar sus workflows`,
-    fix: `gh api -X PUT repos/${PACKAGE_REPO}/actions/permissions/access -f access_level=user`,
+    detail: `${workflowsRepo} tiene access_level=${level}; los repos no pueden usar sus workflows`,
+    fix: `gh api -X PUT repos/${workflowsRepo}/actions/permissions/access -f access_level=user`,
   };
 }
 
@@ -171,17 +171,17 @@ export function requiredCliVersion(workflows: Record<string, string>): string | 
   return versions.sort(compareVersions).at(-1);
 }
 
-export function cliVersionCheck(installed: string, workflows: Record<string, string>): Check {
+export function cliVersionCheck(installed: string, workflows: Record<string, string>, ref = WORKFLOWS_REF): Check {
   const required = requiredCliVersion(workflows);
   const base = { section: "Paquete", name: "Versión del CLI" };
   if (required === undefined) return { ...base, status: "warn", detail: `${installed}; los workflows no piden versión` };
   if (compareVersions(installed, required) >= 0) {
-    return { ...base, status: "ok", detail: `${installed} (los workflows @v0 piden ${required})` };
+    return { ...base, status: "ok", detail: `${installed} (los workflows @${ref} piden ${required})` };
   }
   return {
     ...base,
     status: "fail",
-    detail: `la Mac tiene ${installed} y los workflows @v0 piden ${required}`,
+    detail: `la Mac tiene ${installed} y los workflows @${ref} piden ${required}`,
     fix: installCommand(required),
   };
 }

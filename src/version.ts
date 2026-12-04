@@ -5,8 +5,17 @@ export const VERSION = (
   JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string }
 ).version;
 
-/** Repo privado del paquete: workflows reutilizables e instalador. */
+/** Repo del paquete: instalador y, por defecto, los workflows reutilizables. */
 export const PACKAGE_REPO = "edcilo/agent-runner";
+
+/** Repo de los workflows reutilizables si `.github/agent-runner.yml` no indica otro (`workflows.repo`). */
+export const DEFAULT_WORKFLOWS_REPO = PACKAGE_REPO;
+
+/** Tag mayor móvil con el que los repos llaman a los workflows reutilizables: `v0`, `v1`… */
+export const workflowsRef = (version: string) => `v${version.split(".")[0]}`;
+
+/** Tag de los workflows que corresponde a este CLI. */
+export const WORKFLOWS_REF = workflowsRef(VERSION);
 
 /**
  * Descarga `scripts/install.sh` del repo privado con `gh` y lo ejecuta con la versión indicada. Se

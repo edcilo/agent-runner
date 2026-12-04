@@ -1,6 +1,6 @@
 name: Agent diagnose
 
-# Diagnóstico del entorno del runner (workflow reutilizable de agent-runner, @v0). Se lanza a mano
+# Diagnóstico del entorno del runner (workflow reutilizable de agent-runner, @{{workflowsRef}}). Se lanza a mano
 # (gh workflow run agent-diagnose.yml) o con `agent-runner doctor`, que activa check_token.
 on:
   workflow_dispatch:
@@ -14,7 +14,7 @@ permissions: {}
 
 jobs:
   diagnose:
-    uses: edcilo/agent-runner/.github/workflows/diagnose.yml@v0
+    uses: {{workflowsRepo}}/.github/workflows/diagnose.yml@{{workflowsRef}}
     with:
       check_token: ${{ inputs.check_token == true }}
     secrets:

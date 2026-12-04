@@ -1,7 +1,7 @@
 name: Agent merged
 
 # Al mergear un PR del agente en cualquier rama, cierra su issue (workflow reutilizable de
-# agent-runner, @v0). Solo para repos privados: en un repo público, un PR desde un fork podría
+# agent-runner, @{{workflowsRef}}). Solo para repos privados: en un repo público, un PR desde un fork podría
 # disparar este workflow en la Mac.
 on:
   pull_request:
@@ -16,7 +16,7 @@ jobs:
       github.event.pull_request.merged &&
       startsWith(github.event.pull_request.head.ref, 'agent/issue-') &&
       github.event.pull_request.head.repo.full_name == github.repository
-    uses: edcilo/agent-runner/.github/workflows/merged.yml@v0
+    uses: {{workflowsRepo}}/.github/workflows/merged.yml@{{workflowsRef}}
     with:
       pr: ${{ github.event.pull_request.number }}
     secrets:

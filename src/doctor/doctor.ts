@@ -1,4 +1,5 @@
 import type { InitGithubResult } from "../init/github.js";
+import { DEFAULT_WORKFLOWS_REPO, WORKFLOWS_REF } from "../version.js";
 import {
   accessCheck,
   cliVersionCheck,
@@ -34,12 +35,13 @@ export interface DoctorDeps {
   version: string;
   /** `init` en simulación. */
   github(): Promise<InitGithubResult>;
-  files(): Promise<{ input: FileChecksInput; template: string | undefined }>;
+  /** `workflowsRepo`: `workflows.repo` del config, si se pudo leer. */
+  files(): Promise<{ input: FileChecksInput; template: string | undefined; workflowsRepo?: string }>;
   secretNames(): Promise<string[]>;
-  /** `access_level` de los workflows del paquete; undefined si no se pudo leer. */
-  accessLevel(): Promise<string | undefined>;
-  /** Workflows reutilizables del paquete en `@v0`, por ruta. */
-  packageWorkflows(): Promise<Record<string, string>>;
+  /** `access_level` del repo de los workflows reutilizables; undefined si no se pudo leer. */
+  accessLevel(workflowsRepo: string): Promise<string | undefined>;
+  /** Workflows reutilizables del repo de workflows en el tag `ref`, por ruta. */
+  packageWorkflows(workflowsRepo: string, ref: string): Promise<Record<string, string>>;
   runnerLocal(): Promise<RunnerLocalInput>;
   /** `config.env` global de la Mac y el `.env` del runner. */
   macConfig(): Promise<MacConfigInput>;
@@ -80,8 +82,13 @@ export async function runDoctor(deps: DoctorDeps, options: DoctorOptions): Promi
   if (github?.outcome === "refused") return checks;
   const files = await section("Archivos", deps.files, ({ input }) => fileChecks(input));
   await section("Secrets", deps.secretNames, (names) => secretChecks(deps.repo, names));
-  await section("Paquete", deps.accessLevel, (level) => [accessCheck(level, deps.repo)]);
-  await section("Paquete", deps.packageWorkflows, (workflows) => [cliVersionCheck(deps.version, workflows)]);
+  const workflowsRepo = files?.workflowsRepo ?? DEFAULT_WORKFLOWS_REPO;
+  await section("Paquete", () => deps.accessLevel(workflowsRepo), (level) => [accessCheck(level, deps.repo, workflowsRepo)]);
+  await section(
+    "Paquete",
+    () => deps.packageWorkflows(workflowsRepo, WORKFLOWS_REF),
+    (workflows) => [cliVersionCheck(deps.version, workflows, WORKFLOWS_REF)],
+  );
   await section("Runner (Mac)", deps.runnerLocal, runnerLocalChecks);
   await section("Runner (Mac)", deps.macConfig, macConfigChecks);
   await section("Runner (GitHub)", deps.runners, (runners) => [runnerRemoteCheck(runners)]);

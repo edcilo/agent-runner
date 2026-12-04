@@ -42,6 +42,7 @@ import {
   initFiles,
   planFiles,
   resolveAnswers,
+  workflowsRepoConflict,
   type Ask,
   type InitAnswers,
 } from "./init/files.js";
@@ -75,7 +76,7 @@ import { createCommandRunner, runChecked } from "./system/command.js";
 import { doctorExitCode, formatDoctor, type TemplateImage } from "./doctor/checks.js";
 import { runDoctor, type DoctorDeps } from "./doctor/doctor.js";
 import { checkAgentToken, formatTokenCheck } from "./doctor/token-check.js";
-import { PACKAGE_REPO, VERSION } from "./version.js";
+import { VERSION } from "./version.js";
 
 export type SimulatedOutcome = "success" | "failure";
 
@@ -389,6 +390,7 @@ const answersFromConfig = (current: RepoConfig): InitAnswers => ({
   protectedBranches: current.protectedBranches,
   model: current.agent.model,
   ...current.sandbox,
+  workflowsRepo: current.workflows.repo,
 });
 
 /** Entorno de `init` y `doctor` en la Mac: AGENT_REPO del argumento y, sin GH_TOKEN, la sesión de `gh`. */
@@ -429,6 +431,8 @@ export async function initCommand({ repo, dryRun, yes, answers: flags }: InitCom
   const config = existing[REPO_CONFIG_PATH];
   if (config !== undefined) {
     answers = answersFromConfig(parseRepoConfig(config, ` (rama ${branch})`));
+    const conflict = workflowsRepoConflict(answers.workflowsRepo!, flags.workflowsRepo);
+    if (conflict) throw new ConfigError(conflict);
   } else {
     const stack = await detectStack({ names: rootNames, read });
     for (const note of stack.notes) console.error(`[agent-runner] ${note}`);
@@ -629,26 +633,27 @@ export async function doctorCommand({ repo, sandboxTest }: { repo: string; sandb
       return {
         input: { ...base, planned, config: { found: true as const, base: target, baseExists } },
         template: config.sandbox.template,
+        workflowsRepo: config.workflows.repo,
       };
     },
     async secretNames() {
       const { data } = await octokit.rest.actions.listRepoSecrets(ref);
       return data.secrets.map((secret) => secret.name);
     },
-    async accessLevel() {
-      const [owner, name] = PACKAGE_REPO.split("/") as [string, string];
+    async accessLevel(workflowsRepo) {
+      const [owner, name] = workflowsRepo.split("/") as [string, string];
       return octokit
         .request("GET /repos/{owner}/{repo}/actions/permissions/access", { owner, repo: name })
         .then(({ data }) => (data as { access_level?: string }).access_level)
         .catch(() => undefined);
     },
-    async packageWorkflows() {
-      const [owner, name] = PACKAGE_REPO.split("/") as [string, string];
-      const { data } = await octokit.rest.repos.getContent({ owner, repo: name, path: ".github/workflows", ref: "v0" });
+    async packageWorkflows(workflowsRepo, workflowsRef) {
+      const [owner, name] = workflowsRepo.split("/") as [string, string];
+      const { data } = await octokit.rest.repos.getContent({ owner, repo: name, path: ".github/workflows", ref: workflowsRef });
       const workflows: Record<string, string> = {};
       for (const entry of Array.isArray(data) ? data : []) {
         if (!entry.name.endsWith(".yml")) continue;
-        const { data: file } = await octokit.rest.repos.getContent({ owner, repo: name, path: entry.path, ref: "v0" });
+        const { data: file } = await octokit.rest.repos.getContent({ owner, repo: name, path: entry.path, ref: workflowsRef });
         if ("content" in file) workflows[entry.path] = Buffer.from(file.content, "base64").toString("utf8");
       }
       return workflows;

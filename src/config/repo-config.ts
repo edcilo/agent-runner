@@ -1,5 +1,6 @@
 import { parse, YAMLParseError } from "yaml";
 import { z } from "zod";
+import { DEFAULT_WORKFLOWS_REPO } from "../version.js";
 import { ConfigError } from "./config.js";
 
 /** Configuración del flujo, versionada en cada repositorio. */
@@ -24,6 +25,8 @@ export interface RepoConfig {
   protectedBranches: string[];
   agent: { model: string; timeoutMinutes: number; protectedPaths: string[] };
   sandbox: SandboxSettings;
+  /** Repo (`owner/name`) de los workflows reutilizables que llaman los `agent-*.yml`. */
+  workflows: { repo: string };
 }
 
 /** Lectura de archivos del repositorio en GitHub. */
@@ -37,6 +40,7 @@ const login = z.string().regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/, "no es un 
 // Nombres de rama sin espacios ni caracteres que git rechaza.
 const branch = z.string().regex(/^(?!\/)(?!.*\.\.)[^\s~^:?*[\\]+(?<![/.])$/, "no es un nombre de rama válido");
 const command = z.string().trim().min(1, "no puede estar vacío");
+const repoName = z.string().regex(/^[\w.-]+\/[\w.-]+$/, "debe tener el formato owner/name");
 
 const schema = z
   .strictObject({
@@ -54,6 +58,9 @@ const schema = z
     sandbox: z
       .strictObject({ setup: command, verify: command, image: command, template: command }).partial()
       .default({}),
+    workflows: z
+      .strictObject({ repo: repoName.default(DEFAULT_WORKFLOWS_REPO) })
+      .default({ repo: DEFAULT_WORKFLOWS_REPO }),
   })
   .transform(({ protectedBranches, ...config }) => ({
     ...config,

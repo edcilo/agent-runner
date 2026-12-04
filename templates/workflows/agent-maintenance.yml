@@ -1,6 +1,6 @@
 name: Agent maintenance
 
-# Mantenimiento del agente en el repo (workflow reutilizable de agent-runner, @v0).
+# Mantenimiento del agente en el repo (workflow reutilizable de agent-runner, @{{workflowsRef}}).
 on:
   schedule:
     # Cada hora, al minuto 23 (fuera de la hora en punto, cuando GitHub tiene más carga).
@@ -20,7 +20,7 @@ jobs:
     concurrency:
       group: agent-maintenance
       cancel-in-progress: false
-    uses: edcilo/agent-runner/.github/workflows/maintenance.yml@v0
+    uses: {{workflowsRepo}}/.github/workflows/maintenance.yml@{{workflowsRef}}
     with:
       # En una ejecución programada no hay inputs: cambios reales.
       dry_run: ${{ inputs.dry_run == true }}

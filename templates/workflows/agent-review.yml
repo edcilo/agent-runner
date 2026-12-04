@@ -1,7 +1,7 @@
 name: Agent review
 
 # `agent:ready` en un PR del agente: el agente vuelve a trabajar sobre su rama para atender los
-# comentarios de la revisión (workflow reutilizable de agent-runner, @v0). Solo para repos privados:
+# comentarios de la revisión (workflow reutilizable de agent-runner, @{{workflowsRef}}). Solo para repos privados:
 # en un repo público, un PR desde un fork podría disparar este workflow en la Mac.
 on:
   pull_request:
@@ -21,7 +21,7 @@ jobs:
     concurrency:
       group: agent-review-${{ github.event.pull_request.number }}
       cancel-in-progress: false
-    uses: edcilo/agent-runner/.github/workflows/review.yml@v0
+    uses: {{workflowsRepo}}/.github/workflows/review.yml@{{workflowsRef}}
     with:
       pr: ${{ github.event.pull_request.number }}
       sender: ${{ github.event.sender.login }}

@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import type { Octokit } from "octokit";
 import { MODEL_LABELS } from "../config/models.js";
 import { REPO_CONFIG_PATH } from "../config/repo-config.js";
+import { DEFAULT_WORKFLOWS_REPO, WORKFLOWS_REF } from "../version.js";
 
 /** `init`, archivos: `agent-runner.yml`, workflows, Issue Form, MANUAL y `CLAUDE.md`, por PR o commit directo. */
 
@@ -128,6 +129,20 @@ export interface InitAnswers {
   setup?: string | undefined;
   verify?: string | undefined;
   image?: string | undefined;
+  /** Repo de los workflows reutilizables (`--workflows`); sin valor, el de siempre. No se pregunta. */
+  workflowsRepo?: string | undefined;
+}
+
+/**
+ * `init` no modifica un `agent-runner.yml` existente: si `--workflows` pide otro repo que el del
+ * config, se explica dónde cambiarlo. Devuelve el mensaje, o undefined si no hay conflicto.
+ */
+export function workflowsRepoConflict(configured: string, flag: string | undefined): string | undefined {
+  if (flag === undefined || flag.toLowerCase() === configured.toLowerCase()) return undefined;
+  return (
+    `--workflows ${flag} no coincide con workflows.repo (${configured}) de ${REPO_CONFIG_PATH}, que init no ` +
+    `modifica. Cámbialo en ese archivo (workflows.repo) y vuelve a correr init.`
+  );
 }
 
 /** Pregunta con un valor sugerido; devuelve lo escrito (vacío = aceptar la sugerencia). */
@@ -169,6 +184,8 @@ export async function resolveAnswers(defaults: InitAnswers, flags: Partial<InitA
     const value = (await pick(key, question, "optional")) as string | undefined;
     if (value !== undefined) answers[key] = value;
   }
+  const workflowsRepo = flags.workflowsRepo ?? defaults.workflowsRepo;
+  if (workflowsRepo !== undefined) answers.workflowsRepo = workflowsRepo;
 
   const models = Object.values(MODEL_LABELS);
   if (!models.includes(answers.model)) {
@@ -208,6 +225,14 @@ export function renderRepoConfig(answers: InitAnswers, project: number): string 
     "#   image: imagen para `docker run` si el repo no tiene Docker propio",
     sandbox.length === 0 ? "sandbox: {}" : "sandbox:",
     ...sandbox.map((key) => `  ${key}: ${JSON.stringify(answers[key])}`),
+    ...(answers.workflowsRepo !== undefined && answers.workflowsRepo !== DEFAULT_WORKFLOWS_REPO
+      ? [
+          "",
+          `# Repo de los workflows reutilizables que llaman los agent-*.yml (por defecto, ${DEFAULT_WORKFLOWS_REPO}).`,
+          "workflows:",
+          `  repo: ${JSON.stringify(answers.workflowsRepo)}`,
+        ]
+      : []),
     "",
   ].join("\n");
 }
@@ -267,6 +292,8 @@ export function planFiles({ repo, project, answers, existing, hasAgentsMd }: Pla
     baseYaml: JSON.stringify(answers.base),
     allowlist: answers.allowlist.map((login) => `\`${login}\``).join(", "),
     timeoutMinutes: String(TIMEOUT_MINUTES),
+    workflowsRepo: answers.workflowsRepo ?? DEFAULT_WORKFLOWS_REPO,
+    workflowsRef: WORKFLOWS_REF,
   };
   const plan = (path: string, content: string): PlannedFile => {
     const current = existing[path];

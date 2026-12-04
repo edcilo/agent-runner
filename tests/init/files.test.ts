@@ -10,10 +10,12 @@ import {
   planFiles,
   renderRepoConfig,
   resolveAnswers,
+  workflowsRepoConflict,
   type InitAnswers,
   type InitFilesGateway,
   type PlanInput,
 } from "../../src/init/files.js";
+import { DEFAULT_WORKFLOWS_REPO, WORKFLOWS_REF } from "../../src/version.js";
 
 const tree = (files: Record<string, string>) => ({
   names: Object.keys(files),
@@ -117,13 +119,36 @@ describe("renderRepoConfig", () => {
       protectedBranches: ["main", "develop"],
       agent: { model: "claude-opus-5-5", timeoutMinutes: 45, protectedPaths: [".github/"] },
       sandbox: { setup: answers.setup, image: "node:24-alpine" },
+      workflows: { repo: DEFAULT_WORKFLOWS_REPO },
     });
+  });
+
+  it("con otro repo de workflows lo guarda en workflows.repo; con el de siempre no agrega la clave", () => {
+    const custom = renderRepoConfig({ ...answers, workflowsRepo: "acme/agent-runner" }, 7);
+    expect(parseRepoConfig(custom).workflows).toEqual({ repo: "acme/agent-runner" });
+
+    const usual = renderRepoConfig({ ...answers, workflowsRepo: DEFAULT_WORKFLOWS_REPO }, 7);
+    expect(usual).not.toContain("workflows:");
+    expect(renderRepoConfig(answers, 7)).not.toContain("workflows:");
   });
 
   it("sin entorno deja sandbox vacío", () => {
     const text = renderRepoConfig({ ...answers, setup: undefined, image: undefined }, 7);
 
     expect(parseRepoConfig(text).sandbox).toEqual({});
+  });
+});
+
+describe("workflowsRepoConflict", () => {
+  it("con un config existente, --workflows distinto es un error que explica dónde cambiarlo", () => {
+    expect(workflowsRepoConflict("edcilo/agent-runner", "acme/agent-runner")).toMatch(
+      /workflows\.repo.*\.github\/agent-runner\.yml/,
+    );
+  });
+
+  it("sin --workflows o con el mismo repo no hay conflicto", () => {
+    expect(workflowsRepoConflict("acme/agent-runner", undefined)).toBeUndefined();
+    expect(workflowsRepoConflict("acme/agent-runner", "Acme/agent-runner")).toBeUndefined();
   });
 });
 
@@ -180,6 +205,25 @@ describe("planFiles", () => {
     expect(manual.content).toContain("[Agent – web](https://github.com/users/edcilo/projects/7)");
     expect(manual.content).toContain("AGENT_REPO=edcilo/web");
     expect(manual.content).not.toContain("{{");
+  });
+
+  it("los workflows llaman a los reutilizables del repo de workflows en el tag mayor", () => {
+    const callers = (input: PlanInput) =>
+      planFiles(input).filter((f) => f.path.startsWith(".github/workflows/agent-"));
+
+    for (const file of callers(baseInput)) {
+      expect(file.content).toMatch(new RegExp(`uses: ${DEFAULT_WORKFLOWS_REPO}/\\.github/workflows/[\\w-]+\\.yml@${WORKFLOWS_REF}\\n`));
+      expect(file.content).not.toMatch(/\{\{\w+\}\}/);
+    }
+
+    const fork = { ...baseInput, answers: { ...answers, workflowsRepo: "acme/agent-runner" } };
+    for (const file of callers(fork)) {
+      expect(file.content).toContain(`uses: acme/agent-runner/.github/workflows/`);
+      expect(file.content).not.toContain(DEFAULT_WORKFLOWS_REPO);
+    }
+    const manual = planFiles(fork).find((f) => f.path === "MANUAL.md")!;
+    expect(manual.content).toContain("https://github.com/acme/agent-runner");
+    expect(manual.content).not.toContain("(privado)");
   });
 
   it("el placeholder de Rama destino es la base configurada", () => {

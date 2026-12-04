@@ -289,8 +289,10 @@ Los workflows reutilizables (`@v0`) se actualizan solos al publicarse una versi�
 #  3. Runner y secrets: escribe ~/.agent-runner/<owner>/<repo>/install-runner.sh (o migrate-runner.sh si
 #     detecta el runner anterior del repo en ~/actions-runner) para que lo ejecutes desde tu terminal, y lista
 #     los `gh secret set` que faltan. init no cambia la Mac ni maneja valores de tokens.
+# --workflows owner/name: repo de los workflows reutilizables (por defecto edcilo/agent-runner; para un fork).
+# Se guarda en workflows.repo del config; con un config existente, se cambia en ese archivo.
 agent-runner init <owner/name> [--dry-run] [--yes] [--allowlist a,b] [--base <rama>] [--protected a,b]
-                  [--model <id>] [--setup <cmd>] [--verify <cmd>] [--image <imagen>]
+                  [--model <id>] [--setup <cmd>] [--verify <cmd>] [--image <imagen>] [--workflows <owner/name>]
 
 # Comprueba que un repo esté listo y dice qué falta y cómo arreglarlo (código 1 si algo falla). Mismo token
 # que init (GH_TOKEN o la sesión de `gh`). Revisa: lo de init (en simulación), el config, la rama destino y
@@ -383,6 +385,7 @@ Versionada con el código. El orquestador la lee **siempre desde la rama por def
 | `sandbox.verify` | No | — (cómo verificar con el Docker del repositorio, p. ej. `docker compose run --rm test`; tiene prioridad sobre `image`) |
 | `sandbox.image` | No | — (imagen oficial, p. ej. `node:22`, que el agente usa con `docker run --rm -v "$PWD":/work -w /work <imagen> <comando>` si el repo no tiene Docker) |
 | `sandbox.template` | No | — (plantilla propia de `sbx`, solo como optimización) |
+| `workflows.repo` | No | `edcilo/agent-runner` (repo `owner/name` de los workflows reutilizables que llaman los `agent-*.yml`, p. ej. un fork; `init --workflows` lo escribe y `doctor` compara los archivos con él) |
 
 Sin `verify` ni `image`, el agente usa lo que ya hay en el sandbox. En ningún caso adivina el stack ni instala lenguajes por su cuenta: si no puede verificar, abre el PR en borrador.
 
@@ -438,7 +441,7 @@ Cada repo tiene su runner `mac-agent` (etiqueta `agent`) en `~/.agent-runner/<ow
 
 ### Workflows
 
-Los workflows viven en este repo como **reutilizables** (`on: workflow_call`, en [`.github/workflows/`](.github/workflows/)). Cada repo tiene unos `agent-*.yml` cortos que declaran el trigger, el `if`, el `concurrency` y los `permissions`, y llaman al reutilizable con `@v0`. El job corre en el runner self-hosted del repo que llama.
+Los workflows viven en este repo como **reutilizables** (`on: workflow_call`, en [`.github/workflows/`](.github/workflows/)). Cada repo tiene unos `agent-*.yml` cortos que declaran el trigger, el `if`, el `concurrency` y los `permissions`, y llaman al reutilizable del repo de workflows (`workflows.repo`, por defecto este) con el tag mayor de la versión del CLI (`@v0` en las 0.x). El job corre en el runner self-hosted del repo que llama.
 
 | Reutilizable | Lo llama | Qué hace |
 |---|---|---|

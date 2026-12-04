@@ -153,6 +153,14 @@ describe("accessCheck", () => {
     expect(check.detail).toMatch(/acme.*edcilo/);
     expect(accessCheck("user", "EdCilo/web").status).toBe("ok");
   });
+
+  it("usa el repo de workflows configurado", () => {
+    expect(accessCheck("user", "acme/web", "acme/agent-runner")).toMatchObject({
+      status: "ok",
+      detail: "acme/agent-runner: acceso a nivel usuario",
+    });
+    expect(accessCheck("none", "acme/web", "acme/agent-runner").fix).toContain("repos/acme/agent-runner/");
+  });
 });
 
 describe("cliVersionCheck", () => {
@@ -174,6 +182,10 @@ describe("cliVersionCheck", () => {
 
   it("un CLI igual o más nuevo está bien", () => {
     expect(cliVersionCheck("0.2.0", workflows).status).toBe("ok");
+  });
+
+  it("nombra el tag de los workflows", () => {
+    expect(cliVersionCheck("1.0.0", workflows, "v1").detail).toBe("1.0.0 (los workflows @v1 piden 0.2.0)");
   });
 });
 

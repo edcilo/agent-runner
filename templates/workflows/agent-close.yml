@@ -1,6 +1,6 @@
 name: Agent close
 
-# Al cerrarse un issue, quita sus etiquetas agent:* (workflow reutilizable de agent-runner, @v0).
+# Al cerrarse un issue, quita sus etiquetas agent:* (workflow reutilizable de agent-runner, @{{workflowsRef}}).
 on:
   issues:
     types: [closed]
@@ -15,7 +15,7 @@ jobs:
     concurrency:
       group: agent-issue-${{ github.event.issue.number }}
       cancel-in-progress: false
-    uses: edcilo/agent-runner/.github/workflows/close.yml@v0
+    uses: {{workflowsRepo}}/.github/workflows/close.yml@{{workflowsRef}}
     with:
       issue: ${{ github.event.issue.number }}
     secrets:

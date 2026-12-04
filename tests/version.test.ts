@@ -1,11 +1,19 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { compareVersions, requiredVersionProblem, VERSION } from "../src/version.js";
+import { compareVersions, requiredVersionProblem, VERSION, WORKFLOWS_REF, workflowsRef } from "../src/version.js";
 
 describe("VERSION", () => {
   it("es la de package.json", () => {
     const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
     expect(VERSION).toBe(pkg.version);
+  });
+});
+
+describe("workflowsRef", () => {
+  it("es el tag mayor de la versión: los workflows se llaman con @v<mayor>", () => {
+    expect(workflowsRef("0.4.1")).toBe("v0");
+    expect(workflowsRef("1.0.0")).toBe("v1");
+    expect(WORKFLOWS_REF).toBe(workflowsRef(VERSION));
   });
 });
 

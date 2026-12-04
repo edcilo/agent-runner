@@ -195,4 +195,4 @@ Muestra el estado (preparando, en curso, terminada o interrumpida), cuánto llev
 
 ---
 
-Más detalle técnico: README de [`agent-runner`](https://github.com/edcilo/agent-runner) (privado). Este archivo lo genera `agent-runner init`.
+Más detalle técnico: README de [`agent-runner`](https://github.com/{{workflowsRepo}}). Este archivo lo genera `agent-runner init`.

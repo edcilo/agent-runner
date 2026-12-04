@@ -62,10 +62,14 @@ describe("plantillas de callers (templates/workflows)", () => {
     expect(callers.map((name) => name.replace(/^agent-/, "")).sort()).toEqual(files.sort());
   });
 
-  it.each(callers)("%s llama a su reutilizable @v0 con los inputs y secrets que declara", (name) => {
-    const caller = parse(readFileSync(new URL(name, templates), "utf8")) as Caller;
+  it.each(callers)("%s llama a su reutilizable del repo y tag configurados, con los inputs y secrets que declara", (name) => {
+    // Las plantillas no son YAML válido hasta reemplazar sus variables (`{{…}}`).
+    const text = readFileSync(new URL(name, templates), "utf8")
+      .replaceAll("{{workflowsRepo}}", "WORKFLOWS_REPO")
+      .replaceAll("{{workflowsRef}}", "WORKFLOWS_REF");
+    const caller = parse(text) as Caller;
     for (const job of Object.values(caller.jobs)) {
-      const match = /^edcilo\/agent-runner\/\.github\/workflows\/([\w-]+\.yml)@v0$/.exec(job.uses ?? "");
+      const match = /^WORKFLOWS_REPO\/\.github\/workflows\/([\w-]+\.yml)@WORKFLOWS_REF$/.exec(job.uses ?? "");
       expect(match, job.uses).not.toBeNull();
       const call = (load(match![1]!) as unknown as Reusable).on.workflow_call ?? {};
       for (const kind of ["inputs", "secrets"] as const) {
@@ -81,7 +85,8 @@ describe("plantillas de callers (templates/workflows)", () => {
 
 // agent-review.yml corre en la Mac con un evento de PR: solo con la etiqueta y ramas del agente del mismo repo.
 describe("plantilla agent-review.yml", () => {
-  const caller = parse(readFileSync(new URL("../templates/workflows/agent-review.yml", import.meta.url), "utf8")) as {
+  const text = readFileSync(new URL("../templates/workflows/agent-review.yml", import.meta.url), "utf8").replace(/\{\{\w+\}\}/g, "X");
+  const caller = parse(text) as {
     on: Record<string, { types?: string[] }>;
     permissions: unknown;
     jobs: Record<string, { if?: string }>;
@@ -97,5 +102,18 @@ describe("plantilla agent-review.yml", () => {
     expect(condition).toContain("github.event.label.name == 'agent:ready'");
     expect(condition).toContain("startsWith(github.event.pull_request.head.ref, 'agent/issue-')");
     expect(condition).toContain("github.event.pull_request.head.repo.full_name == github.repository");
+  });
+});
+
+// Cualquier persona puede usar el paquete: la cuenta del repo de workflows solo está en su valor por defecto.
+describe("sin la cuenta del autor fija", () => {
+  const sources = (dir: string): string[] =>
+    readdirSync(new URL(dir, import.meta.url), { recursive: true, encoding: "utf8" })
+      .filter((name) => /\.(ts|ya?ml|md|sh|template)$/.test(name))
+      .map((name) => `${dir}${name}`);
+
+  it.each([...sources("../src/"), ...sources("../templates/")])("%s no menciona edcilo", (path) => {
+    if (path === "../src/version.ts") return;
+    expect(readFileSync(new URL(path, import.meta.url), "utf8")).not.toMatch(/edcilo/i);
   });
 });

@@ -1,6 +1,6 @@
 name: Agent run
 
-# Llama al workflow reutilizable de agent-runner (@v0). Aquí quedan el trigger, el filtro de la
+# Llama al workflow reutilizable de agent-runner (@{{workflowsRef}}). Aquí quedan el trigger, el filtro de la
 # etiqueta, el concurrency y los permisos; el job corre en el runner self-hosted del repo.
 on:
   issues:
@@ -18,7 +18,7 @@ jobs:
     concurrency:
       group: agent-issue-${{ github.event.issue.number }}
       cancel-in-progress: false
-    uses: edcilo/agent-runner/.github/workflows/run.yml@v0
+    uses: {{workflowsRepo}}/.github/workflows/run.yml@{{workflowsRef}}
     with:
       issue: ${{ github.event.issue.number }}
       sender: ${{ github.event.sender.login }}
