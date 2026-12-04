@@ -1,5 +1,6 @@
 import type { Octokit } from "octokit";
 import { AGENT_COMMENT_MARKER, parseIssueBody, type Task } from "./task.js";
+import { repoMessages } from "../orchestrator/messages.js";
 
 /** Subconjunto de la respuesta REST de un issue que usa el orquestador. */
 export interface RawIssue {
@@ -55,7 +56,7 @@ export function labelNames(issue: Pick<RawIssue, "labels">): string[] {
 export async function fetchTask(gateway: IssueGateway, number: number): Promise<Task> {
   const issue = await gateway.getIssue(number);
   if (issue.pull_request) {
-    throw new Error(`#${number} es un pull request, no un issue`);
+    throw new Error(repoMessages().errors.isPr(number));
   }
 
   const comments = await gateway.listComments(number);

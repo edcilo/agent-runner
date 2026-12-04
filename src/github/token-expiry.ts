@@ -1,4 +1,5 @@
 import type { Octokit } from "octokit";
+import { INVALID_CELLS, repoMessages } from "../orchestrator/messages.js";
 import type { RepoRef } from "./issues.js";
 
 export interface ExpiringToken {
@@ -9,7 +10,7 @@ export interface ExpiringToken {
   daysLeft: number;
 }
 
-export const TOKEN_ROTATION_TITLE = "Rotar tokens del agente";
+export { TOKEN_ROTATION_TITLES } from "../orchestrator/messages.js";
 
 /** `GitHub-Authentication-Token-Expiration` (p. ej. `2027-01-06 18:50:12 UTC`) → ms. */
 export function parseTokenExpiration(header: string | undefined): number | undefined {
@@ -29,22 +30,14 @@ export async function readTokenExpiration(octokit: Pick<Octokit, "request">): Pr
   return parseTokenExpiration(header);
 }
 
-const ROTATION_STEPS: Record<string, string> = {
-  AGENT_GH_TOKEN:
-    "**`AGENT_GH_TOKEN`** (orquestador): PAT *classic* con scopes `repo` y `project`, en " +
-    "https://github.com/settings/tokens.",
-  AGENT_SANDBOX_GH_TOKEN:
-    "**`AGENT_SANDBOX_GH_TOKEN`** (agente): PAT *fine-grained* solo para este repositorio, con " +
-    "Contents (lectura y escritura), Pull requests (lectura y escritura) y Metadata (lectura), en " +
-    "https://github.com/settings/personal-access-tokens.",
-};
+const t = () => repoMessages().tokens;
 
 /** Fila de la tabla para un token que GitHub rechaza (401): lo lee `doctor` en el issue abierto. */
-const invalidRow = (name: string) => `| \`${name}\` | — | inválido |`;
+const invalidRow = (name: string) => `| \`${name}\` | — | ${t().invalid} |`;
 
-/** El issue abierto incluye algún token inválido (no solo por vencer). */
+/** El issue abierto incluye algún token inválido (no solo por vencer), en cualquier idioma. */
 export function hasInvalidTokens(body: string): boolean {
-  return /\| — \| inválido \|/.test(body);
+  return INVALID_CELLS.some((cell) => body.includes(`| — | ${cell} |`));
 }
 
 export function tokenRotationIssue(
@@ -55,43 +48,40 @@ export function tokenRotationIssue(
   title: string;
   body: string;
 } {
+  const m = t();
   const rows = [
     ...invalid.map(invalidRow),
     ...tokens.map(
       ({ name, expiresAt, daysLeft }) =>
-        `| \`${name}\` | ${new Date(expiresAt).toISOString().slice(0, 10)} | ${daysLeft < 0 ? "vencido" : daysLeft} |`,
+        `| \`${name}\` | ${new Date(expiresAt).toISOString().slice(0, 10)} | ${daysLeft < 0 ? m.expired : daysLeft} |`,
     ),
   ];
-  const steps = Object.values(ROTATION_STEPS).map((step) => `- ${step}`);
-  const commands = Object.keys(ROTATION_STEPS).map((name) => `gh secret set ${name} -R ${owner}/${repo}`);
+  const steps = Object.values(m.steps).map((step) => `- ${step}`);
+  const commands = Object.keys(m.steps).map((name) => `gh secret set ${name} -R ${owner}/${repo}`);
   const intro =
-    invalid.length > 0
-      ? "🔑 **Tokens del agente inválidos.** GitHub rechaza " +
-        `${invalid.map((name) => `\`${name}\``).join(" y ")} ("Bad credentials"): venció, se revocó, se regeneró o ` +
-        "el secret tiene otro valor. Mientras tanto, el orquestador o el agente no funcionan."
-      : "🔑 **Tokens del agente por vencer.** Sin ellos, el orquestador o el agente dejan de funcionar.";
+    invalid.length > 0 ? m.invalidIntro(invalid.map((name) => `\`${name}\``).join(m.and)) : m.expiringIntro;
   const body = [
     intro,
     "",
-    "| Secret | Vence | Días restantes |",
+    m.table,
     "|---|---|---|",
     ...rows,
     "",
-    "**Cómo rotarlos** (genera el nuevo con los mismos permisos y una fecha de vencimiento):",
+    m.how,
     "",
     ...steps,
     "",
-    "Luego guárdalo en Actions desde una terminal (pide el valor sin mostrarlo):",
+    m.store,
     "",
     "```sh",
     ...commands,
     "```",
     "",
-    "El mantenimiento actualiza este issue cada hora y lo cierra solo cuando los tokens funcionen y ninguno esté por vencer.",
+    m.footer,
   ].join("\n");
-  return { title: TOKEN_ROTATION_TITLE, body };
+  return { title: m.title, body };
 }
 
 export function tokensResolvedComment(): string {
-  return "✅ Los tokens del agente funcionan y ninguno está por vencer. Se cierra este issue.";
+  return t().resolved;
 }

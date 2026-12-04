@@ -5,9 +5,10 @@ import { commentTemplates, type CommentGateway, type RunContext } from "../githu
 import { labelNames, type IssueGateway } from "../github/issues.js";
 import { applyAgentState, type LabelGateway } from "../github/labels.js";
 import type { PullRequestFinder } from "../github/pulls.js";
-import { FAILURE_HINTS } from "../sandbox/failures.js";
+import { failureHints } from "../sandbox/failures.js";
 import { agentBranch } from "../sandbox/prompts.js";
 import type { SbxClient } from "../sandbox/sbx.js";
+import { repoMessages } from "./messages.js";
 
 export interface RecoverDeps {
   config: Config;
@@ -37,11 +38,11 @@ export async function recoverTask(deps: RecoverDeps, issueNumber: number): Promi
 
   const labels = labelNames(await deps.issues.getIssue(issueNumber));
   if (!labels.includes(config.labels.working)) {
-    log(`#${issueNumber}: no está en ${config.labels.working}; el issue no se modifica`);
+    log(repoMessages().log.notWorking(issueNumber, config.labels.working));
     return { outcome: "skipped", reason: "not-working", sandboxRemoved };
   }
 
-  log(`#${issueNumber}: ejecución interrumpida; se marca como fallida`);
+  log(repoMessages().log.interrupted(issueNumber));
   await applyAgentState(deps.labels, issueNumber, labels, "failed", config.labels);
   await deps.board.moveIssue(issueNumber, "blocked");
 
@@ -53,9 +54,8 @@ export async function recoverTask(deps: RecoverDeps, issueNumber: number): Promi
   await deps.comments.createComment(
     issueNumber,
     commentTemplates.failed(deps.run, {
-      reason:
-        "La ejecución se interrumpió antes de terminar (job cancelado, tiempo del job agotado, o reinicio o apagado de la Mac).",
-      hint: FAILURE_HINTS.interrupted,
+      reason: repoMessages().reasons.interrupted,
+      hint: failureHints().interrupted,
       ...(found ? { branchUrl: found.url } : {}),
       ...(pr ? { prUrl: pr.url } : {}),
     }),
@@ -68,10 +68,10 @@ async function removeSandbox(deps: RecoverDeps, issueNumber: number): Promise<bo
   try {
     if (!(await deps.sbx.list()).includes(name)) return false;
     await deps.sbx.remove(name);
-    deps.log(`#${issueNumber}: sandbox ${name} eliminado`);
+    deps.log(repoMessages().log.sandboxRemoved(issueNumber, name));
     return true;
   } catch (error) {
-    deps.log(`#${issueNumber}: no se pudo eliminar ${name}: ${(error as Error).message}`);
+    deps.log(repoMessages().log.removeFailed(issueNumber, name, (error as Error).message));
     return false;
   }
 }

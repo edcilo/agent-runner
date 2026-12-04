@@ -3,6 +3,7 @@ import type { PullRequestReviewReader } from "../github/pr-review.js";
 import type { PullRequestFinder } from "../github/pulls.js";
 import { agentBranch } from "../sandbox/prompts.js";
 import type { PreviousWork } from "./task-file.js";
+import { repoMessages } from "./messages.js";
 
 export interface PreviousWorkDeps {
   branches: Pick<BranchFinder, "find">;
@@ -29,7 +30,7 @@ export function createPreviousWorkLookup(deps: PreviousWorkDeps): (issueNumber: 
       return { ...work, review: await deps.reviews.read(pr.number) };
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
-      deps.log(`#${issueNumber}: no se pudo leer la revisión del PR #${pr.number}: ${reason}`);
+      deps.log(repoMessages().log.reviewRead(issueNumber, pr.number, reason));
       return work;
     }
   };

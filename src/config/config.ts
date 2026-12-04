@@ -4,6 +4,7 @@ import { z } from "zod";
 import { repoPaths, repoSandboxName } from "./paths.js";
 import type { RepoConfig, SandboxSettings } from "./repo-config.js";
 import { cliMessages } from "../messages.js";
+import type { Lang } from "../i18n/index.js";
 
 const c = () => cliMessages().config;
 
@@ -72,6 +73,8 @@ export interface Config {
   workDir: string;
   protectedBranches: string[];
   sandbox: SandboxSettings;
+  /** Idioma de lo que ve el repo (`language` en `.github/agent-runner.yml`). */
+  language: Lang;
   agent: MacConfig["agent"] & {
     model: string;
     timeoutMs: number;
@@ -169,6 +172,7 @@ export function combineConfig(mac: MacConfig, repo: RepoConfig): Config {
     workDir: mac.workDir,
     protectedBranches: repo.protectedBranches,
     sandbox: repo.sandbox,
+    language: repo.language,
     agent: {
       ...mac.agent,
       model: repo.agent.model,

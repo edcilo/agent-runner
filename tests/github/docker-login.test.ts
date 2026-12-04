@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { DOCKER_LOGIN_TITLE, dockerLoginIssue, dockerLoginResolvedComment } from "../../src/github/docker-login.js";
+import { DOCKER_LOGIN_TITLES, dockerLoginIssue, dockerLoginResolvedComment } from "../../src/github/docker-login.js";
 
 const raw = '"sbx ls" terminó con código 1: error: not signed in to Docker';
 
 describe("dockerLoginIssue", () => {
   it("usa el título fijo con el que se deduplica", () => {
-    expect(DOCKER_LOGIN_TITLE).toBe("Iniciar sesión en Docker (`sbx login`)");
-    expect(dockerLoginIssue(raw).title).toBe(DOCKER_LOGIN_TITLE);
+    expect(dockerLoginIssue(raw).title).toBe("Iniciar sesión en Docker (`sbx login`)");
+    expect(DOCKER_LOGIN_TITLES).toContain(dockerLoginIssue(raw).title);
   });
 
   it("explica qué pasó, qué hacer en la Mac y que se cierra solo", () => {

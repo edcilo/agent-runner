@@ -12,11 +12,12 @@ import { fetchTask, type IssueGateway } from "../github/issues.js";
 import { allowedReview, hasReviewFeedback, lastActivityAt } from "../github/pr-review.js";
 import { applyAgentState, clearFlag, type LabelGateway } from "../github/labels.js";
 import { isValidBranchName, type Task } from "../github/task.js";
-import { dockerLoginFailure, FAILURE_HINTS, isDockerLoginError, type FailureKind } from "../sandbox/failures.js";
+import { dockerLoginFailure, failureHints, isDockerLoginError, type FailureKind } from "../sandbox/failures.js";
 import type { AgentResult, AgentRunner } from "./agent.js";
 import { describeChanges, detectTaskChanges } from "./changes.js";
 import { renderTaskFile, type PreviousWork } from "./task-file.js";
 import type { Workspace } from "./workspace.js";
+import { repoMessages } from "./messages.js";
 
 export interface RunDeps {
   config: Config;
@@ -62,7 +63,7 @@ export async function runTask(
 
   // Si la consulta falla, el error se propaga antes de tocar la tarea (falla cerrado).
   if (await deps.visibility.isPublic()) {
-    log(`#${issueNumber}: el repositorio es público; no se ejecuta el agente`);
+    log(repoMessages().log.publicRepo(issueNumber));
     await applyAgentState(deps.labels, issueNumber, task.labels, "failed", config.labels);
     await deps.board.moveIssue(issueNumber, "blocked");
     await deps.comments.createComment(issueNumber, commentTemplates.publicRepo(deps.run));
@@ -70,7 +71,7 @@ export async function runTask(
   }
 
   if (task.missingSections.length > 0) {
-    log(`#${issueNumber}: faltan secciones: ${task.missingSections.join(", ")}`);
+    log(repoMessages().log.missingSections(issueNumber, task.missingSections.join(", ")));
     await applyAgentState(deps.labels, issueNumber, task.labels, "failed", config.labels);
     await deps.board.moveIssue(issueNumber, "blocked");
     await deps.comments.createComment(issueNumber, commentTemplates.invalidTask(deps.run, task.missingSections));
@@ -81,7 +82,7 @@ export async function runTask(
   if (target !== undefined) {
     const problem = await checkTargetBranch(deps, target);
     if (problem) {
-      log(`#${issueNumber}: rama destino \`${target}\` no usable (${problem})`);
+      log(repoMessages().log.badBranch(issueNumber, target, problem));
       await applyAgentState(deps.labels, issueNumber, task.labels, "failed", config.labels);
       await deps.board.moveIssue(issueNumber, "blocked");
       await deps.comments.createComment(issueNumber, commentTemplates.invalidBranch(deps.run, target, problem));
@@ -90,7 +91,7 @@ export async function runTask(
   }
   const base = target ?? config.agent.baseBranch;
 
-  log(`#${issueNumber}: tomada (rama destino ${base})`);
+  log(repoMessages().log.taken(issueNumber, base));
   const labels = await applyAgentState(deps.labels, issueNumber, task.labels, "working", config.labels);
   await deps.board.moveIssue(issueNumber, "inProgress");
   await deps.comments.createComment(issueNumber, commentTemplates.taken(deps.run));
@@ -100,14 +101,14 @@ export async function runTask(
   try {
     previous = await lookupPreviousWork(deps, issueNumber);
     const taskFile = await deps.workspace.writeTaskFile(issueNumber, renderTaskFile(task, config.allowlist, previous));
-    log(`#${issueNumber}: TASK.md en ${taskFile}`);
+    log(repoMessages().log.taskFile(issueNumber, taskFile));
     agentResult = await runAgent(deps.agent, task, taskFile, base);
   } catch (error) {
     // Error del propio orquestador: se intenta no dejar la tarea atascada en In progress.
     const reason = errorMessage(error);
-    log(`#${issueNumber}: error inesperado: ${reason}`);
+    log(repoMessages().log.unexpected(issueNumber, reason));
     await finish(deps, issueNumber, labels, { status: "failure", kind: "orchestrator_error", reason }).catch((cleanupError: unknown) =>
-      log(`#${issueNumber}: no se pudo marcar como fallida: ${errorMessage(cleanupError)}`),
+      log(repoMessages().log.markFailed(issueNumber, errorMessage(cleanupError))),
     );
     throw error;
   }
@@ -146,7 +147,7 @@ async function reportOnPullRequest(
   try {
     await deps.comments.createComment(prNumber, body);
   } catch (error) {
-    deps.log(`#${issueNumber}: no se pudo comentar en el PR #${prNumber}: ${errorMessage(error)}`);
+    deps.log(repoMessages().log.prComment(issueNumber, prNumber, errorMessage(error)));
   }
 }
 
@@ -156,7 +157,7 @@ async function lookupPreviousWork(deps: RunDeps, issueNumber: number): Promise<P
   try {
     return await deps.previousWork(issueNumber);
   } catch (error) {
-    deps.log(`#${issueNumber}: no se pudo consultar el trabajo previo: ${errorMessage(error)}`);
+    deps.log(repoMessages().log.previousWork(issueNumber, errorMessage(error)));
     return {};
   }
 }
@@ -180,7 +181,7 @@ async function runAgent(agent: AgentRunner, task: Task, taskFile: string, base: 
   } catch (error) {
     const message = errorMessage(error);
     if (isDockerLoginError(message)) return { status: "failure", ...dockerLoginFailure(message) };
-    return { status: "failure", kind: "agent_error", reason: message, hint: FAILURE_HINTS.agent_error };
+    return { status: "failure", kind: "agent_error", reason: message, hint: failureHints().agent_error };
   }
 }
 
@@ -237,18 +238,18 @@ async function requeueIfChanged(deps: RunDeps, initial: Task, agentResult: Agent
   const manual = current.labels.includes(config.labels.changed);
   if (!changes && !manual) return false;
 
-  const detail = [changes ? describeChanges(changes) : "", manual ? "se marcó `agent:changed`" : ""]
+  const detail = [changes ? describeChanges(changes) : "", manual ? repoMessages().changes.manual : ""]
     .filter(Boolean)
     .join(" · ");
   const labels = await clearFlag(deps.labels, issueNumber, current.labels, config.labels.changed);
 
   if (agentResult.status === "failure" && NO_REQUEUE_KINDS.includes(agentResult.kind)) {
-    log(`#${issueNumber}: la tarea cambió (${detail}), pero no se reencola tras ${agentResult.kind}`);
+    log(repoMessages().log.changedNoRequeue(issueNumber, detail, agentResult.kind));
     await deps.comments.createComment(issueNumber, commentTemplates.changesPending(deps.run, detail));
     return false;
   }
 
-  log(`#${issueNumber}: la tarea cambió durante la ejecución (${detail}); se reencola`);
+  log(repoMessages().log.changedRequeue(issueNumber, detail));
   await deps.comments.createComment(issueNumber, commentTemplates.requeued(deps.run, detail));
   await applyAgentState(deps.labels, issueNumber, labels, "ready", config.labels);
   await deps.board.moveIssue(issueNumber, "ready");

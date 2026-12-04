@@ -4,6 +4,7 @@ import type { BranchFinder } from "../github/branches.js";
 import type { LabelGateway } from "../github/labels.js";
 import type { PullRequestFinder } from "../github/pulls.js";
 import { agentBranch } from "../sandbox/prompts.js";
+import { repoMessages } from "./messages.js";
 
 export interface CloseDeps {
   config: Config;
@@ -27,7 +28,7 @@ export type CloseResult =
 export async function cleanupClosedTask(deps: CloseDeps, issueNumber: number): Promise<CloseResult> {
   const issue = await deps.issues.getIssue(issueNumber);
   if (issue.state !== "closed") {
-    deps.log(`#${issueNumber}: sigue abierto; no se quitan etiquetas`);
+    deps.log(repoMessages().log.stillOpen(issueNumber));
     return { outcome: "skipped", reason: "open" };
   }
 
@@ -35,7 +36,7 @@ export async function cleanupClosedTask(deps: CloseDeps, issueNumber: number): P
   const removed = labelNames(issue).filter((label) => agentLabels.includes(label));
   for (const label of removed) await deps.labels.removeLabel(issueNumber, label);
 
-  deps.log(`#${issueNumber}: etiquetas quitadas: ${removed.length > 0 ? removed.join(", ") : "ninguna"}`);
+  deps.log(repoMessages().log.labelsRemoved(issueNumber, removed.length > 0 ? removed.join(", ") : repoMessages().log.none));
   return { outcome: "cleaned", removed, branch: await cleanupBranch(deps, issueNumber) };
 }
 
@@ -45,7 +46,7 @@ async function cleanupBranch(deps: CloseDeps, issueNumber: number): Promise<"del
 
   const pr = await deps.pulls.findOpen(branch);
   if (pr) {
-    deps.log(`#${issueNumber}: ${branch} tiene un PR abierto (${pr.url}); se conserva`);
+    deps.log(repoMessages().log.branchKept(issueNumber, branch, pr.url));
     return "kept";
   }
   await deps.branches.remove(branch);

@@ -1,5 +1,6 @@
 import type { Task, TaskComment } from "../github/task.js";
 import { SECTION_TITLES } from "./task-file.js";
+import { repoMessages } from "./messages.js";
 
 /** Qué cambió en la tarea mientras el agente trabajaba. */
 export interface TaskChanges {
@@ -32,10 +33,9 @@ export function detectTaskChanges(
 }
 
 export function describeChanges({ title, sections, comments }: TaskChanges): string {
-  const parts = [...(title ? ["título"] : []), ...sections];
-  if (comments > 0) {
-    parts.push(comments === 1 ? "1 comentario nuevo o editado" : `${comments} comentarios nuevos o editados`);
-  }
+  const m = repoMessages().changes;
+  const parts = [...(title ? [m.title] : []), ...sections];
+  if (comments > 0) parts.push(m.comments(comments));
   return parts.join(" · ");
 }
 

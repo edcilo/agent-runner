@@ -17,7 +17,8 @@ import {
   withTimeoutMinutes,
   type Config,
 } from "./config/config.js";
-import { loadRepoConfig } from "./config/repo-config.js";
+import { loadRepoConfig, readRepoLanguage } from "./config/repo-config.js";
+import { setLang } from "./i18n/index.js";
 import { selectModel } from "./config/models.js";
 import { createBoard, createProjectGateway } from "./github/board.js";
 import { createBranchFinder } from "./github/branches.js";
@@ -51,12 +52,12 @@ import { REPO_CONFIG_PATH, parseRepoConfig, type RepoConfig, type RepoFiles } fr
 import { formatInitRunner, initRunner, parseRunnerRelease, readPlistTemplate } from "./init/runner.js";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { basename, dirname } from "node:path";
-import { TOKEN_ROTATION_TITLE, readTokenExpiration } from "./github/token-expiry.js";
+import { TOKEN_ROTATION_TITLES, readTokenExpiration } from "./github/token-expiry.js";
 import { collectStatus, formatStatus, type StatusReport } from "./orchestrator/status.js";
 import { readRecentRuns } from "./sandbox/run-log.js";
 import type { TokenProbe } from "./orchestrator/maintain.js";
 import { createMaintenanceActions } from "./orchestrator/maintenance-actions.js";
-import { createMaintenanceFs, maintain, type MaintenanceReport } from "./orchestrator/maintain.js";
+import { createMaintenanceFs, findOpenIssueByTitles, maintain, type MaintenanceReport } from "./orchestrator/maintain.js";
 import { createPreviousWorkLookup } from "./orchestrator/previous-work.js";
 import { recoverTask, type RecoverDeps, type RecoverResult } from "./orchestrator/recover.js";
 import { requestReview, type ReviewResult } from "./orchestrator/review.js";
@@ -116,6 +117,16 @@ export async function loadConfig(env: Record<string, string | undefined> = proce
   const mac = loadMac(env);
   const octokit = new Octokit({ auth: mac.github.token });
   return combineConfig(mac, await loadRepoConfig(createRepoFiles(octokit, mac.github)));
+}
+
+/**
+ * Para los comandos que lanza Actions (`run`, `close`, `review`, `recover`, `maintain`, `show`):
+ * lo que escriben lo ve el repo, así que usan su idioma (`language` del config) y no el de la Mac.
+ */
+async function loadRepoCommandConfig(): Promise<Config> {
+  const config = await loadConfig();
+  setLang(config.language);
+  return config;
 }
 
 /** Composición: arma las dependencias reales a partir de la configuración. */
@@ -221,14 +232,14 @@ function createRealAgent(config: Config, octokit: Octokit, log: (message: string
 }
 
 export async function runCommand({ issue, simulate, sender, timeoutMinutes }: RunCommandOptions): Promise<RunResult> {
-  const config = withTimeoutMinutes(await loadConfig(), timeoutMinutes);
+  const config = withTimeoutMinutes(await loadRepoCommandConfig(), timeoutMinutes);
   // Se arma (y valida el token del agente) antes de tocar el issue.
   const deps = createRunDeps(config, simulate);
   return runTask(deps, issue, sender === undefined ? {} : { sender });
 }
 
 export async function closeCommand({ issue }: { issue: number }): Promise<CloseResult> {
-  const config = await loadConfig();
+  const config = await loadRepoCommandConfig();
   const octokit = new Octokit({ auth: config.github.token });
   const repo = { owner: config.github.owner, repo: config.github.repo };
   return cleanupClosedTask(
@@ -244,10 +255,12 @@ export async function closeCommand({ issue }: { issue: number }): Promise<CloseR
   );
 }
 
-/** Solo necesita el token y el repositorio: no lee `.github/agent-runner.yml`. */
+/** Solo necesita el token y el repositorio; del `.github/agent-runner.yml` solo toma el idioma, si lo puede leer. */
 export async function mergedCommand({ pr }: { pr: number }): Promise<MergedResult> {
   const { github } = loadMac(process.env);
   const octokit = new Octokit({ auth: github.token });
+  const language = await readRepoLanguage(createRepoFiles(octokit, github));
+  if (language) setLang(language);
   const repo = { owner: github.owner, repo: github.repo };
   const issues = createIssueGateway(octokit, repo);
   return closeMergedTask(
@@ -266,7 +279,7 @@ export async function mergedCommand({ pr }: { pr: number }): Promise<MergedResul
 
 /** `agent:ready` en un PR del agente: valida y releva la petición al issue de la tarea. */
 export async function reviewCommand({ pr, sender }: { pr: number; sender: string }): Promise<ReviewResult> {
-  const config = await loadConfig();
+  const config = await loadRepoCommandConfig();
   const octokit = new Octokit({ auth: config.github.token });
   const repo = { owner: config.github.owner, repo: config.github.repo };
   const project = { owner: config.github.projectOwner, number: config.github.projectNumber };
@@ -307,7 +320,7 @@ function createRecoverDeps(config: Config, octokit: Octokit): RecoverDeps {
 }
 
 export async function recoverCommand({ issue }: { issue: number }): Promise<RecoverResult> {
-  const config = await loadConfig();
+  const config = await loadRepoCommandConfig();
   return recoverTask(createRecoverDeps(config, new Octokit({ auth: config.github.token })), issue);
 }
 
@@ -341,7 +354,7 @@ export async function statusCommand(): Promise<{ text: string; json: StatusRepor
 }
 
 export async function maintainCommand({ dryRun }: { dryRun: boolean }): Promise<MaintenanceReport> {
-  const config = await loadConfig();
+  const config = await loadRepoCommandConfig();
   const octokit = new Octokit({ auth: config.github.token });
   const recoverDeps = createRecoverDeps(config, octokit);
   const gateway = createMaintenanceGateway(octokit, config.github);
@@ -367,7 +380,7 @@ export async function maintainCommand({ dryRun }: { dryRun: boolean }): Promise<
 }
 
 export async function showCommand({ issue }: { issue: number }): Promise<string> {
-  const config = await loadConfig();
+  const config = await loadRepoCommandConfig();
   const octokit = new Octokit({ auth: config.github.token });
   const task = await fetchTask(createIssueGateway(octokit, config.github), issue);
   return renderShow(task, config.allowlist);
@@ -707,7 +720,7 @@ export async function doctorCommand({ repo, sandboxTest }: { repo: string | unde
       return data.secrets.map((secret) => secret.name);
     },
     async tokenIssue() {
-      const issue = await createMaintenanceGateway(octokit, ref).findOpenIssue(TOKEN_ROTATION_TITLE);
+      const issue = await findOpenIssueByTitles(createMaintenanceGateway(octokit, ref), TOKEN_ROTATION_TITLES);
       return issue && { ...issue, url: `https://github.com/${repo}/issues/${issue.number}` };
     },
     async workflowsAccess(workflowsRepo) {

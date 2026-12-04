@@ -8,7 +8,7 @@ import { cliMessages } from "./messages.js";
 import { requiredVersionProblem, VERSION } from "./version.js";
 import type { CloseResult } from "./orchestrator/close.js";
 import type { MergedResult } from "./orchestrator/merged.js";
-import { DOCKER_LOGIN_TITLE } from "./github/docker-login.js";
+import { repoMessages } from "./orchestrator/messages.js";
 import type { MaintenanceReport } from "./orchestrator/maintain.js";
 import type { RecoverResult } from "./orchestrator/recover.js";
 import type { ReviewResult } from "./orchestrator/review.js";
@@ -356,7 +356,7 @@ export function createProgram({
         print(JSON.stringify(report, null, 2));
         if (!report.dockerLogin) return 0;
         // Fase 9 (D3): el job queda en rojo, para que llegue el correo, con una anotación que dice qué hacer.
-        printError(cliMessages().errors.dockerLogin(DOCKER_LOGIN_TITLE));
+        printError(cliMessages().errors.dockerLogin(repoMessages().docker.title));
         return 1;
       }),
     );

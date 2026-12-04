@@ -6,13 +6,14 @@ import type { Task } from "../github/task.js";
 import type { AgentResult, AgentRunner } from "../orchestrator/agent.js";
 import type { CommandResult } from "../system/command.js";
 import { extractProgress, parseClaudeOutput, type AgentUsage } from "./claude-output.js";
-import { classifyClaudeFailure, FAILURE_HINTS } from "./failures.js";
+import { classifyClaudeFailure, failureHints } from "./failures.js";
 import { buildReleaseCommand, buildResetCommand, recreateReason, type SandboxState } from "./lifecycle.js";
 import type { Mirror } from "./mirror.js";
 import { agentBranch, buildClaudeCommand, buildSetupCommand, type GitIdentity, type PromptContext } from "./prompts.js";
 import type { RunLog, RunRecord } from "./run-log.js";
 import type { SbxClient } from "./sbx.js";
 import type { SlotLease } from "./slots.js";
+import { repoMessages } from "../orchestrator/messages.js";
 
 export interface SandboxAgentOptions {
   owner: string;
@@ -79,7 +80,7 @@ export function createSandboxAgent(deps: SandboxAgentDeps, options: SandboxAgent
     async run({ task, taskFile, base = options.base }) {
       await sbx.checkReady();
       const mirror = await deps.syncMirror(base);
-      log(`#${task.number}: copia espejo en ${mirror.headSha.slice(0, 7)}`);
+      log(repoMessages().log.mirror(task.number, mirror.headSha.slice(0, 7)));
 
       const name = options.sandboxName;
 
@@ -101,13 +102,11 @@ export function createSandboxAgent(deps: SandboxAgentDeps, options: SandboxAgent
       // El lugar se toma justo antes de usar el sandbox y se suelta después de detenerlo.
       const lease = await deps.acquireSlot(task.number);
       if (!lease) {
-        log(`#${task.number}: sin lugar libre tras ${options.slotWaitMinutes} min`);
+        log(repoMessages().log.noSlot(task.number, options.slotWaitMinutes));
         return failure({
           kind: "busy",
-          reason:
-            `La Mac ya tenía ${options.maxConcurrent} agentes trabajando durante ${options.slotWaitMinutes} min ` +
-            "y la tarea no consiguió un lugar libre.",
-          hint: FAILURE_HINTS.busy,
+          reason: repoMessages().reasons.busy(options.maxConcurrent, options.slotWaitMinutes),
+          hint: failureHints().busy,
         });
       }
 
@@ -120,11 +119,11 @@ export function createSandboxAgent(deps: SandboxAgentDeps, options: SandboxAgent
         const watched = [...new Set([base, ...options.protectedBranches])];
         const before = await deps.mainGuard.snapshot(watched);
 
-        log(`#${task.number}: agente en ejecución (${model})`);
+        log(repoMessages().log.agentRunning(task.number, model));
         const startedAt = new Date();
         // Los eventos se escriben a medida que llegan: si el job se cancela, el progreso queda guardado.
         const events = await deps.runLog.openEvents(task.number, startedAt.toISOString()).catch((error: unknown) => {
-          log(`#${task.number}: no se pudo abrir el log de eventos: ${(error as Error).message}`);
+          log(repoMessages().log.eventsLog(task.number, (error as Error).message));
           return undefined;
         });
         let execution: CommandResult;
@@ -148,7 +147,7 @@ export function createSandboxAgent(deps: SandboxAgentDeps, options: SandboxAgent
         }
         if (pushed.length > 0) {
           for (const { branch, commits } of pushed) {
-            log(`#${task.number}: ⚠️ commits del agente en ${branch}: ${commits.map((c) => c.sha.slice(0, 7)).join(", ")}`);
+            log(repoMessages().log.protectedCommits(task.number, branch, commits.map((c) => c.sha.slice(0, 7)).join(", ")));
           }
           result = protectedPushFailure(pushed, result.usage);
         }
@@ -175,11 +174,11 @@ export function createSandboxAgent(deps: SandboxAgentDeps, options: SandboxAgent
         return result;
       } finally {
         if (options.keepSandbox) {
-          log(`#${task.number}: sandbox conservado en ejecución (${name})`);
+          log(repoMessages().log.sandboxKept(task.number, name));
         } else {
           await releaseSandbox(sbx, name, (message) => log(`#${task.number}: ${message}`));
         }
-        await lease.release().catch((error: unknown) => log(`#${task.number}: no se pudo soltar el lugar: ${(error as Error).message}`));
+        await lease.release().catch((error: unknown) => log(repoMessages().log.releaseSlot(task.number, (error as Error).message)));
       }
     },
   };
@@ -221,7 +220,7 @@ async function prepareSandbox(
     template: options.template,
   });
   if (reason) {
-    log(`#${issue}: se recrea ${name}: ${reason}`);
+    log(repoMessages().log.recreating(issue, name, reason));
     await sbx.remove(name);
     await create();
     return;
@@ -232,12 +231,12 @@ async function prepareSandbox(
   await configureGitIdentity(sbx, name, identity);
   const reset = await sbx.exec(name, buildResetCommand(workspace, base), { timeoutMs: RESET_TIMEOUT_MS });
   if (reset.exitCode !== 0) {
-    log(`#${issue}: se recrea ${name}: el reinicio falló (${reset.exitCode}): ${reset.stderr.trim().slice(0, 300)}`);
+    log(repoMessages().log.recreate(issue, name, reset.exitCode, reset.stderr.trim().slice(0, 300)));
     await sbx.remove(name);
     await create();
     return;
   }
-  log(`#${issue}: se reutiliza ${name}`);
+  log(repoMessages().log.reusing(issue, name));
 }
 
 /** `sandbox.setup` en el workspace, tras crear o reiniciar el sandbox. Devuelve el fallo, si lo hubo. */
@@ -253,14 +252,13 @@ async function runSetup(
   const execution = await deps.sbx.exec(name, buildSetupCommand(workspace, setup), { timeoutMs: SETUP_TIMEOUT_MS });
   if (execution.exitCode === 0 && !execution.timedOut) return undefined;
 
-  const why = execution.timedOut
-    ? `superó el tiempo límite (${SETUP_TIMEOUT_MS / 60_000} min)`
-    : `terminó con código ${execution.exitCode}`;
-  deps.log(`#${issue}: setup ${why}`);
+  const r = repoMessages().reasons;
+  const why = execution.timedOut ? r.setupTimeout(SETUP_TIMEOUT_MS / 60_000) : r.setupExit(execution.exitCode);
+  deps.log(repoMessages().log.setupFailed(issue, why));
   return failure({
     kind: "setup_failed",
-    reason: `La preparación del entorno (\`${setup}\`) ${why}; el agente no se ejecutó.`,
-    hint: FAILURE_HINTS.setup_failed,
+    reason: r.setupFailed(setup, why),
+    hint: failureHints().setup_failed,
     log: [execution.stdout, execution.stderr].filter(Boolean).join("\n").slice(-SETUP_LOG_CHARS),
   });
 }
@@ -270,7 +268,7 @@ async function releaseSandbox(sbx: SbxClient, name: string, log: (message: strin
   // Un fallo al liberar no debe ocultar el resultado; el mantenimiento lo vuelve a intentar.
   await sbx.exec(name, buildReleaseCommand(), { timeoutMs: 60_000 }).catch(() => undefined);
   await sbx.removeSecret(name);
-  await sbx.stop(name).catch((error: unknown) => log(`no se pudo detener ${name}: ${(error as Error).message}`));
+  await sbx.stop(name).catch((error: unknown) => log(repoMessages().log.stopFailed(name, (error as Error).message)));
 }
 
 async function configureGitIdentity(sbx: SbxClient, name: string, identity: GitIdentity): Promise<void> {
@@ -279,7 +277,7 @@ async function configureGitIdentity(sbx: SbxClient, name: string, identity: GitI
     ["user.email", identity.email],
   ] as const) {
     const result = await sbx.exec(name, ["git", "config", "--global", key, value], { timeoutMs: 30_000 });
-    if (result.exitCode !== 0) throw new Error(`No se pudo configurar git ${key} en el sandbox: ${result.stderr}`);
+    if (result.exitCode !== 0) throw new Error(repoMessages().reasons.gitConfig(key, result.stderr));
   }
 }
 
@@ -291,6 +289,7 @@ async function interpret(
   workspace: string,
 ): Promise<AgentResult> {
   const rawLog = [execution.stderr, execution.stdout].filter(Boolean).join("\n");
+  const r = repoMessages().reasons;
   const progress = extractProgress(execution.stdout, workspace);
 
   if (execution.timedOut) {
@@ -298,8 +297,8 @@ async function interpret(
     // stdout son eventos JSON (están completos en el log de eventos); el comentario muestra el progreso.
     return failure({
       kind: "timeout",
-      reason: `El agente superó el tiempo límite (${minutes} min)`,
-      hint: FAILURE_HINTS.timeout,
+      reason: r.timeout(minutes),
+      hint: failureHints().timeout,
       log: execution.stderr,
       progress,
     });
@@ -309,8 +308,8 @@ async function interpret(
   if (!output) {
     return failure({
       kind: "invalid_output",
-      reason: `La salida de Claude no es válida (código ${execution.exitCode})`,
-      hint: FAILURE_HINTS.invalid_output,
+      reason: r.invalidOutput(execution.exitCode),
+      hint: failureHints().invalid_output,
       log: rawLog,
       progress,
     });
@@ -323,8 +322,8 @@ async function interpret(
   if (!pr) {
     return failure({
       kind: "no_pr",
-      reason: `El agente terminó sin abrir un PR para \`${branch}\``,
-      hint: FAILURE_HINTS.no_pr,
+      reason: r.noPr(branch),
+      hint: failureHints().no_pr,
       log: output.result,
       usage: output.usage,
     });
@@ -332,8 +331,8 @@ async function interpret(
   if (pr.base !== base) {
     return failure({
       kind: "wrong_base",
-      reason: `El PR apunta a \`${pr.base}\`, pero la rama destino de la tarea es \`${base}\`.`,
-      hint: FAILURE_HINTS.wrong_base,
+      reason: r.wrongBase(pr.base, base),
+      hint: failureHints().wrong_base,
       log: output.result,
       usage: output.usage,
       prUrl: pr.url,
@@ -343,8 +342,8 @@ async function interpret(
     // El agente abre el PR en borrador cuando la verificación no pasa (regla 4 del prompt).
     return failure({
       kind: "draft_pr",
-      reason: "El agente abrió el PR en **borrador**: la verificación no pasó.",
-      hint: FAILURE_HINTS.draft_pr,
+      reason: r.draftPr,
+      hint: failureHints().draft_pr,
       log: output.result,
       usage: output.usage,
       prUrl: pr.url,
@@ -359,11 +358,12 @@ function protectedPushFailure(pushed: { branch: string; commits: BranchCommit[] 
       commits.map((commit) => `${branch}: ${commit.sha.slice(0, 7)} ${commit.message} — ${commit.url}`),
     )
     .join("\n");
-  const where = pushed.map(({ branch, commits }) => `\`${branch}\` (${commits.length} commit(s))`).join(" y ");
+  const r = repoMessages().reasons;
+  const where = pushed.map(({ branch, commits }) => `\`${branch}\` (${commits.length} commit(s))`).join(r.and);
   return failure({
     kind: "main_push",
-    reason: `⚠️ El agente escribió directamente en ${where}.`,
-    hint: FAILURE_HINTS.main_push,
+    reason: r.mainPush(where),
+    hint: failureHints().main_push,
     log: list,
     ...(usage ? { usage } : {}),
   });
@@ -374,9 +374,9 @@ type Failure = Extract<AgentResult, { status: "failure" }>;
 /** Un fallo al escribir el log se registra y no afecta el resultado. */
 async function writeRunLog(deps: SandboxAgentDeps, issue: number, record: RunRecord): Promise<void> {
   try {
-    deps.log(`#${issue}: log completo en ${await deps.runLog.write(record)}`);
+    deps.log(repoMessages().log.fullLog(issue, await deps.runLog.write(record)));
   } catch (error) {
-    deps.log(`#${issue}: no se pudo escribir el log completo: ${(error as Error).message}`);
+    deps.log(repoMessages().log.fullLogFailed(issue, (error as Error).message));
   }
 }
 
@@ -393,7 +393,7 @@ async function withContext(result: AgentResult, deps: SandboxAgentDeps, branch: 
     ]);
     return { ...result, ...(found ? { branchUrl: found.url } : {}), ...(pr ? { prUrl: pr.url } : {}) };
   } catch (error) {
-    deps.log(`no se pudo obtener la rama o el PR de ${branch}: ${(error as Error).message}`);
+    deps.log(repoMessages().log.branchOrPr(branch, (error as Error).message));
     return result;
   }
 }

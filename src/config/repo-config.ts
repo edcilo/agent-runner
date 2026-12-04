@@ -98,6 +98,18 @@ export function parseRepoConfig(text: string, where = ""): RepoConfig {
   return result.data;
 }
 
+/**
+ * Idioma del repo para un comando que no necesita el resto del config (`merged`); undefined si
+ * el config no existe o no es válido: el comando sigue en el idioma del entorno.
+ */
+export async function readRepoLanguage(files: RepoFiles): Promise<Lang | undefined> {
+  try {
+    return (await loadRepoConfig(files)).language;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Lee la configuración desde la rama por defecto, nunca desde la rama del agente. */
 export async function loadRepoConfig(files: RepoFiles): Promise<RepoConfig> {
   const ref = await files.defaultBranch();

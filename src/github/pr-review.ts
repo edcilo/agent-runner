@@ -2,6 +2,7 @@ import type { Octokit } from "octokit";
 import type { RepoRef } from "./issues.js";
 import { parseMeta } from "./meta.js";
 import { AGENT_COMMENT_MARKER } from "./task.js";
+import { repoMessages } from "../orchestrator/messages.js";
 
 export interface ReviewComment {
   author: string;
@@ -123,7 +124,7 @@ export function createPullRequestReviewReader(octokit: Octokit, { owner, repo }:
  */
 export function parseReviewResponse(data: ReviewResponse): PullRequestReview {
   const pr = data.repository?.pullRequest;
-  if (!pr) throw new Error("No se encontró el pull request");
+  if (!pr) throw new Error(repoMessages().errors.noPr);
 
   const reviews = pr.reviews.nodes
     .filter((review) => review.state !== "PENDING" && review.body.trim() !== "")

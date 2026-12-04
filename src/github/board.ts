@@ -1,6 +1,7 @@
 import type { Octokit } from "octokit";
 import type { Config } from "../config/config.js";
 import type { RepoRef } from "./issues.js";
+import { repoMessages } from "../orchestrator/messages.js";
 
 export type StatusKey = keyof Config["statuses"];
 
@@ -26,7 +27,7 @@ export function resolveStatusOption(field: StatusField, name: string): string {
   const option = field.options.find((candidate) => candidate.name === name);
   if (!option) {
     const available = field.options.map((candidate) => candidate.name).join(", ");
-    throw new Error(`La columna "${name}" no existe en el tablero. Disponibles: ${available}`);
+    throw new Error(repoMessages().errors.noColumn(name, available));
   }
   return option.id;
 }
@@ -125,11 +126,11 @@ export function createProjectGateway(octokit: Octokit, { owner, repo }: RepoRef)
     async getStatusField(projectOwner, number) {
       const data = await octokit.graphql<StatusFieldResponse>(STATUS_FIELD_QUERY, { owner: projectOwner, number });
       const project = data.repositoryOwner?.projectV2;
-      if (!project) throw new Error(`No se encontró el Project #${number} de ${projectOwner}`);
+      if (!project) throw new Error(repoMessages().errors.noProject(number, projectOwner));
 
       const { id: fieldId, options } = project.field ?? {};
       if (!fieldId || !options) {
-        throw new Error(`El Project #${number} no tiene un campo "Status" de selección única`);
+        throw new Error(repoMessages().errors.noStatusField(number));
       }
       return { projectId: project.id, fieldId, options };
     },
@@ -137,7 +138,7 @@ export function createProjectGateway(octokit: Octokit, { owner, repo }: RepoRef)
     async findIssueItem(number, projectId) {
       const data = await octokit.graphql<IssueItemsResponse>(ISSUE_ITEMS_QUERY, { owner, repo, number });
       const issue = data.repository?.issue;
-      if (!issue) throw new Error(`No se encontró el issue #${number} en ${owner}/${repo}`);
+      if (!issue) throw new Error(repoMessages().errors.noIssue(number, `${owner}/${repo}`));
 
       const item = issue.projectItems.nodes.find((node) => node.project.id === projectId);
       return { issueId: issue.id, itemId: item?.id };

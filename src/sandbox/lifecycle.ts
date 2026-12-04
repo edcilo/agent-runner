@@ -1,5 +1,6 @@
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
+import { repoMessages } from "../orchestrator/messages.js";
 
 /** Metadatos del sandbox del repositorio, guardados en la Mac (`<repo>/sandbox.json`). */
 export interface SandboxMeta {
@@ -26,11 +27,12 @@ export function recreateReason(
   { now, maxAgeDays, template }: { now: number; maxAgeDays: number; template?: string | undefined },
 ): string | undefined {
   const createdAt = meta ? Date.parse(meta.createdAt) : Number.NaN;
-  if (!meta || Number.isNaN(createdAt)) return "no tiene metadatos";
+  const m = repoMessages().sandbox;
+  if (!meta || Number.isNaN(createdAt)) return m.noMeta;
   const ageDays = Math.floor((now - createdAt) / DAY_MS);
-  if (ageDays >= maxAgeDays) return `tiene ${ageDays} días (máximo ${maxAgeDays})`;
+  if (ageDays >= maxAgeDays) return m.tooOld(ageDays, maxAgeDays);
   if ((meta.template ?? "") !== (template ?? "")) {
-    return `cambió la plantilla (${meta.template ?? "estándar"} → ${template ?? "estándar"})`;
+    return m.templateChanged(meta.template ?? m.standard, template ?? m.standard);
   }
   return undefined;
 }

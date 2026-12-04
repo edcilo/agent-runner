@@ -1,3 +1,4 @@
+import { repoMessages } from "../orchestrator/messages.js";
 /** Consumo de una ejecución de Claude Code (D9: medir para decidir entre Max y API). */
 export interface AgentUsage {
   models: string[];
@@ -127,9 +128,10 @@ export function extractProgress(stdout: string, workspace?: string): string | un
 
   const text = textIndex >= 0 ? truncate(blocks[textIndex]!.text!.trim()) : undefined;
   const action = toolIndex > textIndex ? describeTool(blocks[toolIndex]!, workspace) : undefined;
-  if (text && action) return `${text}\n\nÚltima acción: ${action}`;
+  const m = repoMessages().usage;
+  if (text && action) return `${text}\n\n${m.lastAction(action)}`;
   if (text) return text;
-  return action ? `Usando ${action.replace(/ /, ": ")}` : undefined;
+  return action ? m.using(action.replace(/ /, ": ")) : undefined;
 }
 
 /** "Edit `playground/roman.sh`" o "Bash Lista archivos". */
@@ -137,7 +139,7 @@ export function describeTool(
   block: { name?: string; input?: Record<string, unknown> },
   workspace: string | undefined,
 ): string {
-  const name = block.name ?? "una herramienta";
+  const name = block.name ?? repoMessages().usage.aTool;
   const input = block.input ?? {};
   const path = input["file_path"] ?? input["path"];
   if (typeof path === "string") {
@@ -158,12 +160,13 @@ function truncate(text: string): string {
 
 export function formatUsage(usage: AgentUsage): string {
   const total = usage.inputTokens + usage.outputTokens + usage.cacheReadTokens + usage.cacheCreationTokens;
+  const m = repoMessages();
   return [
-    usage.models.length > 0 ? usage.models.join(", ") : "modelo desconocido",
-    `${usage.numTurns} ${usage.numTurns === 1 ? "turno" : "turnos"}`,
+    usage.models.length > 0 ? usage.models.join(", ") : m.usage.unknownModel,
+    m.reasons.turns(usage.numTurns),
     formatDuration(usage.durationMs),
-    `${formatTokens(total)} tokens (salida ${formatTokens(usage.outputTokens)})`,
-    `≈ $${usage.costUsd.toFixed(2)} USD a precio de lista`,
+    m.usage.tokens(formatTokens(total), formatTokens(usage.outputTokens)),
+    m.usage.cost(usage.costUsd.toFixed(2)),
   ].join(" · ");
 }
 

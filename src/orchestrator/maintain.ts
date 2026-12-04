@@ -3,10 +3,11 @@ import { join } from "node:path";
 import type { Config } from "../config/config.js";
 import { recreateReason, type SandboxState } from "../sandbox/lifecycle.js";
 import type { SbxClient } from "../sandbox/sbx.js";
-import { DOCKER_LOGIN_TITLE, dockerLoginIssue, dockerLoginResolvedComment } from "../github/docker-login.js";
+import { dockerLoginIssue, dockerLoginResolvedComment } from "../github/docker-login.js";
 import type { RawComment } from "../github/issues.js";
 import { isDockerLoginError } from "../sandbox/failures.js";
-import { TOKEN_ROTATION_TITLE, tokenRotationIssue, tokensResolvedComment, type ExpiringToken } from "../github/token-expiry.js";
+import { tokenRotationIssue, tokensResolvedComment, type ExpiringToken } from "../github/token-expiry.js";
+import { DOCKER_LOGIN_TITLES, TOKEN_ROTATION_TITLES, repoMessages } from "./messages.js";
 import type { RecoverResult } from "./recover.js";
 import { planAutoRetry, type AutoRetryKind } from "./usage-limit.js";
 
@@ -185,14 +186,24 @@ export async function maintain(deps: MaintainDeps, { dryRun }: { dryRun: boolean
   if (!dryRun && deps.github) await syncDockerLoginIssue(deps.github, report);
 
   deps.log(
-    `${dryRun ? "[dry-run] " : ""}sandboxes: ${report.sandboxes.length} · logs: ${report.logs.length} · ` +
-      `TASK.md: ${report.workDirs.length} · recuperadas: ${report.recovered.length} · ` +
-      `reintentadas: ${report.retriggered.length} · límite de uso: ${report.usageLimitRetries.length} ` +
-      `(agotadas ${report.usageLimitExhausted.length}) · sin lugar: ${report.busyRetries.length} ` +
-      `(agotadas ${report.busyExhausted.length}) · tras \`sbx login\`: ${report.dockerLoginRetries.length} ` +
-      `(agotadas ${report.dockerLoginExhausted.length}) · tokens por vencer: ${report.expiringTokens.length} · ` +
-      `${report.invalidTokens.length ? `tokens inválidos: ${report.invalidTokens.length} · ` : ""}` +
-      `${report.dockerLogin ? "sesión de Docker: caducada · " : ""}errores: ${report.errors.length}`,
+    (dryRun ? "[dry-run] " : "") +
+      repoMessages().maintain.summary({
+        sandboxes: report.sandboxes.length,
+        logs: report.logs.length,
+        work: report.workDirs.length,
+        recovered: report.recovered.length,
+        retriggered: report.retriggered.length,
+        usage: report.usageLimitRetries.length,
+        usageExhausted: report.usageLimitExhausted.length,
+        busy: report.busyRetries.length,
+        busyExhausted: report.busyExhausted.length,
+        docker: report.dockerLoginRetries.length,
+        dockerExhausted: report.dockerLoginExhausted.length,
+        expiring: report.expiringTokens.length,
+        invalid: report.invalidTokens.length,
+        dockerLogin: report.dockerLogin !== undefined,
+        errors: report.errors.length,
+      }),
   );
   return report;
 }
@@ -207,7 +218,7 @@ async function listSandboxes(deps: MaintainDeps, report: MaintenanceReport): Pro
   } catch (error) {
     const message = (error as Error).message;
     if (!isDockerLoginError(message)) throw error;
-    deps.log(`sbx sin sesión de Docker: se omite el sandbox (${message})`);
+    deps.log(repoMessages().maintain.noDockerSession(message));
     report.dockerLogin = { error: message };
     return [];
   }
@@ -220,24 +231,40 @@ async function listSandboxes(deps: MaintainDeps, report: MaintenanceReport): Pro
 async function syncDockerLoginIssue(github: MaintenanceGithub, report: MaintenanceReport): Promise<void> {
   try {
     if (report.dockerLogin) {
-      report.dockerLogin.issue = await upsertIssue(github, dockerLoginIssue(report.dockerLogin.error));
+      report.dockerLogin.issue = await upsertIssue(github, dockerLoginIssue(report.dockerLogin.error), DOCKER_LOGIN_TITLES);
       return;
     }
-    const open = await github.findOpenIssue(DOCKER_LOGIN_TITLE);
+    const open = await findOpenIssueByTitles(github, DOCKER_LOGIN_TITLES);
     if (!open) return;
     await github.closeIssue(open.number, dockerLoginResolvedComment());
     report.dockerLoginIssueClosed = open.number;
   } catch (error) {
-    report.errors.push(`issue de sesión de Docker: ${(error as Error).message}`);
+    report.errors.push(`${repoMessages().maintain.dockerIssue}: ${(error as Error).message}`);
   }
 }
 
-/** Abre el issue o, si ya está abierto (mismo título), actualiza su cuerpo solo si cambió. */
+/** El issue abierto con alguno de los títulos (uno por idioma), o undefined. */
+export async function findOpenIssueByTitles(
+  github: Pick<MaintenanceGithub, "findOpenIssue">,
+  titles: readonly string[],
+): Promise<{ number: number; body: string } | undefined> {
+  for (const title of titles) {
+    const issue = await github.findOpenIssue(title);
+    if (issue) return issue;
+  }
+  return undefined;
+}
+
+/**
+ * Abre el issue o, si ya está abierto (con el título en cualquier idioma), actualiza su cuerpo
+ * solo si cambió.
+ */
 async function upsertIssue(
   github: MaintenanceGithub,
   { title, body }: { title: string; body: string },
+  titles: readonly string[],
 ): Promise<IssueAction> {
-  const existing = await github.findOpenIssue(title);
+  const existing = await findOpenIssueByTitles(github, [title, ...titles.filter((other) => other !== title)]);
   if (!existing) {
     await github.createIssue(title, body);
     return "created";
@@ -305,7 +332,7 @@ async function maintainTasks(
         retryTargets[plan.kind].exhausted.push(issue);
       }
     } catch (error) {
-      report.errors.push(`reintento automático #${issue}: ${(error as Error).message}`);
+      report.errors.push(`${repoMessages().maintain.retry(issue)}: ${(error as Error).message}`);
     }
   }
 }
@@ -344,17 +371,18 @@ async function checkTokens(deps: MaintainDeps, report: MaintenanceReport, dryRun
       report.tokenIssue = await upsertIssue(
         deps.github,
         tokenRotationIssue(expiring, deps.config.github, report.invalidTokens),
+        TOKEN_ROTATION_TITLES,
       );
       return;
     }
     // Un token que no se pudo leer (p. ej. un 502) no prueba que se haya arreglado.
     if (unreadable > 0 || (deps.tokens ?? []).length === 0) return;
-    const open = await deps.github.findOpenIssue(TOKEN_ROTATION_TITLE);
+    const open = await findOpenIssueByTitles(deps.github, TOKEN_ROTATION_TITLES);
     if (!open) return;
     await deps.github.closeIssue(open.number, tokensResolvedComment());
     report.tokenIssueClosed = open.number;
   } catch (error) {
-    report.errors.push(`issue de tokens: ${(error as Error).message}`);
+    report.errors.push(`${repoMessages().maintain.tokenIssue}: ${(error as Error).message}`);
   }
 }
 
