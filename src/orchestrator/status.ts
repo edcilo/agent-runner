@@ -3,6 +3,7 @@ import type { RunRecord } from "../sandbox/run-log.js";
 import type { SbxClient } from "../sandbox/sbx.js";
 import { formatSlots, type SlotStatus } from "../sandbox/slots.js";
 import type { TokenProbe } from "./maintain.js";
+import { cliMessages } from "../messages.js";
 
 export interface StatusDeps {
   config: Config;
@@ -57,21 +58,22 @@ export async function collectStatus(deps: StatusDeps): Promise<StatusReport> {
     }
   };
 
-  await section("issues", async () => {
+  const sections = cliMessages().status.sections;
+  await section(sections.issues, async () => {
     for (const state of ["ready", "working", "review", "failed"] as const) {
       report.issues[state] = await deps.openIssuesWithLabel(deps.config.labels[state]);
     }
   });
 
-  await section("sandboxes", async () => {
+  await section(sections.sandboxes, async () => {
     report.sandboxes = (await deps.sbx.list()).filter((name) => name === deps.config.agent.sandboxName);
   });
 
-  await section("lugares", async () => {
+  await section(sections.slots, async () => {
     report.slots = await deps.slots();
   });
 
-  await section("ejecuciones", async () => {
+  await section(sections.runs, async () => {
     const runs = await deps.recentRuns();
     report.recentRuns = runs.map(summarize);
     const withLimit = runs.find((run) => run.result.usage?.rateLimit);
@@ -118,14 +120,15 @@ function summarize(run: RunRecord): RunSummary {
 }
 
 export function formatStatus(status: StatusReport): string {
+  const m = cliMessages().status;
   const issues = (numbers: number[]) => (numbers.length ? numbers.map((n) => `#${n}`).join(", ") : "—");
   const lines = [
-    "Issues abiertos",
+    m.openIssues,
     ...(["ready", "working", "review", "failed"] as const).map((state) => `  ${state}: ${issues(status.issues[state])}`),
     "",
     `Sandboxes: ${status.sandboxes.length ? status.sandboxes.join(", ") : "—"}`,
     "",
-    `Lugares de agentes (${status.slots.filter((slot) => slot.busy).length} de ${status.slots.length} ocupados)`,
+    m.slots(status.slots.filter((slot) => slot.busy).length, status.slots.length),
     ...formatSlots(status.slots).flatMap((line, index) => {
       const owner = status.slots[index]?.owner;
       // Fase 10 (D9): cómo ver qué hace el agente. Con --repo, porque el lugar puede ser de otro repo.
@@ -134,7 +137,7 @@ export function formatStatus(status: StatusReport): string {
         : [`  ${line}`];
     }),
     "",
-    "Últimas ejecuciones",
+    m.recentRuns,
     ...(status.recentRuns.length
       ? status.recentRuns.map((run) =>
           [
@@ -149,19 +152,19 @@ export function formatStatus(status: StatusReport): string {
       : ["  —"]),
     "",
     status.maxUsage
-      ? `Max: 5 h ${percent(status.maxUsage.fiveHour)} · 7 días ${percent(status.maxUsage.sevenDay)}` +
-        (status.maxUsage.resetsAt ? ` · reinicio ${status.maxUsage.resetsAt.slice(0, 16).replace("T", " ")}Z` : "") +
-        ` (ejecución #${status.maxUsage.issue})`
-      : "Max: sin datos",
+      ? m.max(percent(status.maxUsage.fiveHour), percent(status.maxUsage.sevenDay)) +
+        (status.maxUsage.resetsAt ? m.resets(status.maxUsage.resetsAt.slice(0, 16).replace("T", " ")) : "") +
+        m.run(status.maxUsage.issue)
+      : m.noMax,
     "",
     "Tokens",
     ...status.tokens.map(({ name, expiresAt, daysLeft }) =>
       expiresAt === null
-        ? `  ${name}: sin vencimiento`
-        : `  ${name}: vence ${expiresAt.slice(0, 10)} (${daysLeft !== null && daysLeft < 0 ? "vencido" : `${daysLeft} días`})`,
+        ? `  ${name}: ${m.noExpiry}`
+        : `  ${name}: ${m.expires(expiresAt.slice(0, 10))} (${daysLeft !== null && daysLeft < 0 ? m.expired : m.days(daysLeft ?? 0)})`,
     ),
   ];
-  if (status.errors.length) lines.push("", "Errores", ...status.errors.map((error) => `  ${error}`));
+  if (status.errors.length) lines.push("", m.errors, ...status.errors.map((error) => `  ${error}`));
   return lines.join("\n");
 }
 

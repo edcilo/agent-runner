@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { access, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { cliMessages } from "../messages.js";
 
 /** Quién ocupa un lugar; se guarda en `slot-<i>.json` solo para mostrarlo. */
 export interface SlotOwner {
@@ -131,9 +132,10 @@ export async function waitForSlot(
 }
 
 export function formatSlots(slots: SlotStatus[]): string[] {
+  const m = cliMessages().status;
   return slots.map(({ index, busy, owner }) => {
-    if (!busy) return `${index}: libre`;
-    return owner ? `${index}: ${owner.repo} #${owner.issue} (desde ${owner.startedAt})` : `${index}: ocupado`;
+    if (!busy) return `${index}: ${m.free}`;
+    return owner ? `${index}: ${owner.repo} #${owner.issue} (${m.since(owner.startedAt)})` : `${index}: ${m.busy}`;
   });
 }
 
@@ -175,7 +177,7 @@ export function createLockfLocker(): Locker {
         child.once("exit", (code) => {
           if (acquired) return;
           if (code === LOCK_BUSY) resolve(undefined);
-          else reject(new Error(`lockf terminó con código ${code} al tomar ${file}`));
+          else reject(new Error(cliMessages().sandbox.lockTake(code, file)));
         });
       });
     },
@@ -189,7 +191,7 @@ export function createLockfLocker(): Locker {
         child.once("exit", (code) => {
           if (code === 0) resolve(false);
           else if (code === LOCK_BUSY) resolve(true);
-          else reject(new Error(`lockf terminó con código ${code} al revisar ${file}`));
+          else reject(new Error(cliMessages().sandbox.lockCheck(code, file)));
         });
       });
     },

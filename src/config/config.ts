@@ -3,6 +3,9 @@ import { join } from "node:path";
 import { z } from "zod";
 import { repoPaths, repoSandboxName } from "./paths.js";
 import type { RepoConfig, SandboxSettings } from "./repo-config.js";
+import { cliMessages } from "../messages.js";
+
+const c = () => cliMessages().config;
 
 export const LABELS = {
   ready: "agent:ready",
@@ -85,29 +88,29 @@ export class ConfigError extends Error {
 const trimmed = z.string().trim();
 
 function positiveInt(fallback: string) {
-  return trimmed.regex(/^[1-9]\d*$/, "debe ser un entero positivo").default(fallback).transform(Number);
+  return trimmed.regex(/^[1-9]\d*$/, { error: () => c().positiveInt }).default(fallback).transform(Number);
 }
 
 function positiveNumber(fallback: string) {
   return trimmed
-    .regex(/^\d+(\.\d+)?$/, "debe ser un número positivo")
+    .regex(/^\d+(\.\d+)?$/, { error: () => c().positiveNumber })
     .default(fallback)
     .transform(Number)
-    .refine((value) => value > 0, "debe ser un número positivo");
+    .refine((value) => value > 0, { error: () => c().positiveNumber });
 }
 
 const envSchema = z.object({
-  GH_TOKEN: z.string({ error: "es obligatorio" }).trim().min(1, "es obligatorio"),
+  GH_TOKEN: z.string({ error: () => c().required }).trim().min(1, { error: () => c().required }),
   AGENT_REPO: z
-    .string({ error: "es obligatorio (owner/name)" })
+    .string({ error: () => c().requiredRepo })
     .trim()
-    .regex(/^[\w.-]+\/[\w.-]+$/, "debe tener el formato owner/name"),
+    .regex(/^[\w.-]+\/[\w.-]+$/, { error: () => c().ownerName }),
   /** Base de los datos por repositorio: `<AGENT_HOME>/<owner>/<repo>/{repo,work,logs}`. */
   AGENT_HOME: trimmed.min(1).optional(),
   AGENT_SANDBOX_GH_TOKEN: trimmed.min(1).optional(),
   AGENT_MAX_TURNS: positiveInt("150"),
   AGENT_KEEP_SANDBOX: trimmed
-    .regex(/^(1|0|true|false)$/i, "debe ser 1, 0, true o false")
+    .regex(/^(1|0|true|false)$/i, { error: () => c().boolean })
     .default("false")
     .transform((value) => value === "1" || value.toLowerCase() === "true"),
   AGENT_RETENTION_DAYS: positiveInt("30"),
@@ -125,7 +128,7 @@ export function loadMacConfig(env: Record<string, string | undefined> = process.
   if (!result.success) {
     // Solo se reportan la variable y el motivo, nunca el valor recibido (podría ser el token).
     const issues = result.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`);
-    throw new ConfigError(`Configuración inválida:\n- ${issues.join("\n- ")}`);
+    throw new ConfigError(`${c().invalid}\n- ${issues.join("\n- ")}`);
   }
 
   const parsed = result.data;
@@ -224,10 +227,10 @@ export function parseMacConfigFile(text: string): Record<string, string> {
     const line = raw.trim();
     if (!line || line.startsWith("#")) return;
     const equals = line.indexOf("=");
-    if (equals < 1) throw new ConfigError(`línea ${index + 1}: se esperaba KEY=VALUE`);
+    if (equals < 1) throw new ConfigError(c().expectedKeyValue(index + 1));
     const key = line.slice(0, equals).trim();
     if (!MAC_CONFIG_KEY_SET.has(key)) {
-      throw new ConfigError(`línea ${index + 1}: ${key} no se admite (solo ${MAC_CONFIG_KEYS.join(", ")})`);
+      throw new ConfigError(c().unsupportedKey(index + 1, key, MAC_CONFIG_KEYS.join(", ")));
     }
     values[key] = line
       .slice(equals + 1)
@@ -252,7 +255,7 @@ export function withMacConfigFile(
   try {
     file = parseMacConfigFile(text);
   } catch (error) {
-    throw new ConfigError(`Configuración inválida en ${path}: ${(error as Error).message}`);
+    throw new ConfigError(`${c().invalidIn(path)} ${(error as Error).message}`);
   }
   const fromEnv = Object.fromEntries(Object.entries(env).filter(([, value]) => value?.trim()));
   return { ...file, ...fromEnv };
@@ -261,7 +264,7 @@ export function withMacConfigFile(
 /** Token del agente; obligatorio solo cuando se usa el agente real (no `--simulate`). */
 export function requireSandboxToken(config: Config): string {
   if (!config.agent.sandboxToken) {
-    throw new ConfigError("Configuración inválida:\n- AGENT_SANDBOX_GH_TOKEN: es obligatorio para el agente real");
+    throw new ConfigError(`${c().invalid}\n- ${c().sandboxToken}`);
   }
   return config.agent.sandboxToken;
 }

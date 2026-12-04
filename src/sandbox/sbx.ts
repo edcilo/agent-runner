@@ -1,5 +1,6 @@
 import { dirname } from "node:path";
 import { runChecked, type CommandResult, type CommandRunner } from "../system/command.js";
+import { cliMessages } from "../messages.js";
 
 /** Adaptador del CLI `sbx` (Docker Sandboxes) para el ciclo de vida de un sandbox. */
 export interface SbxClient {
@@ -65,7 +66,7 @@ export function createSbxClient(runner: CommandRunner): SbxClient {
     },
 
     async create(name, workspacePath, template) {
-      if (!isValidSandboxName(name)) throw new Error(`El nombre de sandbox "${name}" no es válido`);
+      if (!isValidSandboxName(name)) throw new Error(cliMessages().sandbox.invalidName(name));
       const image = template ? ["-t", template, "--pull", "never"] : ["--pull", "missing"];
       await sbx(["create", "--clone", "--name", name, ...image, "claude", workspacePath], TIMEOUTS.create);
     },

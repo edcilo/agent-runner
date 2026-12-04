@@ -1,5 +1,6 @@
 import type { SandboxMeta, SandboxState } from "../sandbox/lifecycle.js";
 import type { SbxClient } from "../sandbox/sbx.js";
+import { cliMessages } from "../messages.js";
 
 export interface ResetDeps {
   sandboxName: string;
@@ -67,15 +68,16 @@ export async function listSandboxes(deps: ListDeps): Promise<SandboxRow[]> {
 }
 
 export function formatSandboxList(rows: SandboxRow[]): string {
-  if (rows.length === 0) return "No hay sandboxes del agente.";
+  const m = cliMessages().sandbox;
+  if (rows.length === 0) return m.none;
   const table = [
-    ["SANDBOX", "ESTADO", "REPOSITORIO", "CREADO", "ANTIGÜEDAD"],
+    m.columns,
     ...rows.map((row) => [
       row.sandbox,
       row.status,
       row.repo ?? "—",
       row.createdAt?.slice(0, 16).replace("T", " ") ?? "—",
-      row.ageDays === undefined ? "—" : `${row.ageDays} días`,
+      row.ageDays === undefined ? "—" : cliMessages().status.days(row.ageDays),
     ]),
   ];
   const widths = table[0]!.map((_, i) => Math.max(...table.map((cells) => cells[i]!.length)));

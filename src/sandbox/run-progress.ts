@@ -4,6 +4,7 @@ import { formatDuration, formatTokens } from "./claude-output.js";
 import { parseProgress, type Progress, type ProgressLine, type ProgressResult } from "./progress.js";
 import { stamp, type RunRecord } from "./run-log.js";
 import type { SlotOwner } from "./slots.js";
+import { cliMessages } from "../messages.js";
 
 /**
  * - `starting`: ocupa un lugar pero aún no abre su log (prepara el sandbox).
@@ -112,29 +113,28 @@ export function formatRunProgress(run: RunProgress, { repo, now, all = false }: 
 
 /** Estado, tiempos, consumo, PR y sugerencia; sin las líneas. */
 export function formatRunHeader(run: RunProgress, { repo, now }: Omit<FormatOptions, "all">): string[] {
+  const m = cliMessages().progress;
   const title = `#${run.issue} · ${repo} · ${stateLabel(run)}`;
-  if (run.state === "starting") {
-    return [title, "Sincroniza el repositorio y prepara el sandbox; el agente todavía no empieza."];
-  }
+  if (run.state === "starting") return [title, m.preparing];
 
   const { progress, record } = run;
   const result = progress.result;
   const header = [
-    ...(progress.model ? [`Modelo ${progress.model}`] : []),
-    ...(run.startedAt ? [`inicio ${run.startedAt.slice(0, 19).replace("T", " ")}Z`] : []),
+    ...(progress.model ? [m.model(progress.model)] : []),
+    ...(run.startedAt ? [m.started(run.startedAt.slice(0, 19).replace("T", " "))] : []),
     timing(run, now),
   ].filter(Boolean);
   const usage = result
     ? `${turns(result.numTurns)} · ${formatTokens(result.tokens)} tokens · ≈ $${result.costUsd.toFixed(2)} USD`
     : `${turns(progress.turns)} · ≈ ${formatTokens(progress.tokens)} tokens` +
-      (run.state === "running" ? " (el costo se sabe al terminar)" : "");
+      (run.state === "running" ? m.costLater : "");
 
   return [
     title,
     header.join(" · "),
     usage,
     ...(run.prUrl ? [`PR: ${run.prUrl}`] : []),
-    ...(record?.result.status === "failure" && record.result.hint ? [`Qué hacer: ${record.result.hint}`] : []),
+    ...(record?.result.status === "failure" && record.result.hint ? [m.whatToDo(record.result.hint)] : []),
   ];
 }
 
@@ -142,38 +142,41 @@ export function formatRunHeader(run: RunProgress, { repo, now }: Omit<FormatOpti
 export function formatRunLines(lines: ProgressLine[], all: boolean): string[] {
   const shown = all ? lines : lines.slice(-PROGRESS_TAIL);
   const hidden = lines.length - shown.length;
+  const m = cliMessages().progress;
   return [
-    ...(hidden > 0 ? [`… ${hidden} ${hidden === 1 ? "línea anterior" : "líneas anteriores"} (--all para verlas)`] : []),
-    ...(shown.length > 0 ? shown.map(formatLine) : ["(sin actividad del agente todavía)"]),
+    ...(hidden > 0 ? [m.hidden(hidden)] : []),
+    ...(shown.length > 0 ? shown.map(formatLine) : [m.noActivity]),
   ];
 }
 
 function stateLabel(run: RunProgress): string {
+  const m = cliMessages().progress;
   switch (run.state) {
     case "starting":
-      return `preparando (ocupa un lugar desde ${clock(run.slotSince)}Z)`;
+      return m.starting(clock(run.slotSince));
     case "running":
-      return "en curso";
+      return m.running;
     case "interrupted":
-      return "interrumpida (no terminó y ya no ocupa un lugar)";
+      return m.interrupted;
     case "finished": {
       const outcome = run.record?.result;
-      if (outcome) return outcome.status === "success" ? "terminada ✅" : `terminada ✗ (${outcome.kind}): ${outcome.reason}`;
-      return run.progress.result?.ok ? "terminada ✅" : `terminada ✗ (${run.progress.result?.subtype ?? "sin resultado"})`;
+      if (outcome) return outcome.status === "success" ? m.finishedOk : m.finishedFailed(`(${outcome.kind}): ${outcome.reason}`);
+      return run.progress.result?.ok ? m.finishedOk : m.finishedFailed(`(${run.progress.result?.subtype ?? m.noResult})`);
     }
   }
 }
 
 function timing(run: RunProgress, now: number): string {
+  const m = cliMessages().progress;
   if (run.state === "finished") {
     const ms = run.record?.durationMs ?? run.progress.result?.durationMs;
-    return ms === undefined ? "" : `duró ${formatDuration(ms)}`;
+    return ms === undefined ? "" : m.took(formatDuration(ms));
   }
   if (run.state === "interrupted") {
     const last = run.progress.lastEventAt;
-    return last ? `último evento ${clock(last)}Z` : "";
+    return last ? m.lastEvent(clock(last)) : "";
   }
-  return run.startedAt ? `lleva ${formatDuration(Math.max(0, now - Date.parse(run.startedAt)))}` : "";
+  return run.startedAt ? m.elapsed(formatDuration(Math.max(0, now - Date.parse(run.startedAt)))) : "";
 }
 
 export function formatLine(line: ProgressLine): string {
@@ -186,9 +189,7 @@ function clock(iso: string | undefined): string {
   return iso?.slice(11, 19) ?? "";
 }
 
-function turns(n: number): string {
-  return `${n} ${n === 1 ? "turno" : "turnos"}`;
-}
+const turns = (n: number) => cliMessages().progress.turns(n);
 
 /** `progress --json` (D7): estado, encabezado y líneas; del registro final solo el desenlace. */
 export function runProgressJson(run: RunProgress, repo: string) {

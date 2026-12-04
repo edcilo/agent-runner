@@ -78,6 +78,8 @@ import { doctorExitCode, formatDoctor, type TemplateImage } from "./doctor/check
 import { runDoctor, type DoctorDeps } from "./doctor/doctor.js";
 import { runMacDoctor } from "./doctor/mac.js";
 import { doctorMessages } from "./doctor/messages.js";
+import { initMessages } from "./init/messages.js";
+import { cliMessages } from "./messages.js";
 import { dispatchWorkflow } from "./github/dispatch.js";
 import { INIT_SCOPES, READ_SCOPES, parseScopes, readTokenScopes, requireScopes } from "./github/scopes.js";
 import { checkAgentToken, formatTokenCheck } from "./doctor/token-check.js";
@@ -187,7 +189,7 @@ function createRealAgent(config: Config, octokit: Octokit, log: (message: string
           now: () => Date.now(),
           sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
           onWait: async () => {
-            log(`#${issue}: sin lugar libre; esperando hasta ${agent.slotWaitMinutes} min`);
+            log(cliMessages().errors.waitingSlot(issue, agent.slotWaitMinutes));
             await comments.createComment(
               issue,
               commentTemplates.waitingForSlot(runContextFromEnv(process.env), agent.maxConcurrent, agent.slotWaitMinutes),
@@ -441,7 +443,7 @@ export async function initCommand({ repo, dryRun, yes, answers: flags }: InitCom
   let answers: InitAnswers;
   const config = existing[REPO_CONFIG_PATH];
   if (config !== undefined) {
-    answers = answersFromConfig(parseRepoConfig(config, ` (rama ${branch})`));
+    answers = answersFromConfig(parseRepoConfig(config, cliMessages().config.branch(branch)));
     const conflict =
       workflowsRepoConflict(answers.workflowsRepo!, flags.workflowsRepo) ??
       languageConflict(answers.language!, flags.language);
@@ -458,16 +460,13 @@ export async function initCommand({ repo, dryRun, yes, answers: flags }: InitCom
       yes ? undefined : ask,
     );
     if (!answers.protectedBranches.includes(answers.base)) {
-      console.error(`[agent-runner] Aviso: la rama destino ${answers.base} no está en protectedBranches.`);
+      console.error(`[agent-runner] ${initMessages().files.baseNotProtected(answers.base)}`);
     }
     // `run` bloquea las tareas si la rama destino no existe; se avisa ahora, sin impedir init.
     if (branch && !github.empty && answers.base !== branch) {
       const exists = await createBranchFinder(octokit, mac.github).find(answers.base);
       if (!exists) {
-        console.error(
-          `[agent-runner] Aviso: la rama ${answers.base} no existe en ${repo}. Créala antes de la primera tarea ` +
-            "o las tareas quedarán en Blocked.",
-        );
+        console.error(`[agent-runner] ${initMessages().files.baseMissing(answers.base, repo)}`);
       }
     }
   }
@@ -476,7 +475,7 @@ export async function initCommand({ repo, dryRun, yes, answers: flags }: InitCom
     createInitFilesGateway(octokit, mac.github),
     {
       repo,
-      project: github.project ?? { number: 0, url: "(se crea al aplicar)", title: projectTitle(repo) },
+      project: github.project ?? { number: 0, url: initMessages().github.projectPending, title: projectTitle(repo) },
       answers,
       existing,
       hasAgentsMd: rootNames.includes("AGENTS.md"),
@@ -571,9 +570,9 @@ export async function progressCommand(
   env: Record<string, string | undefined> = process.env,
 ): Promise<{ repo: string; run?: RunProgress }> {
   const target = repo ?? env.AGENT_REPO?.trim();
-  if (!target) throw new ConfigError("Falta el repositorio: usa --repo owner/name o define AGENT_REPO.");
+  if (!target) throw new ConfigError(cliMessages().errors.noRepo);
   const [owner, name] = target.split("/");
-  if (!owner || !name) throw new ConfigError(`AGENT_REPO debe tener el formato owner/name (es "${target}").`);
+  if (!owner || !name) throw new ConfigError(cliMessages().errors.badRepo(target));
   const home = env.AGENT_HOME ?? join(env.HOME ?? homedir(), ".agent-runner");
   const run = await readRunProgress(
     {
@@ -683,7 +682,7 @@ export async function doctorCommand({ repo, sandboxTest }: { repo: string | unde
       if (text === undefined) return { input: { ...base, config: { found: false as const } }, template: undefined };
       let config: RepoConfig;
       try {
-        config = parseRepoConfig(text, ` (rama ${branch})`);
+        config = parseRepoConfig(text, cliMessages().config.branch(branch));
       } catch (error) {
         return { input: { ...base, config: { found: true as const, error: (error as Error).message } }, template: undefined };
       }

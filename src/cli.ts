@@ -4,6 +4,7 @@ import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { Command, CommanderError, InvalidArgumentError, Option } from "commander";
 import { ConfigError } from "./config/config.js";
+import { cliMessages } from "./messages.js";
 import { requiredVersionProblem, VERSION } from "./version.js";
 import type { CloseResult } from "./orchestrator/close.js";
 import type { MergedResult } from "./orchestrator/merged.js";
@@ -70,18 +71,18 @@ export function exitCodeFor(result: RunResult): 0 | 1 {
 const EXIT_ERROR = 2;
 
 function parseRepo(value: string): string {
-  if (!/^[\w.-]+\/[\w.-]+$/.test(value)) throw new InvalidArgumentError("debe tener el formato owner/name.");
+  if (!/^[\w.-]+\/[\w.-]+$/.test(value)) throw new InvalidArgumentError(cliMessages().args.repo);
   return value;
 }
 
 function parseLanguage(value: string): Lang {
   const lang = parseLang(value);
-  if (!lang) throw new InvalidArgumentError("debe ser en o es.");
+  if (!lang) throw new InvalidArgumentError(cliMessages().args.language);
   return lang;
 }
 
 function parsePositiveInt(value: string): number {
-  if (!/^[1-9]\d*$/.test(value)) throw new InvalidArgumentError("debe ser un entero positivo.");
+  if (!/^[1-9]\d*$/.test(value)) throw new InvalidArgumentError(cliMessages().args.positiveInt);
   return Number(value);
 }
 
@@ -109,11 +110,12 @@ export function createProgram({
   },
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 }: ProgramOptions = {}): Command {
+  const h = cliMessages().help;
   const program = new Command()
     .name("agent-runner")
-    .description("Orquestador que ejecuta tareas de GitHub Issues con un agente en Docker Sandbox")
+    .description(h.program)
     .version(VERSION)
-    .option("--requires <versión>", "versión mínima del CLI que necesita quien lo invoca (el workflow)")
+    .option("--requires <version>", h.requires)
     // Se aplica antes de crear los subcomandos para que lo hereden (ver el bloque final).
     .exitOverride();
 
@@ -133,25 +135,25 @@ export function createProgram({
       try {
         setExitCode(await action(options));
       } catch (error) {
-        printError(error instanceof ConfigError ? error.message : `Error: ${(error as Error).message ?? error}`);
+        printError(error instanceof ConfigError ? error.message : cliMessages().errors.generic(String((error as Error).message ?? error)));
         setExitCode(EXIT_ERROR);
       }
     };
 
   program
     .command("run")
-    .description("Procesa un issue con agent:ready: etiquetas, tablero, agente y comentarios")
-    .requiredOption("--issue <number>", "número del issue", parsePositiveInt)
+    .description(h.run)
+    .requiredOption("--issue <number>", h.issue, parsePositiveInt)
     .addOption(
-      new Option("--simulate <outcome>", "simula el agente con este resultado (sin él se usa el agente real)").choices([
+      new Option("--simulate <outcome>", h.simulate).choices([
         "success",
         "failure",
       ]),
     )
-    .option("--sender <login>", "usuario que puso la etiqueta (se valida contra la lista permitida)")
+    .option("--sender <login>", h.sender)
     .option(
       "--timeout-minutes <n>",
-      "timeout del agente para esta ejecución (diagnóstico); reemplaza agent.timeoutMinutes",
+      h.timeout,
       parsePositiveInt,
     )
     .action(
@@ -176,21 +178,19 @@ export function createProgram({
 
   program
     .command("init")
-    .description(
-      "Prepara un repo privado: etiquetas, Project, ajustes y archivos del flujo (PR, o commit directo si está vacío)",
-    )
-    .argument("<owner/name>", "repositorio", parseRepo)
-    .option("--dry-run", "muestra qué haría, sin cambiar nada")
-    .option("-y, --yes", "no pregunta: usa los valores sugeridos y las opciones")
-    .option("--allowlist <logins>", "usuarios permitidos, separados por comas", commaList)
-    .option("--base <rama>", "rama destino de los PR")
-    .option("--protected <ramas>", "ramas protegidas, separadas por comas", commaList)
-    .option("--model <id>", "modelo por defecto (p. ej. claude-opus-5-5)")
-    .option("--setup <comando>", "sandbox.setup")
-    .option("--verify <comando>", "sandbox.verify")
-    .option("--image <imagen>", "sandbox.image")
-    .option("--language <en|es>", "idioma de lo que ve el repo (por defecto, en)", parseLanguage)
-    .option("--workflows <owner/name>", "repo de los workflows reutilizables (por defecto, el del paquete)", parseRepo)
+    .description(h.init)
+    .argument("<owner/name>", h.repo, parseRepo)
+    .option("--dry-run", h.dryRun)
+    .option("-y, --yes", h.yes)
+    .option("--allowlist <logins>", h.allowlist, commaList)
+    .option("--base <branch>", h.base)
+    .option("--protected <branches>", h.protected, commaList)
+    .option("--model <id>", h.model)
+    .option("--setup <command>", "sandbox.setup")
+    .option("--verify <command>", "sandbox.verify")
+    .option("--image <image>", "sandbox.image")
+    .option("--language <en|es>", h.language, parseLanguage)
+    .option("--workflows <owner/name>", h.workflows, parseRepo)
     .action(
       async (
         repo: string,
@@ -220,11 +220,9 @@ export function createProgram({
 
   program
     .command("doctor")
-    .description(
-      "Comprueba la configuración de un repo (GitHub, archivos, secrets, runner y token del agente); sin repo, la de la Mac",
-    )
-    .argument("[owner/name]", "repositorio (sin él, revisa la Mac)", parseRepo)
-    .option("--skip-sandbox", "no lanza el diagnóstico que prueba el token del agente en un sandbox")
+    .description(h.doctor)
+    .argument("[owner/name]", h.doctorRepo, parseRepo)
+    .option("--skip-sandbox", h.skipSandbox)
     .action(async (repo: string | undefined, { skipSandbox }: { skipSandbox?: boolean }) =>
       guarded(async () => {
         const result = await handlers.doctor({ repo, sandboxTest: skipSandbox !== true });
@@ -235,8 +233,8 @@ export function createProgram({
 
   program
     .command("show")
-    .description("Muestra (solo lectura) la tarea parseada y el TASK.md que recibiría el agente")
-    .requiredOption("--issue <number>", "número del issue", parsePositiveInt)
+    .description(h.preview)
+    .requiredOption("--issue <number>", h.issue, parsePositiveInt)
     .action(
       guarded(async ({ issue }: { issue: number }) => {
         print(await handlers.show({ issue }));
@@ -246,8 +244,8 @@ export function createProgram({
 
   program
     .command("close")
-    .description("Quita las etiquetas agent:* de un issue cerrado (lo invoca agent-close.yml)")
-    .requiredOption("--issue <number>", "número del issue", parsePositiveInt)
+    .description(h.close)
+    .requiredOption("--issue <number>", h.issue, parsePositiveInt)
     .action(
       guarded(async ({ issue }: { issue: number }) => {
         print(JSON.stringify(await handlers.close({ issue }), null, 2));
@@ -257,8 +255,8 @@ export function createProgram({
 
   program
     .command("merged")
-    .description("Cierra el issue de un PR del agente mergeado en cualquier rama (lo invoca agent-merged.yml)")
-    .requiredOption("--pr <number>", "número del PR", parsePositiveInt)
+    .description(h.merged)
+    .requiredOption("--pr <number>", h.pr, parsePositiveInt)
     .action(
       guarded(async ({ pr }: { pr: number }) => {
         print(JSON.stringify(await handlers.merged({ pr }), null, 2));
@@ -268,9 +266,9 @@ export function createProgram({
 
   program
     .command("review")
-    .description("Pide al agente que atienda la revisión de su PR: releva agent:ready al issue (lo invoca agent-review.yml)")
-    .requiredOption("--pr <number>", "número del PR", parsePositiveInt)
-    .requiredOption("--sender <login>", "usuario que puso la etiqueta en el PR (se valida contra la lista permitida)")
+    .description(h.review)
+    .requiredOption("--pr <number>", h.pr, parsePositiveInt)
+    .requiredOption("--sender <login>", h.reviewSender)
     .action(
       guarded(async ({ pr, sender }: { pr: number; sender: string }) => {
         print(JSON.stringify(await handlers.review({ pr, sender }), null, 2));
@@ -280,8 +278,8 @@ export function createProgram({
 
   program
     .command("recover")
-    .description("Tras un job cancelado o agotado: elimina el sandbox y marca como fallida la tarea interrumpida")
-    .requiredOption("--issue <number>", "número del issue", parsePositiveInt)
+    .description(h.cleanup)
+    .requiredOption("--issue <number>", h.issue, parsePositiveInt)
     .action(
       guarded(async ({ issue }: { issue: number }) => {
         print(JSON.stringify(await handlers.recover({ issue }), null, 2));
@@ -291,8 +289,8 @@ export function createProgram({
 
   program
     .command("status")
-    .description("Vista rápida: issues por estado, sandboxes, últimas ejecuciones, uso de Max y tokens")
-    .option("--json", "imprime el reporte estructurado")
+    .description(h.status)
+    .option("--json", h.json)
     .action(
       guarded(async ({ json }: { json?: boolean }) => {
         const status = await handlers.status();
@@ -303,12 +301,12 @@ export function createProgram({
 
   program
     .command("progress")
-    .description("Qué hace o hizo el agente en la ejecución más reciente de un issue en esta Mac (sin token)")
-    .requiredOption("--issue <number>", "número del issue", parsePositiveInt)
-    .option("--repo <owner/name>", "repositorio (por defecto, AGENT_REPO)", parseRepo)
-    .option("--all", `muestra todas las líneas (por defecto, las últimas ${PROGRESS_TAIL})`)
-    .option("--follow", "sigue mostrando lo nuevo hasta que el agente termina (Ctrl+C sale sin afectar a la tarea)")
-    .addOption(new Option("--json", "imprime el reporte estructurado, con todas las líneas").conflicts("follow"))
+    .description(h.progress)
+    .requiredOption("--issue <number>", h.issue, parsePositiveInt)
+    .option("--repo <owner/name>", h.repoDefault, parseRepo)
+    .option("--all", h.all(PROGRESS_TAIL))
+    .option("--follow", h.follow)
+    .addOption(new Option("--json", h.jsonAll).conflicts("follow"))
     .action(
       guarded(
         async ({
@@ -327,7 +325,7 @@ export function createProgram({
           const request = { issue, ...(repo === undefined ? {} : { repo }) };
           const found = await handlers.progress(request);
           if (!found.run) {
-            printError(`No hay ejecuciones de #${issue} de ${found.repo} en esta Mac.`);
+            printError(cliMessages().errors.noRuns(issue, found.repo));
             return 1;
           }
           if (follow) {
@@ -350,29 +348,26 @@ export function createProgram({
 
   program
     .command("maintain")
-    .description("Mantenimiento: detiene o recrea el sandbox del repositorio y borra logs/TASK.md viejos")
-    .option("--dry-run", "muestra qué haría, sin cambiar nada")
+    .description(h.maintain)
+    .option("--dry-run", h.dryRun)
     .action(
       guarded(async ({ dryRun }: { dryRun?: boolean }) => {
         const report = await handlers.maintain({ dryRun: dryRun === true });
         print(JSON.stringify(report, null, 2));
         if (!report.dockerLogin) return 0;
         // Fase 9 (D3): el job queda en rojo, para que llegue el correo, con una anotación que dice qué hacer.
-        printError(
-          `::error title=Sesión de Docker caducada::Ejecuta \`sbx login\` en la terminal de la Mac del runner ` +
-            `(issue "${DOCKER_LOGIN_TITLE}").`,
-        );
+        printError(cliMessages().errors.dockerLogin(DOCKER_LOGIN_TITLE));
         return 1;
       }),
     );
 
-  const sandbox = program.command("sandbox").description("Administra el sandbox reutilizable de cada repositorio");
+  const sandbox = program.command("sandbox").description(h.sandbox);
 
   sandbox
     .command("reset")
-    .description("Elimina el sandbox del repositorio; la próxima tarea lo crea de nuevo")
-    .option("--repo <owner/name>", "repositorio (por defecto, AGENT_REPO)")
-    .option("--force", "elimina aunque haya una tarea en agent:working")
+    .description(h.reset)
+    .option("--repo <owner/name>", h.repoDefault)
+    .option("--force", h.force)
     .action(
       guarded(async ({ repo, force }: { repo?: string; force?: boolean }) => {
         const result = await handlers.sandboxReset({ ...(repo === undefined ? {} : { repo }), force: force === true });
@@ -383,7 +378,7 @@ export function createProgram({
 
   sandbox
     .command("check-token")
-    .description("Prueba el token del agente en un sandbox temporal (lo ejecuta agent-diagnose.yml para doctor)")
+    .description(h.checkToken)
     .action(
       guarded(async () => {
         const result = await handlers.checkToken();
@@ -394,7 +389,7 @@ export function createProgram({
 
   sandbox
     .command("ls")
-    .description("Muestra los sandboxes del agente con su repositorio y antigüedad")
+    .description(h.ls)
     .action(
       guarded(async () => {
         print(await handlers.sandboxLs());

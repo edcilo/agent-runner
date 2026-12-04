@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { initMessages as msg } from "./messages.js";
 
 /**
  * `init`, runner y secrets: genera el script que instala el runner self-hosted del repo (o migra el
@@ -17,7 +18,7 @@ export interface RunnerRelease {
 export function parseRunnerRelease(tag: string, body: string): RunnerRelease {
   const sha = (arch: RunnerArch) => {
     const match = new RegExp(`<!-- BEGIN SHA ${arch} -->([0-9a-f]+)<!-- END SHA ${arch} -->`).exec(body);
-    if (!match?.[1]) throw new Error(`Las notas de actions/runner ${tag} no traen el sha256 de ${arch}`);
+    if (!match?.[1]) throw new Error(msg().runner.releaseNoSha(tag, arch));
     return match[1];
   };
   return { version: tag.replace(/^v/, ""), sha256: { "osx-arm64": sha("osx-arm64"), "osx-x64": sha("osx-x64") } };
@@ -52,17 +53,16 @@ export function renderRunnerScript({
   plan: { kind: "install" } | { kind: "migrate"; legacyDir: string };
   plistTemplate: string;
 }): string {
+  const m = msg().runner.script;
   const migrate =
     plan.kind === "migrate"
       ? `
-# 0. Baja del runner anterior (${plan.legacyDir}): sin job en curso, se desinstala el servicio y se
-#    quita su registro en GitHub. Solo si sigue configurado (.runner), para poder repetir el script.
-#    El directorio queda sin uso; bórralo cuando confirmes que todo funciona.
+${m.legacyComment(plan.legacyDir).join("\n")}
 LEGACY_DIR=${quote(plan.legacyDir)}
 if [ -f "$LEGACY_DIR/.runner" ]; then
   busy=$(gh api "repos/$REPO/actions/runners" --jq '[.runners[] | select(.name == "mac-agent") | .busy] | any')
   if [ "$busy" != "false" ]; then
-    echo "El runner mac-agent de $REPO está ejecutando un job (o no se pudo consultar); espera a que termine." >&2
+    echo "${m.legacyBusy("$REPO")}" >&2
     exit 1
   fi
   (
@@ -77,9 +77,9 @@ fi
       : "";
 
   return `#!/bin/sh
-# Generado por \`agent-runner init ${repo}\`. ${plan.kind === "migrate" ? `Migra el runner self-hosted del repo de ${plan.legacyDir} a` : "Instala el runner self-hosted del repo en"}
-# ~/.agent-runner/${repo}/runner, como servicio de launchd (SessionCreate=false).
-# Ejecútalo desde tu terminal, no desde un job: config.sh guarda en .path el PATH de esta terminal.
+${m.header(repo, plan.kind === "migrate" ? plan.legacyDir : undefined)}
+${m.service(repo)}
+${m.fromTerminal}
 set -eu
 
 REPO=${quote(repo)}
@@ -90,20 +90,20 @@ DIST="$HOME/.agent-runner/runner-dist/$VERSION"
 case "$(uname -m)" in
   arm64) ARCH=osx-arm64; SHA=${quote(release.sha256["osx-arm64"])} ;;
   x86_64) ARCH=osx-x64; SHA=${quote(release.sha256["osx-x64"])} ;;
-  *) echo "Arquitectura no soportada: $(uname -m)" >&2; exit 1 ;;
+  *) echo "${m.unsupportedArch}: $(uname -m)" >&2; exit 1 ;;
 esac
 
-# El runner usa el PATH de esta terminal: deben estar las herramientas del flujo.
+${m.pathComment}
 for bin in gh curl shasum agent-runner sbx docker; do
-  command -v "$bin" >/dev/null || { echo "Falta $bin en el PATH de esta terminal." >&2; exit 1; }
+  command -v "$bin" >/dev/null || { echo "${m.missingBin("$bin")}" >&2; exit 1; }
 done
 
 if [ -f "$RUNNER_DIR/.runner" ]; then
-  echo "El runner de $REPO ya está instalado en $RUNNER_DIR."
+  echo "${m.alreadyInstalled("$REPO", "$RUNNER_DIR")}"
   exit 0
 fi
 ${migrate}
-# 1. Binarios: una descarga por versión, verificada con su sha256, y un clon con cp -c (en APFS no ocupa disco).
+${m.binariesComment}
 if [ ! -x "$DIST/config.sh" ]; then
   tmp=$(mktemp -d)
   trap 'rm -rf "$tmp"' EXIT
@@ -115,58 +115,48 @@ if [ ! -x "$DIST/config.sh" ]; then
   mkdir -p "$(dirname "$DIST")"
   mv "$tmp/dist" "$DIST"
 fi
-# Una instalación anterior a medias (sin .runner) se descarta: cp -R copiaría dentro de ella.
+${m.partialComment}
 if [ -e "$RUNNER_DIR" ]; then
-  echo "Se descarta la instalación incompleta de $RUNNER_DIR."
+  echo "${m.partial("$RUNNER_DIR")}"
   rm -rf "$RUNNER_DIR"
 fi
 mkdir -p "$(dirname "$RUNNER_DIR")"
 cp -c -R "$DIST" "$RUNNER_DIR"
 
-# 2. Registro: el token se pide en el momento (dura 1 h) y va por el entorno, nunca como argumento.
+${m.registerComment}
 cd "$RUNNER_DIR"
 TOKEN=$(gh api -X POST "repos/$REPO/actions/runners/registration-token" --jq .token)
 ACTIONS_RUNNER_INPUT_TOKEN="$TOKEN" ./config.sh --unattended --url "https://github.com/$REPO" \\
   --name mac-agent --labels agent --work _work --replace
 unset TOKEN
 
-# 3. Servicio de launchd con la plantilla del paquete: SessionCreate=false da acceso al llavero (sbx).
+${m.serviceComment}
 cat > .agent-runner.plist.template <<'PLIST'
 ${plistTemplate.trimEnd()}
 PLIST
 GITHUB_ACTIONS_RUNNER_SERVICE_TEMPLATE="$RUNNER_DIR/.agent-runner.plist.template" ./svc.sh install
 ./svc.sh start
 if [ "$(plutil -extract SessionCreate raw "$(cat .service)")" != "false" ]; then
-  echo "SessionCreate no quedó en false en $(cat .service)." >&2
+  echo "${m.sessionCreate("$(cat .service)")}" >&2
   exit 1
 fi
 ./svc.sh status
 
 echo
-echo "Listo: runner de $REPO en $RUNNER_DIR. Comprueba todo con: agent-runner doctor $REPO"
+echo "${m.done("$REPO", "$RUNNER_DIR")}"
 `;
 }
 
-const SECRETS = [
-  {
-    name: "AGENT_GH_TOKEN",
-    help: "PAT clásico del orquestador, con los scopes repo y project (puede ser el mismo para todos los repos).",
-  },
-  {
-    name: "AGENT_SANDBOX_GH_TOKEN",
-    help:
-      "PAT fine-grained del agente, solo para este repo: Contents y Pull requests en Read and write, sin Workflows, " +
-      "con vencimiento. Créalo en https://github.com/settings/personal-access-tokens/new",
-  },
-];
+const SECRETS = ["AGENT_GH_TOKEN", "AGENT_SANDBOX_GH_TOKEN"] as const;
 
 /** Pasos para los secrets que faltan. `gh secret set` sin `--body` pide el valor sin mostrarlo. */
 export function secretSteps(repo: string, existing: readonly string[]): string {
-  const missing = SECRETS.filter((secret) => !existing.includes(secret.name));
+  const m = msg().runner;
+  const missing = SECRETS.filter((name) => !existing.includes(name));
   if (missing.length === 0) return "";
   return [
-    "Secrets que faltan (gh pide el valor sin mostrarlo; nunca lo pases como argumento):",
-    ...missing.flatMap((secret) => [`  # ${secret.help}`, `  gh secret set ${secret.name} --repo ${repo}`]),
+    m.secretsHeader,
+    ...missing.flatMap((name) => [`  # ${m.secretHelp[name]}`, `  gh secret set ${name} --repo ${repo}`]),
   ].join("\n");
 }
 
@@ -225,18 +215,16 @@ export async function initRunner(deps: InitRunnerDeps, repo: string, { dryRun }:
 }
 
 export function formatInitRunner(result: InitRunnerResult): string {
+  const m = msg().runner;
   const lines: string[] = [];
   if (result.plan.kind === "installed") {
-    lines.push(`Runner: ya está instalado en ~/.agent-runner/${result.repo}/runner.`);
+    lines.push(m.installed(result.repo));
   } else {
-    const what =
-      result.plan.kind === "migrate"
-        ? `migrar el runner de ${result.plan.legacyDir} a ~/.agent-runner/${result.repo}/runner`
-        : `instalar el runner en ~/.agent-runner/${result.repo}/runner`;
+    const what = result.plan.kind === "migrate" ? m.migrate(result.plan.legacyDir, result.repo) : m.install(result.repo);
     if (result.script) {
-      lines.push(`Runner: ${what}. Revisa el script y ejecútalo desde tu terminal:`, `  sh ${result.script}`);
+      lines.push(m.runScript(what), `  sh ${result.script}`);
     } else {
-      lines.push(`Runner: ${what} (con --dry-run no se escribe el script).`);
+      lines.push(m.dryRun(what));
     }
   }
   if (result.secrets) lines.push("", result.secrets);

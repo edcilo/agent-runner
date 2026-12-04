@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { cliMessages } from "./messages.js";
 
 /** Versión del paquete, leída de `package.json` (junto a `src/` y a `dist/`). */
 export const VERSION = (
@@ -42,10 +43,8 @@ export function compareVersions(a: string, b: string): number {
  * `--requires <versión>` y, si el CLI instalado es más viejo, se explica cómo actualizarlo.
  */
 export function requiredVersionProblem(installed: string, required: string): string | undefined {
-  if (!SEMVER.test(required)) return `--requires: versión inválida ${JSON.stringify(required)} (se espera X.Y.Z)`;
+  const m = cliMessages().version;
+  if (!SEMVER.test(required)) return m.invalid(JSON.stringify(required));
   if (compareVersions(installed, required) >= 0) return undefined;
-  return (
-    `Este workflow requiere agent-runner ${required} o posterior, pero la Mac tiene ${installed}.\n` +
-    `Actualiza el CLI en la Mac:\n  ${installCommand(required)}`
-  );
+  return m.tooOld(required, installed, installCommand(required));
 }

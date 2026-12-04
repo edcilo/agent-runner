@@ -4,6 +4,7 @@ import { MODEL_LABELS } from "../config/models.js";
 import { REPO_CONFIG_PATH } from "../config/repo-config.js";
 import { LANGUAGES, parseLang, type Lang } from "../i18n/index.js";
 import { DEFAULT_WORKFLOWS_REPO, WORKFLOWS_REF } from "../version.js";
+import { initMessages as msg } from "./messages.js";
 
 /** `init`, archivos: `agent-runner.yml`, workflows, Issue Form, MANUAL y `CLAUDE.md`, por PR o commit directo. */
 
@@ -68,13 +69,11 @@ export async function detectStack(root: RootFiles): Promise<StackInfo> {
   const compose = ["compose.yml", "compose.yaml", "docker-compose.yml", "docker-compose.yaml"].find(has);
   if (compose) {
     stack.notes.push(
-      `Detecté ${compose}: si los tests corren con Docker Compose, define sandbox.verify ` +
-        "(p. ej. `docker compose run --rm test`).",
+      msg().files.composeNote(compose),
     );
   } else if (has("Dockerfile")) {
     stack.notes.push(
-      "Detecté Dockerfile: si la verificación usa esa imagen, define sandbox.verify " +
-        "(p. ej. `docker build -t app . && docker run --rm app <tests>`).",
+      msg().files.dockerfileNote,
     );
   }
   const prettierNote = await prettierIgnoreNote(root);
@@ -113,11 +112,7 @@ async function prettierIgnoreNote(root: RootFiles): Promise<string | undefined> 
   const lines = new Set((ignored ?? "").split("\n").map((line) => line.trim()));
   const missing = PRETTIER_IGNORE.filter((path) => !lines.has(path));
   if (missing.length === 0) return undefined;
-  return (
-    "Detecté Prettier: los archivos que genera init no siguen tu formato y `prettier --check` fallaría " +
-    "(no los formatees: deben coincidir con su plantilla). Agrega a .prettierignore:\n" +
-    missing.map((path) => `  ${path}`).join("\n")
-  );
+  return msg().files.prettierNote + missing.map((path) => `  ${path}`).join("\n");
 }
 
 // --- Respuestas ---
@@ -142,10 +137,7 @@ export interface InitAnswers {
  */
 function configConflict(option: string, key: string, configured: string, flag: string | undefined): string | undefined {
   if (flag === undefined || flag.toLowerCase() === configured.toLowerCase()) return undefined;
-  return (
-    `${option} ${flag} no coincide con ${key} (${configured}) de ${REPO_CONFIG_PATH}, que init no ` +
-    `modifica. Cámbialo en ese archivo (${key}) y vuelve a correr init.`
-  );
+  return msg().files.conflict(option, flag, key, configured, REPO_CONFIG_PATH);
 }
 
 export const workflowsRepoConflict = (configured: string, flag: string | undefined) =>
@@ -179,24 +171,21 @@ export async function resolveAnswers(defaults: InitAnswers, flags: Partial<InitA
     return kind === "list" ? list(reply) : reply;
   };
 
+  const m = msg().files;
   const answers: InitAnswers = {
-    allowlist: (await pick("allowlist", "Usuarios permitidos", "list")) as string[],
-    base: (await pick("base", "Rama destino de los PR", "text")) as string,
-    protectedBranches: (await pick("protectedBranches", "Ramas protegidas", "list")) as string[],
-    model: (await pick("model", "Modelo por defecto", "text")) as string,
+    allowlist: (await pick("allowlist", m.questions.allowlist, "list")) as string[],
+    base: (await pick("base", m.questions.base, "text")) as string,
+    protectedBranches: (await pick("protectedBranches", m.questions.protectedBranches, "list")) as string[],
+    model: (await pick("model", m.questions.model, "text")) as string,
   };
-  for (const [key, question] of [
-    ["setup", "setup"],
-    ["verify", "verify"],
-    ["image", "Imagen"],
-  ] as const) {
-    const value = (await pick(key, question, "optional")) as string | undefined;
+  for (const key of ["setup", "verify", "image"] as const) {
+    const value = (await pick(key, m.questions[key], "optional")) as string | undefined;
     if (value !== undefined) answers[key] = value;
   }
-  const language = (await pick("language", "Idioma del repo (en/es)", "text")) as string | undefined;
+  const language = (await pick("language", m.questions.language, "text")) as string | undefined;
   if (language !== undefined) {
     const lang = parseLang(language);
-    if (!lang) throw new Error(`Idioma desconocido "${language}". Opciones: ${LANGUAGES.join(", ")}`);
+    if (!lang) throw new Error(m.unknownLanguage(language, LANGUAGES.join(", ")));
     answers.language = lang;
   }
   const workflowsRepo = flags.workflowsRepo ?? defaults.workflowsRepo;
@@ -204,7 +193,7 @@ export async function resolveAnswers(defaults: InitAnswers, flags: Partial<InitA
 
   const models = Object.values(MODEL_LABELS);
   if (!models.includes(answers.model)) {
-    throw new Error(`Modelo desconocido "${answers.model}". Opciones: ${models.join(", ")}`);
+    throw new Error(m.unknownModel(answers.model, models.join(", ")));
   }
   return answers;
 }
@@ -323,14 +312,14 @@ export function planFiles({ repo, project, answers, existing, hasAgentsMd }: Pla
   files.push(
     config === undefined
       ? plan(REPO_CONFIG_PATH, renderRepoConfig(answers, project.number))
-      : { path: REPO_CONFIG_PATH, content: config, action: "keep", note: "ya existe; no se modifica" },
+      : { path: REPO_CONFIG_PATH, content: config, action: "keep", note: msg().files.configKept },
   );
 
   for (const [path, name] of Object.entries(TEMPLATE_FILES)) {
     const content = render(template(name), vars);
     const current = existing[path];
     if (path === "MANUAL.md" && current !== undefined && !current.includes(MANUAL_MARK)) {
-      files.push({ path, content: current, action: "keep", note: "MANUAL.md propio del repo; no se reemplaza" });
+      files.push({ path, content: current, action: "keep", note: msg().files.manualKept });
     } else {
       files.push(plan(path, content));
     }
@@ -396,14 +385,13 @@ export async function initFiles(
   return { mode, dryRun, files, url };
 }
 
-const ACTIONS: Record<PlannedFile["action"], string> = { create: "crear", update: "actualizar", keep: "sin cambios" };
-
 export function formatInitFiles(result: InitFilesResult): string {
-  const how = { direct: "commit directo (repo vacío)", pr: `PR desde ${INIT_BRANCH}`, none: "nada que escribir" }[result.mode];
-  const lines = [`Archivos: ${how}${result.dryRun ? " (simulación)" : ""}`];
+  const m = msg().files;
+  const how = result.mode === "pr" ? m.modes.pr(INIT_BRANCH) : m.modes[result.mode];
+  const lines = [m.header(how, result.dryRun)];
   for (const file of result.files) {
     const mark = file.action === "keep" ? "✓" : result.dryRun ? "·" : "✔";
-    lines.push(`  ${mark} ${file.path}: ${ACTIONS[file.action]}${file.note ? ` (${file.note})` : ""}`);
+    lines.push(`  ${mark} ${file.path}: ${m.actions[file.action]}${file.note ? ` (${file.note})` : ""}`);
   }
   // En la simulación se muestra el config que se generaría (en el PR ya se ve).
   const config = result.files.find((file) => file.path === REPO_CONFIG_PATH && file.action === "create");
@@ -420,10 +408,7 @@ export function formatInitFiles(result: InitFilesResult): string {
 function explainWorkflowScope(error: unknown): never {
   const message = String((error as Error).message ?? error);
   if (/workflow/i.test(message) && /scope|permission/i.test(message)) {
-    throw new Error(
-      `${message}\nEl token no puede escribir en .github/workflows/: init necesita un token con el scope ` +
-        "`workflow` (p. ej. GH_TOKEN=$(gh auth token), si `gh auth status` lo muestra).",
-    );
+    throw new Error(msg().files.workflowScope(message));
   }
   throw error;
 }
@@ -466,7 +451,7 @@ export function createInitFilesGateway(octokit: Octokit, { owner, repo }: { owne
         // La API de Git no funciona en un repo vacío: el primer archivo va con la API de contenidos,
         // que crea la rama por defecto, y el resto en un segundo commit.
         const [first, ...rest] = files;
-        if (!first) throw new Error("No hay archivos que escribir");
+        if (!first) throw new Error(msg().files.nothingToWrite);
         const { data: created } = await octokit.rest.repos.createOrUpdateFileContents({
           owner,
           repo,

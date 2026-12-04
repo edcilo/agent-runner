@@ -1,5 +1,6 @@
 import type { Octokit } from "octokit";
 import { ConfigError } from "../config/config.js";
+import { initMessages } from "../init/messages.js";
 
 /**
  * Scopes del token de `gh` (cabecera `X-OAuth-Scopes`). Los tokens fine-grained y de app no la
@@ -38,11 +39,7 @@ export function requireScopes(granted: readonly string[] | undefined, required: 
   if (granted === undefined) return;
   const missing = missingScopes(granted, required);
   if (missing.length === 0) return;
-  throw new ConfigError(
-    `El token de gh no tiene ${missing.join(", ")}, que ${command} necesita.\n` +
-      `Agrégalos con: ${refreshCommand(missing)}\n` +
-      "(Si usas GH_TOKEN, crea un token con esos scopes.)",
-  );
+  throw new ConfigError(initMessages().scopes.missing(missing.join(", "), command, refreshCommand(missing)));
 }
 
 /** Scopes del token, o undefined si no es un token clásico/OAuth. */

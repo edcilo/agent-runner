@@ -3,6 +3,7 @@ import { parse } from "yaml";
 import { LABELS, STATUSES } from "../config/config.js";
 import { MODEL_LABELS } from "../config/models.js";
 import { REPO_CONFIG_PATH, type RepoFiles } from "../config/repo-config.js";
+import { initMessages as msg } from "./messages.js";
 
 /** `init`, lado de GitHub: etiquetas, Project con sus columnas y ajustes de merge. Es idempotente. */
 
@@ -152,14 +153,12 @@ export async function initGithub(
 
   // Se resuelve el Project antes de escribir nada: un config que apunta a un Project inexistente
   // falla sin dejar cambios a medias.
+  const m = msg().github;
   const title = projectTitle(repoName);
   const configured = await gateway.configuredProject();
   let project = await gateway.findProject(repo.ownerLogin, configured === undefined ? { title } : { number: configured });
   if (configured !== undefined && !project) {
-    throw new Error(
-      `.github/agent-runner.yml dice project: ${configured}, pero ${repo.ownerLogin} no tiene ese Project. ` +
-        `Corrige el número o quítalo para que init cree "${title}".`,
-    );
+    throw new Error(m.configuredProjectMissing(configured, repo.ownerLogin, title));
   }
 
   const write = <T>(action: () => Promise<T>) => (dryRun ? undefined : action());
@@ -182,10 +181,10 @@ export async function initGithub(
     action: missing.length > 0 ? "create" : outdated.length > 0 ? "update" : "none",
     detail:
       missing.length + outdated.length === 0
-        ? `${AGENT_LABEL_SPECS.length} etiquetas al día`
+        ? m.labelsUpToDate(AGENT_LABEL_SPECS.length)
         : [
-            missing.length > 0 ? `crear ${missing.map((l) => l.name).join(", ")}` : "",
-            outdated.length > 0 ? `actualizar ${outdated.map((l) => l.name).join(", ")}` : "",
+            missing.length > 0 ? m.create(missing.map((l) => l.name).join(", ")) : "",
+            outdated.length > 0 ? m.update(outdated.map((l) => l.name).join(", ")) : "",
           ]
             .filter(Boolean)
             .join("; "),
@@ -194,26 +193,20 @@ export async function initGithub(
   // Project, vínculo y columnas
   let fresh = false;
   if (project) {
-    const source = configured === undefined ? "ya existe" : "configurado en agent-runner.yml";
+    const source = configured === undefined ? m.projectExists : m.projectConfigured;
     steps.push({ kind: "project", action: "none", detail: `"${project.title}" ${source} (#${project.number})` });
     const linked = project.linkedRepoIds.includes(repo.id);
     if (!linked) await write(() => gateway.linkProject(project!.id, repo.id));
     steps.push({
       kind: "link",
       action: linked ? "none" : "update",
-      detail: linked ? "vinculado al repo" : "vincular al repo",
+      detail: linked ? m.linked : m.link,
     });
   } else {
-    steps.push({ kind: "project", action: "create", detail: `crear "${title}" vinculado al repo` });
+    steps.push({ kind: "project", action: "create", detail: m.createProject(title) });
     if (!dryRun) {
       project = await gateway.createProject(repo.ownerId, title, repo.id).catch((error: unknown) => {
-        throw new Error(
-          `No se pudo crear el Project en ${repo.ownerLogin}: ${(error as Error).message}\n` +
-            "Revisa que el token de gh tenga el scope project" +
-            (repo.ownerType === "Organization"
-              ? ", que esté autorizado para la organización si usa SAML SSO y que la organización deje a sus miembros crear Projects."
-              : "."),
-        );
+        throw new Error(m.projectCreateFailed(repo.ownerLogin, (error as Error).message, repo.ownerType === "Organization"));
       });
       fresh = true;
     }
@@ -224,19 +217,14 @@ export async function initGithub(
   } else {
     const field = project.statusField;
     if (!field) {
-      throw new Error(
-        `El Project #${project.number} no tiene un campo "Status" de selección única. Créalo en la web ` +
-          `(Settings → Fields) y vuelve a ejecutar init.`,
-      );
+      throw new Error(m.noStatusField(project.number));
     }
     const options = planStatusOptions(field.options, fresh || project.itemCount === 0);
     if (options) await write(() => gateway.setStatusOptions(field.id, options));
     steps.push({
       kind: "columns",
       action: options ? "update" : "none",
-      detail: options
-        ? options.map((o) => o.name).join(", ")
-        : `${STATUS_COLUMNS.length} columnas al día`,
+      detail: options ? options.map((o) => o.name).join(", ") : m.columnsUpToDate(STATUS_COLUMNS.length),
     });
   }
 
@@ -246,7 +234,7 @@ export async function initGithub(
   steps.push({
     kind: "settings",
     action: settingsOk ? "none" : "update",
-    detail: "borrar la rama al mergear y Squash merge permitido",
+    detail: m.settings,
   });
 
   return {
@@ -261,13 +249,6 @@ export async function initGithub(
   };
 }
 
-const STEP_NAMES: Record<InitStep["kind"], string> = {
-  labels: "Etiquetas",
-  project: "Project",
-  link: "Vínculo",
-  columns: "Columnas",
-  settings: "Ajustes",
-};
 
 /** Workflows integrados del Project: la API no permite activarlos. */
 const PROJECT_WORKFLOWS = [
@@ -279,37 +260,21 @@ const PROJECT_WORKFLOWS = [
 ];
 
 export function formatInitGithub(result: InitGithubResult): string {
-  if (result.outcome === "refused") {
-    return (
-      `${result.repo} es público: el agente solo trabaja en repos privados y no se cambió nada.\n` +
-      `Hazlo privado (Settings → General → Danger Zone) y vuelve a ejecutar init.`
-    );
-  }
-  const lines = [`init ${result.repo}${result.dryRun ? " (simulación: no se cambió nada)" : ""}`];
+  const m = msg().github;
+  if (result.outcome === "refused") return m.refused(result.repo);
+  const lines = [`init ${result.repo}${result.dryRun ? m.dryRun : ""}`];
   for (const step of result.steps) {
     const mark = step.action === "none" ? "✓" : result.dryRun ? "·" : "✔";
-    lines.push(`  ${mark} ${STEP_NAMES[step.kind]}: ${step.detail}`);
+    lines.push(`  ${mark} ${m.steps[step.kind]}: ${step.detail}`);
   }
   lines.push("");
   if (result.project) {
     lines.push(`Project #${result.project.number}: ${result.project.url}`);
-    lines.push(`  En .github/agent-runner.yml: project: ${result.project.number}`);
-    lines.push(`  Activa en la web (Project → Workflows): ${PROJECT_WORKFLOWS.join("; ")}.`);
+    lines.push(m.projectConfigLine(result.project.number));
+    lines.push(m.projectWorkflows(PROJECT_WORKFLOWS.join("; ")));
   }
-  if (result.ownerType === "Organization") {
-    const org = result.repo.split("/")[0];
-    lines.push(
-      `Repo de la organización ${org}:`,
-      "  - AGENT_GH_TOKEN (clásico): si la organización usa SAML SSO, autorízalo (Settings → Tokens → Configure SSO).",
-      `  - AGENT_SANDBOX_GH_TOKEN (fine-grained): Resource owner: ${org}. La organización puede pedir la aprobación de un admin.`,
-      `  - La organización debe permitir runners self-hosted en el repo y los workflows reutilizables del paquete: agent-runner doctor ${result.repo} lo comprueba.`,
-    );
-  }
-  lines.push(
-    result.empty
-      ? "El repo está vacío: los archivos del flujo irán en un commit directo."
-      : `Rama por defecto: ${result.defaultBranch}. Los archivos del flujo irán en un PR.`,
-  );
+  if (result.ownerType === "Organization") lines.push(...m.organization(result.repo.split("/")[0]!, result.repo));
+  lines.push(result.empty ? m.emptyRepo : m.defaultBranch(result.defaultBranch));
   return lines.join("\n");
 }
 
@@ -450,7 +415,7 @@ export function createInitGithubGateway(
         } | null;
       }>(REPO_QUERY, { owner, name: repo });
       const r = data.repository;
-      if (!r) throw new Error(`No se encontró el repositorio ${owner}/${repo}`);
+      if (!r) throw new Error(msg().github.repoNotFound(`${owner}/${repo}`));
       return {
         id: r.id,
         ownerId: r.owner.id,

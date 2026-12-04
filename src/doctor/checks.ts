@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { MAC_CONFIG_KEYS } from "../config/config.js";
 import type { InitGithubResult } from "../init/github.js";
 import type { PlannedFile } from "../init/files.js";
+import { initMessages } from "../init/messages.js";
 import { hasInvalidTokens } from "../github/token-expiry.js";
 import { INIT_SCOPES, READ_SCOPES, missingScopes, refreshCommand } from "../github/scopes.js";
 import { doctorMessages as msg } from "./messages.js";
@@ -39,7 +40,7 @@ export function githubChecks(result: InitGithubResult): Check[] {
     { section, name: m.github.privateRepo, status: "ok", detail: m.github.private },
     ...result.steps.map((step): Check => ({
       section,
-      name: m.steps[step.kind],
+      name: initMessages().github.steps[step.kind],
       status: step.action === "none" ? "ok" : "fail",
       detail: step.action === "none" ? step.detail : m.github.missing(step.detail),
       ...(step.action === "none" ? {} : { fix: initFix(result.repo) }),

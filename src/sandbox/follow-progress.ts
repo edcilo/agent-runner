@@ -1,4 +1,5 @@
 import { formatLine, formatRunHeader, formatRunLines, formatRunProgress, type RunProgress } from "./run-progress.js";
+import { cliMessages } from "../messages.js";
 
 export interface FollowDeps {
   /** Vuelve a leer la ejecución más reciente del issue (como `readRunProgress`). */
@@ -14,9 +15,6 @@ export interface FollowOptions {
   pollMs?: number;
 }
 
-const PREP_FAILED =
-  "La tarea dejó su lugar sin que el agente empezara: falló o se canceló durante la preparación " +
-  "(sincronizar el repo o crear el sandbox). El motivo está en el comentario del issue.";
 
 /** Cada cuánto se vuelve a leer el log (D6). */
 export const FOLLOW_POLL_MS = 1000;
@@ -29,6 +27,7 @@ export const FOLLOW_POLL_MS = 1000;
 export async function followRunProgress(deps: FollowDeps, initial: RunProgress, options: FollowOptions): Promise<void> {
   const { repo, all = false, pollMs = FOLLOW_POLL_MS } = options;
   const { print } = deps;
+  const m = cliMessages().progress;
 
   if (isDone(initial)) {
     print(formatRunProgress(initial, { repo, now: deps.now(), all }));
@@ -46,7 +45,7 @@ export async function followRunProgress(deps: FollowDeps, initial: RunProgress, 
     printed = initial.progress.lines.length;
     failed = failedIndexes(initial);
   }
-  print("Siguiendo… (Ctrl+C para salir; la tarea sigue)");
+  print(m.following);
 
   // El lugar se toma antes de abrir el log: uno iniciado antes es de una ejecución anterior.
   const since = initial.slotSince;
@@ -59,11 +58,11 @@ export async function followRunProgress(deps: FollowDeps, initial: RunProgress, 
     // Esperando a que el agente empiece: dejó el lugar sin abrir un log nuevo.
     if (file === undefined && (!run || (run.state !== "starting" && isPrevious(run)))) {
       print("");
-      print(PREP_FAILED);
+      print(m.prepFailed);
       return;
     }
     if (!run) {
-      print("La ejecución ya no aparece en esta Mac (¿se borraron sus logs?).");
+      print(m.gone);
       return;
     }
 
@@ -73,14 +72,14 @@ export async function followRunProgress(deps: FollowDeps, initial: RunProgress, 
       printed = 0;
       failed = new Set();
       print("");
-      print(`▶ El agente empezó${run.progress.model ? ` (modelo ${run.progress.model})` : ""}`);
+      print(m.agentStarted(run.progress.model));
       print(`Log: ${file}`);
     }
 
     if (file === run.eventsFile) {
       const { lines } = run.progress;
       lines.slice(0, printed).forEach((line, index) => {
-        if (line.failed && !failed.has(index)) print(`${line.at?.slice(11, 19) ?? "--:--:--"}  ✗ falló: ${line.text}`);
+        if (line.failed && !failed.has(index)) print(`${line.at?.slice(11, 19) ?? "--:--:--"}  ${m.stepFailed(line.text)}`);
       });
       lines.slice(printed).forEach((line) => print(formatLine(line)));
       printed = lines.length;
@@ -94,7 +93,7 @@ export async function followRunProgress(deps: FollowDeps, initial: RunProgress, 
     }
     if (run.state === "finished" && !waitingRecord) {
       waitingRecord = true;
-      print("Claude Code terminó; el orquestador revisa el resultado…");
+      print(m.reviewing);
     }
   }
 }

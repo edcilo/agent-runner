@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
+import { cliMessages } from "../messages.js";
 
 export interface CommandOptions {
   cwd?: string;
@@ -76,7 +77,7 @@ export function createCommandRunner(): CommandRunner {
           settled = true;
           timers.forEach(clearTimeout);
           reject(
-            error.code === "ENOENT" ? new Error(`no se encontró el comando "${command}"`) : error,
+            error.code === "ENOENT" ? new Error(cliMessages().command.notFound(command)) : error,
           );
         });
 
@@ -118,11 +119,11 @@ export async function runChecked(
   const printable = [command, ...args].join(" ");
 
   if (result.timedOut) {
-    throw new CommandError(`"${printable}" superó el tiempo límite (${options?.timeoutMs} ms)`, result);
+    throw new CommandError(cliMessages().command.timeout(printable, options?.timeoutMs), result);
   }
   if (result.exitCode !== 0) {
     throw new CommandError(
-      `"${printable}" terminó con código ${result.exitCode}: ${tail(result.stderr.trim())}`,
+      cliMessages().command.exited(printable, result.exitCode, tail(result.stderr.trim())),
       result,
     );
   }

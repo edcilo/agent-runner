@@ -19,7 +19,6 @@ const es = {
   },
   readError: "Lectura",
   initFix: (repo: string) => `agent-runner init ${repo}`,
-  steps: { labels: "Etiquetas", project: "Project", link: "Vínculo", columns: "Columnas", settings: "Ajustes" },
   github: {
     privateRepo: "Repo privado",
     isPublic: "el repo es público; el agente solo trabaja en repos privados",
@@ -213,7 +212,6 @@ const en: typeof es = {
   },
   readError: "Read",
   initFix: (repo) => `agent-runner init ${repo}`,
-  steps: { labels: "Labels", project: "Project", link: "Link", columns: "Columns", settings: "Settings" },
   github: {
     privateRepo: "Private repo",
     isPublic: "the repo is public; the agent only works on private repos",

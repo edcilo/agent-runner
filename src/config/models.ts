@@ -1,3 +1,5 @@
+import { cliMessages } from "../messages.js";
+
 /** Etiquetas de issue que eligen el modelo del agente para esa tarea (D10). */
 export const MODEL_LABELS: Record<string, string> = {
   "model:opus": "claude-opus-5-5",
@@ -14,7 +16,7 @@ export function selectModel(
     if (!label.startsWith("model:")) continue;
     const model = MODEL_LABELS[label];
     if (model) return model;
-    warn(`Etiqueta de modelo desconocida "${label}"; se ignora`);
+    warn(cliMessages().config.unknownModelLabel(label));
   }
   return defaultModel;
 }

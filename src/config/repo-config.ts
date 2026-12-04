@@ -3,6 +3,9 @@ import { z } from "zod";
 import { LANGUAGES, type Lang } from "../i18n/index.js";
 import { DEFAULT_WORKFLOWS_REPO } from "../version.js";
 import { ConfigError } from "./config.js";
+import { cliMessages } from "../messages.js";
+
+const c = () => cliMessages().config;
 
 /** Configuración del flujo, versionada en cada repositorio. */
 export const REPO_CONFIG_PATH = ".github/agent-runner.yml";
@@ -39,18 +42,18 @@ export interface RepoFiles {
   read(path: string, ref: string): Promise<string | undefined>;
 }
 
-const login = z.string().regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/, "no es un usuario de GitHub válido");
+const login = z.string().regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/, { error: () => c().login });
 // Nombres de rama sin espacios ni caracteres que git rechaza.
-const branch = z.string().regex(/^(?!\/)(?!.*\.\.)[^\s~^:?*[\\]+(?<![/.])$/, "no es un nombre de rama válido");
-const command = z.string().trim().min(1, "no puede estar vacío");
-const repoName = z.string().regex(/^[\w.-]+\/[\w.-]+$/, "debe tener el formato owner/name");
+const branch = z.string().regex(/^(?!\/)(?!.*\.\.)[^\s~^:?*[\\]+(?<![/.])$/, { error: () => c().branchName });
+const command = z.string().trim().min(1, { error: () => c().empty });
+const repoName = z.string().regex(/^[\w.-]+\/[\w.-]+$/, { error: () => c().ownerName });
 
 const schema = z
   .strictObject({
-    allowlist: z.array(login).min(1, "debe tener al menos un usuario"),
+    allowlist: z.array(login).min(1, { error: () => c().oneUser }),
     project: z.number().int().positive(),
     pullRequest: z.strictObject({ base: branch.default("main") }).default({ base: "main" }),
-    protectedBranches: z.array(branch).min(1, "debe tener al menos una rama").optional(),
+    protectedBranches: z.array(branch).min(1, { error: () => c().oneBranch }).optional(),
     agent: z
       .strictObject({
         model: z.string().trim().min(1).default("claude-opus-5-5"),
@@ -65,7 +68,7 @@ const schema = z
       .strictObject({ repo: repoName.default(DEFAULT_WORKFLOWS_REPO) })
       .default({ repo: DEFAULT_WORKFLOWS_REPO }),
     // Sin la clave es un config anterior a la i18n (Fase 11): esos repos siguen en español.
-    language: z.enum(LANGUAGES, { message: "debe ser en o es" }).default("es"),
+    language: z.enum(LANGUAGES, { error: () => c().language }).default("es"),
   })
   .transform(({ protectedBranches, ...config }) => ({
     ...config,
@@ -81,16 +84,16 @@ export function parseRepoConfig(text: string, where = ""): RepoConfig {
     data = parse(text);
   } catch (error) {
     const detail = error instanceof YAMLParseError ? error.message.split("\n")[0] : String(error);
-    throw new ConfigError(`${source} no es YAML válido: ${detail}`);
+    throw new ConfigError(c().notYaml(source, detail ?? ""));
   }
 
   const result = schema.safeParse(data ?? {});
   if (!result.success) {
     const issues = result.error.issues.map((issue) => {
       const keys = issue.code === "unrecognized_keys" ? ` (${issue.keys.join(", ")})` : "";
-      return `${issue.path.join(".") || "(raíz)"}: ${issue.message}${keys}`;
+      return `${issue.path.join(".") || c().root}: ${issue.message}${keys}`;
     });
-    throw new ConfigError(`Configuración inválida en ${source}:\n- ${issues.join("\n- ")}`);
+    throw new ConfigError(`${c().invalidIn(source)}\n- ${issues.join("\n- ")}`);
   }
   return result.data;
 }
@@ -100,10 +103,7 @@ export async function loadRepoConfig(files: RepoFiles): Promise<RepoConfig> {
   const ref = await files.defaultBranch();
   const text = await files.read(REPO_CONFIG_PATH, ref);
   if (text === undefined) {
-    throw new ConfigError(
-      `No existe ${REPO_CONFIG_PATH} en la rama ${ref}. Créalo con \`agent-runner init\` o a mano ` +
-        "(ver el README) y mergéalo en la rama por defecto.",
-    );
+    throw new ConfigError(c().missing(REPO_CONFIG_PATH, ref));
   }
-  return parseRepoConfig(text, ` (rama ${ref})`);
+  return parseRepoConfig(text, c().branch(ref));
 }
