@@ -1,159 +1,163 @@
 # agent-runner
 
-Las tareas de un repositorio se registran como issues de un GitHub Project y un agente (Claude Code) las implementa en un Docker Sandbox de tu Mac y entrega un Pull Request:
+[Español](README.es.md)
 
-1. Creas un issue con la plantilla **"Tarea para agente"** y le pones `agent:ready`.
-2. GitHub Actions lanza el job en el **runner self-hosted** del repo, en tu Mac.
-3. `agent-runner` (este paquete) prepara un sandbox aislado, ejecuta Claude Code con la tarea, comprueba el resultado y comenta en el issue.
-4. Revisas el PR. Si faltan cambios, los comentas en el PR y le pones `agent:ready`: el agente los atiende sobre la misma rama. Si está bien, **Squash and merge**: el issue se cierra y la tarjeta pasa a *Done*.
+Turn GitHub issues into pull requests with [Claude Code](https://claude.com/claude-code), running on your own Mac in an isolated [Docker Sandbox](https://docs.docker.com/ai/sandboxes/):
 
-Este README explica cómo **preparar la Mac** (una vez), **activar un repo** y **actualizar** el paquete, y sirve de referencia. Cómo escribir buenas tareas está en el manual que `init` copia a cada repo ([`templates/MANUAL.md`](templates/MANUAL.md)). El diseño y las decisiones están en [`docs/agent-workflow/flujo-de-trabajo.md`](docs/agent-workflow/flujo-de-trabajo.md).
+1. You create an issue with the **"Agent task"** template and add the `agent:ready` label.
+2. GitHub Actions starts a job on the repo's **self-hosted runner**, on your Mac.
+3. `agent-runner` (this package) prepares a sandbox, runs Claude Code with the task, checks the result and comments on the issue.
+4. You review the pull request. If something is missing, you comment on the PR and add `agent:ready` to it: the agent addresses the review on the same branch. If it's good, **Squash and merge**: the issue closes and its card moves to *Done*.
 
-**Solo repositorios privados:** el runner ejecuta código en tu Mac y GitHub recomienda runners self-hosted solo en repos privados. `init` y `run` se niegan a trabajar con un repo público.
+The work is tracked on a GitHub Project board, and every step is a label and a comment on the issue.
 
-**Repos de otras cuentas:** los repos usan los workflows de `workflows.repo` (por defecto `edcilo/agent-runner`). Si ese repo es público, cualquier repo puede usarlos. Si es privado, GitHub solo lo permite desde repos de la misma cuenta y con el acceso activado (paso 4); `doctor` lo comprueba y, si el repo es de otra cuenta, sugiere un fork con `init --workflows`.
+## Scope
 
-## Preparar la Mac (una vez)
+**Supported:**
+- **macOS** (the runner is a launchd service of your user; agent slots use `lockf`; the Claude credential lives in the keychain).
+- **Docker Sandboxes** (`sbx`), from Docker Desktop.
+- **Claude Code** with a Claude subscription (Pro or Max) or an Anthropic API key.
+- **Private repositories** of personal accounts and organizations on github.com.
 
-### Requisitos
+**Not supported:** Linux and Windows, public repositories, GitHub Enterprise Server, and agents other than Claude Code.
 
-- macOS con la sesión iniciada: el runner corre como servicio de tu usuario.
-- [Node.js](https://nodejs.org) 24 o superior, instalado con [nvm](https://github.com/nvm-sh/nvm).
-- [GitHub CLI](https://cli.github.com) (`gh`) y `git` con acceso por SSH a GitHub: el instalador clona `edcilo/agent-runner` (privado) por SSH. Si no tienes una clave, elige SSH en `gh auth login` y deja que la suba.
-- [Docker Desktop](https://www.docker.com/products/docker-desktop/) **abierto**, con [Docker Sandboxes](https://docs.docker.com/ai/sandboxes/) (`sbx` en el `PATH`). `install-runner.sh` exige `docker` y `sbx`.
-- Una suscripción de Claude (Max o Pro): el agente consume sus límites de uso.
+**Private repositories only.** The runner executes code on your Mac, and GitHub recommends self-hosted runners only for private repositories: in a public one, anybody could open the issues and pull requests that trigger them. `init` and `run` refuse to work with a public repo.
+
+This README covers how to **prepare the Mac** (once), **enable a repo**, **create tasks** and **update**, and works as a reference. How to write good tasks is in the manual `init` adds to each repo ([`templates/en/MANUAL.md`](templates/en/MANUAL.md)).
+
+## Prepare the Mac (once)
+
+### Requirements
+
+- macOS, signed in: the runner runs as a service of your user.
+- [Node.js](https://nodejs.org) 24 or later, installed with [nvm](https://github.com/nvm-sh/nvm).
+- [GitHub CLI](https://cli.github.com) (`gh`) and `git`.
+- [Docker Desktop](https://www.docker.com/products/docker-desktop/), **running**, with [Docker Sandboxes](https://docs.docker.com/ai/sandboxes/) (`sbx` on the `PATH`).
+- A Claude subscription (Pro or Max), whose usage limits the agent consumes, or an Anthropic API key.
 
 ### 1. GitHub CLI
 
 ```bash
-gh auth login                          # cuenta dueña de los repos
-gh auth refresh -s project,workflow    # init necesita repo, project y workflow
+gh auth login                          # the account that owns the repos
+gh auth refresh -s project,workflow    # init needs repo, project and workflow
 gh auth status                         # Token scopes: … project, repo, workflow
 ```
 
-`init` y `doctor` usan esta sesión (`gh auth token`) si no defines `GH_TOKEN`. Antes de empezar, `init` revisa los scopes del token (`repo` y `read:project` con `--dry-run`; además `workflow` y `project` sin él) y, si falta alguno, dice qué `gh auth refresh` correr. Con un token fine-grained o de app no se pueden revisar.
+`init` and `doctor` use this session (`gh auth token`) unless `GH_TOKEN` is set. Before starting, `init` checks the token scopes (`repo` and `read:project` with `--dry-run`; also `workflow` and `project` without it) and, if one is missing, says which `gh auth refresh` to run. Fine-grained and app tokens can't be checked.
 
-### 2. Docker Sandboxes y la credencial de Claude
+### 2. Docker Sandboxes and the Claude credential
 
 ```bash
-sbx login                              # sesión de Docker; si vence, sbx falla con "not signed in"
+sbx login                              # Docker session; when it expires, sbx fails with "not signed in"
 mkdir -p /tmp/claude-login && sbx run claude /tmp/claude-login
-# dentro de Claude Code: /login (con tu suscripción), y luego sal con /exit
+# inside Claude Code: /login (with your subscription), then leave with /exit
 sbx secret ls                          # (global) service anthropic (oauth configured)
 ```
 
-La credencial de Claude queda en el llavero de macOS como secret global `anthropic` y `sbx` la inyecta en cada sandbox: el agente no puede leerla. El sandbox de ese login ya no hace falta (`sbx rm` con su nombre, que muestra `sbx ls`). Este login también vence: si las tareas fallan con `api_error` y "this login reached its time limit", repite el `sbx run claude` y `/login`. Con una API key en lugar de la suscripción: `sbx secret set anthropic` ([documentación](https://docs.docker.com/ai/sandboxes/agents/claude-code/)).
+The Claude credential stays in the macOS keychain as the global `anthropic` secret, and `sbx` injects it into each sandbox: the agent can't read it. The sandbox used for the login isn't needed anymore (`sbx rm` with the name `sbx ls` shows). This login also expires: if tasks fail with `api_error` and "this login reached its time limit", repeat `sbx run claude` and `/login`. With an API key instead of a subscription: `sbx secret set anthropic` ([documentation](https://docs.docker.com/ai/sandboxes/agents/claude-code/)).
 
-### 3. Instalar `agent-runner`
+### 3. Install `agent-runner`
 
-Siempre una versión fija (la última está en [npm](https://www.npmjs.com/package/@edcilo/agent-runner)):
+Always a pinned version (the latest one is on [npm](https://www.npmjs.com/package/@edcilo/agent-runner); `npm view @edcilo/agent-runner version` shows it):
 
 ```bash
 npm i -g @edcilo/agent-runner@X.Y.Z
 agent-runner --version                 # X.Y.Z
-agent-runner doctor                    # revisa la Mac: macOS, Node, gh y sus scopes, Docker, sbx, credencial de Claude
+agent-runner doctor                    # checks the Mac: macOS, Node, gh and its scopes, Docker, sbx, the Claude credential
 ```
 
-Queda en el bin global de npm de nvm. Detalles en [Instalación](#instalación).
+It goes to nvm's global npm bin, which the runner finds through its `PATH`. Every check that fails says how to fix it.
 
-### 4. Acceso a los workflows del paquete (una vez, solo si el repo de los workflows es privado)
+### 4. Orchestration token (`AGENT_GH_TOKEN`)
 
-Los repos llaman a los workflows reutilizables de `workflows.repo`. Si ese repo es privado, GitHub solo lo permite con el acceso a nivel usuario activado (con un repo público no hace falta):
+A **classic** personal access token shared by all your repos. The orchestrator uses it on the runner to read the task, change labels, move the card and comment:
 
-```bash
-gh api -X PUT repos/edcilo/agent-runner/actions/permissions/access -f access_level=user
-```
+1. Open <https://github.com/settings/tokens/new> (*Settings → Developer settings → Personal access tokens → Tokens (classic)*).
+2. **Note:** `agent-runner orchestrator`. **Expiration:** 90 days, for example. Always set one: maintenance opens an issue to rotate it 14 days before it expires.
+3. **Scopes:** all of `repo` and all of `project`. Nothing else.
+4. **Generate token** and keep the value in your password manager: you need it to enable each repo and GitHub won't show it again.
 
-Sin esto, GitHub ignora el evento sin crear un run y las tareas "no hacen nada". `doctor` lo comprueba.
+### 5. (Optional) Global settings
 
-### 5. Token de la orquestación (`AGENT_GH_TOKEN`)
-
-Un PAT **clásico** que comparten todos los repos. Lo usa el orquestador en el runner para leer la tarea, cambiar etiquetas, mover la tarjeta y comentar:
-
-1. Abre <https://github.com/settings/tokens/new> (*Settings → Developer settings → Personal access tokens → Tokens (classic)*).
-2. **Note:** `agent-runner orquestador`. **Expiration:** 90 días, por ejemplo. Ponle siempre vencimiento: el mantenimiento abre un issue para rotarlo 14 días antes.
-3. **Scopes:** `repo` completo y `project` completo. Nada más.
-4. **Generate token** y guarda el valor en tu gestor de contraseñas: lo necesitas al activar cada repo y GitHub no lo vuelve a mostrar.
-
-### 6. (Opcional) Ajustes globales
-
-Los valores por defecto sirven para empezar, por ejemplo hasta 2 agentes a la vez en la Mac. Para cambiarlos, `~/.agent-runner/config.env` (ver [Configuración de la Mac](#configuración-de-la-mac-variables-de-entorno-y-configenv)):
+The defaults are fine to start with, for example up to 2 agents at a time on the Mac. To change them, use `~/.agent-runner/config.env` (see [Mac configuration](#mac-configuration-environment-variables-and-configenv)):
 
 ```bash
 mkdir -p ~/.agent-runner && echo "AGENT_MAX_CONCURRENT=1" >> ~/.agent-runner/config.env
 ```
 
-## Activar un repo
+## Enable a repo
 
-Requisitos: el repo es **privado** y es de la cuenta `edcilo`, la misma que `edcilo/agent-runner`. El Project se crea en esa cuenta.
+Requirement: the repo is **private**. The Project is created in the account or organization that owns it.
 
 ### 1. `init`
 
 ```bash
-agent-runner init owner/repo --dry-run     # primero, para ver qué haría
-agent-runner init owner/repo               # pregunta los valores; con --yes usa los sugeridos
+agent-runner init owner/repo --dry-run     # first, to see what it would do
+agent-runner init owner/repo               # asks for the values; with --yes it takes the suggested ones
 ```
 
-`init` pregunta los usuarios permitidos (`allowlist`: solo ellos pueden crear tareas y poner `agent:ready`), la rama destino de los PR, las ramas protegidas, el modelo y el entorno del sandbox, con valores sugeridos. Es idempotente y hace todo lo que se puede automatizar:
-- **GitHub:** etiquetas `agent:*` y `model:*`, el Project "Agent – <repo>" con sus columnas, borrar la rama al mergear y Squash merge.
-- **Archivos**, en un PR desde `agent-runner/init` (o en un commit directo si el repo está vacío):
-  - `.github/agent-runner.yml`: la configuración del repo (ver [Configuración del repositorio](#configuración-del-repositorio-githubagent-runneryml));
-  - los workflows `agent-*.yml`, el Issue Form "Tarea para agente" y `MANUAL.md`;
-  - un `CLAUDE.md` que importa `@AGENTS.md`, si el repo tiene `AGENTS.md` y no `CLAUDE.md`.
-- **Entorno del sandbox:** sugiere `sandbox.setup` (dependencias) e `image` según el stack (`package.json` y su lockfile, `.nvmrc`, `go.mod`, `Cargo.toml`). Si hay Docker Compose o un `Dockerfile`, avisa que definas `sandbox.verify`.
-- **Mac:** escribe `~/.agent-runner/<owner>/<repo>/install-runner.sh` y lista los secrets que faltan. No cambia la Mac ni maneja tokens.
+`init` asks for the allowed users (`allowlist`: only they can create tasks and add `agent:ready`), the PR target branch, the protected branches, the model, the sandbox environment and the repo **language** (`en` or `es`, `en` by default), with suggested values. It's idempotent and does everything that can be automated:
+- **GitHub:** the `agent:*` and `model:*` labels, the "Agent – <repo>" Project with its columns, delete the branch on merge and squash merge.
+- **Files**, in a PR from `agent-runner/init` (or a direct commit if the repo is empty):
+  - `.github/agent-runner.yml`: the repo configuration (see [Repository configuration](#repository-configuration-githubagent-runneryml));
+  - the `agent-*.yml` workflows, the "Agent task" Issue Form and `MANUAL.md`;
+  - a `CLAUDE.md` that imports `@AGENTS.md`, if the repo has `AGENTS.md` and no `CLAUDE.md`.
+- **Sandbox environment:** suggests `sandbox.setup` (dependencies) and `image` from the stack (`package.json` and its lockfile, `.nvmrc`, `go.mod`, `Cargo.toml`). If there's Docker Compose or a `Dockerfile`, it reminds you to set `sandbox.verify`.
+- **Mac:** writes `~/.agent-runner/<owner>/<repo>/install-runner.sh` and lists the missing secrets. It doesn't change the Mac or handle tokens.
 
-**Define `sandbox.verify`** desde el primer `init` (con `--verify '<comando>'`, o respondiendo a la pregunta), o después editando `.github/agent-runner.yml` en el PR de `init`: es lo que el agente ejecuta para comprobar su trabajo antes de abrir el PR, normalmente las mismas comprobaciones que tu CI o tu pre-commit, dentro de Docker. Por ejemplo, para un proyecto Node:
+The repo language is what people see in the repo: the Issue Form, the orchestrator's comments, `MANUAL.md`, the task the agent gets and its PR description. The CLI on the Mac uses its own language (see `AGENT_LANG`).
+
+**Set `sandbox.verify`** from the first `init` (with `--verify '<command>'`, or when asked), or later by editing `.github/agent-runner.yml` in the `init` PR. It's what the agent runs to check its work before opening the PR, usually the same checks as your CI or pre-commit hook, inside Docker. For example, for a Node project:
 
 ```bash
 agent-runner init owner/repo --verify 'docker run --rm -v "$PWD":/work -w /work node:24-alpine sh -c "npm run lint && npm test"'
 ```
 
-### 2. Revisar y mergear el PR de `init`
+### 2. Review and merge the `init` PR
 
-Si el repo estaba vacío, `init` hizo un commit directo: revisa ese commit y sigue con el paso 3.
+If the repo was empty, `init` made a direct commit: review it and go on to step 3.
 
-Revisa el config y, sobre todo, `sandbox.setup` y `sandbox.verify`. **Si el repo usa Prettier**, `init` avisa qué líneas agregar a `.prettierignore`: los archivos generados deben coincidir con su plantilla (no los formatees) y sin esas líneas `prettier --check` falla. Agrégalas en el mismo PR y mergea.
+Review the config and, above all, `sandbox.setup` and `sandbox.verify`. **If the repo uses Prettier**, `init` tells you which lines to add to `.prettierignore`: the generated files must match their templates (don't format them), and without those lines `prettier --check` fails. Add them in the same PR and merge.
 
-### 3. Instalar el runner
+### 3. Install the runner
 
-Desde **tu terminal** (no desde un agente ni con `!` en Claude Code), revisa el script y ejecútalo:
+From **your terminal** (not from an agent), review the script and run it:
 
 ```bash
 sh ~/.agent-runner/<owner>/<repo>/install-runner.sh
 ```
 
-Registra el runner `mac-agent` en `~/.agent-runner/<owner>/<repo>/runner` y lo instala como servicio de launchd con `SessionCreate=false`, que es necesario para que `sbx` encuentre la credencial de Claude en el llavero.
+It registers the `mac-agent` runner in `~/.agent-runner/<owner>/<repo>/runner` and installs it as a launchd service with `SessionCreate=false`, which `sbx` needs to find the Claude credential in the keychain.
 
 ### 4. Secrets
 
 ```bash
-gh secret set AGENT_GH_TOKEN --repo owner/repo            # el PAT clásico del paso 5 de la Mac
-gh secret set AGENT_SANDBOX_GH_TOKEN --repo owner/repo    # un PAT fine-grained nuevo, solo para este repo
+gh secret set AGENT_GH_TOKEN --repo owner/repo            # the classic token from step 4 of the Mac
+gh secret set AGENT_SANDBOX_GH_TOKEN --repo owner/repo    # a new fine-grained token, for this repo only
 ```
 
-`gh` pide el valor sin mostrarlo: nunca lo pases como argumento. Para `AGENT_SANDBOX_GH_TOKEN`, el token con el que trabaja el agente:
+`gh` asks for the value without showing it: never pass it as an argument. For `AGENT_SANDBOX_GH_TOKEN`, the token the agent works with:
 
-1. Abre <https://github.com/settings/personal-access-tokens/new> (*Fine-grained tokens*).
-2. **Token name:** `agent-runner sandbox – <repo>`. **Resource owner:** tu cuenta. **Expiration:** de 30 a 90 días.
-3. **Repository access:** *Only select repositories* → solo este repo.
-4. **Repository permissions:** **Contents** y **Pull requests** en *Read and write* (Metadata queda en *Read-only*). **Workflows** y todo lo demás en *No access*.
+1. Open <https://github.com/settings/personal-access-tokens/new> (*Fine-grained tokens*).
+2. **Token name:** `agent-runner sandbox – <repo>`. **Resource owner:** the repo owner. **Expiration:** 30 to 90 days.
+3. **Repository access:** *Only select repositories* → only this repo.
+4. **Repository permissions:** **Contents** and **Pull requests** as *Read and write* (Metadata stays *Read-only*). **Workflows** and everything else: *No access*.
 
-Un token por repo: si uno se filtra, solo expone ese repo. Los commits del agente se firman con el nombre `agent-runner` y el correo noreply de la cuenta dueña de este token (`<id>+<login>@users.noreply.github.com`), así que GitHub los atribuye a esa cuenta.
+One token per repo: if one leaks, it only exposes that repo. The agent's commits are signed with the name `agent-runner` and the noreply email of the account that owns this token (`<id>+<login>@users.noreply.github.com`), so GitHub attributes them to that account.
 
-### 5. Workflows del Project
+### 5. Project workflows
 
-La API de GitHub no permite configurarlos. En el Project (`init` muestra su URL) → **⋯** → **Workflows**, edita cada uno, guárdalo y déjalo en **On**:
+GitHub's API can't configure them. In the Project (`init` shows its URL) → **⋯** → **Workflows**, edit each one, save it and leave it **On**:
 
-| Workflow | Configuración |
+| Workflow | Setting |
 |---|---|
-| Item added to project | Filtro `is:issue` → Status **Backlog** |
-| Item reopened | Filtro `is:issue` → Status **Backlog** |
-| Item closed | Issues y pull requests → Status **Done** |
+| Item added to project | Filter `is:issue` → Status **Backlog** |
+| Item reopened | Filter `is:issue` → Status **Backlog** |
+| Item closed | Issues and pull requests → Status **Done** |
 | Pull request merged | Status **Done** |
-| Auto-close issue | Cierra el issue al pasar a **Done** (por defecto) |
+| Auto-close issue | Closes the issue when it moves to **Done** (default) |
 
-Deja **apagados** *Auto-add to project* (el Issue Form ya agrega los issues) y *Pull request linked to issue* (el orquestador mueve la tarjeta a *In review*).
+Leave *Auto-add to project* **off** (the Issue Form already adds the issues) and *Pull request linked to issue* **off** (the orchestrator moves the card to *In review*).
 
 ### 6. `doctor`
 
@@ -161,315 +165,319 @@ Deja **apagados** *Auto-add to project* (el Issue Form ya agrega los issues) y *
 agent-runner doctor owner/repo
 ```
 
-Revisa todo lo anterior salvo los workflows del Project (paso 5), que la API no expone: lo de `init`, el config y los archivos, los secrets, el acceso a los workflows, la política de Actions del repo y la versión del CLI, el runner en la Mac y en GitHub, `sbx`, y al final prueba el token del agente en un sandbox temporal del runner. Cada problema viene con cómo arreglarlo. Cuando diga **"Todo listo"**, el repo está activo.
+It checks everything above except the Project workflows (step 5), which the API doesn't expose: what `init` does, the config and files, the secrets, access to the workflows, the repo's Actions policy and the CLI version, the runner on the Mac and on GitHub, `sbx`, and finally it tests the agent token in a temporary sandbox on the runner. Every problem comes with how to fix it. When it says **"All set"**, the repo is enabled.
 
-### 7. Primera tarea
+### 7. First task
 
-Crea un issue con la plantilla **"Tarea para agente"** (con un usuario de la `allowlist`) y ponle `agent:ready`. En segundos la tarjeta pasa a *In progress* y el issue recibe el comentario "🤖 Tarea tomada por el agente" con el enlace al run; al terminar, otro comentario trae el PR (*In review*) o el motivo del fallo (*Blocked*). Empieza con una tarea pequeña para comprobar el `setup` y el `verify` de punta a punta.
+Create an issue with the **"Agent task"** template (as a user in the `allowlist`) and add `agent:ready`. Within seconds the card moves to *In progress* and the issue gets the comment "🤖 Task taken by the agent" with the link to the run; when it finishes, another comment brings the PR (*In review*) or the reason it failed (*Blocked*). Start with a small task to check `setup` and `verify` end to end.
 
-### Repos de una organización
+### Organization repos
 
-Los pasos son los mismos; `init` crea el Project en la organización y al final lista lo que esta puede pedir:
+The steps are the same; `init` creates the Project in the organization and lists at the end what the organization may require:
 
-- **`AGENT_GH_TOKEN` (clásico):** si la organización usa SAML SSO, autorízalo para ella (*Settings → Developer settings → Tokens → Configure SSO*).
-- **`AGENT_SANDBOX_GH_TOKEN` (fine-grained):** al crearlo, elige la organización como *Resource owner*. La organización puede exigir que un admin lo apruebe.
-- **Project:** la organización debe dejar a sus miembros crear Projects. Si no, `init` falla con qué revisar; un admin puede crearlo y tú pones su número en `project`.
-- **Políticas de Actions:** la organización debe permitir runners self-hosted en el repo y los workflows reutilizables de `workflows.repo` (patrón `owner/repo/.github/workflows/*@*` si solo permite algunos). `doctor` revisa la política del repo y que el runner esté registrado.
+- **`AGENT_GH_TOKEN` (classic):** if the organization uses SAML SSO, authorize it for the organization (*Settings → Developer settings → Tokens → Configure SSO*).
+- **`AGENT_SANDBOX_GH_TOKEN` (fine-grained):** when you create it, pick the organization as *Resource owner*. The organization may require an admin to approve it.
+- **Project:** the organization must let its members create Projects. Otherwise `init` fails and says what to check; an admin can create it and you put its number in `project`.
+- **Actions policies:** the organization must allow self-hosted runners in the repo and the reusable workflows of `edcilo/agent-runner` (pattern `edcilo/agent-runner/.github/workflows/*@*` if it only allows some). `doctor` checks the repo policy and that the runner is registered.
 
-## Crear tareas
+## Create tasks
 
-Paso a paso, con un ejemplo, consejos y qué hacer si algo falla: el `MANUAL.md` de cada repo ([plantilla](templates/MANUAL.md)).
+Step by step, with an example, tips and what to do if something fails: each repo's `MANUAL.md` ([template](templates/en/MANUAL.md)).
 
-1. Crea un issue con la plantilla **"Tarea para agente"**.
-2. Revisa que la descripción esté completa (puedes previsualizarla con `agent-runner show --issue <n>`).
-3. (Opcional) Elige el modelo con una etiqueta: `model:opus` (Claude Opus 5.5, por defecto) o `model:sonnet` (Claude Sonnet 5.5).
-4. Agrega la etiqueta `agent:ready`. El agente implementa la tarea y abre un PR con `Closes #<n>`.
-5. Revisa el PR. **¿Faltan cambios?** Déjalos como comentarios en el PR (de línea, al enviar la revisión o en la conversación) y ponle **`agent:ready` al PR** (ver [Revisión del PR](#revisión-del-pr)).
-6. Cuando esté bien, haz **Squash and merge**: el issue se cierra, la tarjeta pasa a *Done* y la rama se borra sola.
-7. Al cerrarse el issue, *Agent close* quita sus etiquetas `agent:*` y borra la rama `agent/issue-<n>` si quedó sin un PR abierto.
+1. Create an issue with the **"Agent task"** template.
+2. Check that the description is complete (preview what the agent will get with `agent-runner show --issue <n>`).
+3. (Optional) Choose the model with a label: `model:opus` (Claude Opus 5.5, the default) or `model:sonnet` (Claude Sonnet 5.5).
+4. Add the `agent:ready` label. The agent implements the task and opens a PR with `Closes #<n>`.
+5. Review the PR. **Changes needed?** Leave them as comments on the PR (on lines, when submitting the review, or in the conversation) and add **`agent:ready` to the PR** (see [PR review](#pr-review)).
+6. When it's good, **Squash and merge**: the issue closes, the card moves to *Done* and the branch is deleted.
+7. When the issue closes, *Agent close* removes its `agent:*` labels and deletes the `agent/issue-<n>` branch if no PR is open for it.
 
-Si algo falla, la tarjeta pasa a *Blocked* y el comentario del issue explica el **motivo**, **qué hacer** y enlaza la **rama** y el **PR** si el agente los alcanzó a dejar. Para reintentar, vuelve a poner `agent:ready`: el agente retoma la rama existente. Tras un **límite de uso** de Claude no hace falta: el mantenimiento reintenta solo cuando se reinicia el límite (hasta 3 veces).
+If something fails, the card moves to *Blocked* and the issue comment explains the **reason** and **what to do**, and links the **branch** and the **PR** if the agent got to leave them. To retry, add `agent:ready` again: the agent picks up the existing branch. After a Claude **usage limit** you don't need to: maintenance retries automatically when the limit resets (up to 3 times).
 
-**¿Cambió la tarea mientras el agente trabajaba?** Puedes editar el título o la descripción, o agregar un comentario con instrucciones, aunque el agente esté trabajando. Al terminar, el orquestador compara la tarea con la que recibió el agente y, si cambió, **la reencola sola**: comenta qué cambió y una segunda pasada actualiza **la misma rama y el mismo PR** sin rehacer lo que ya cumple. Excepción: tras un push del agente a `main` o un límite de uso de Claude no se reencola; el comentario avisa que los cambios quedan pendientes.
+**Did the task change while the agent was working?** You can edit the title or the description, or add a comment with instructions, even while the agent works. When it finishes, the orchestrator compares the task with the one the agent got and, if it changed, **queues it again**: it comments what changed, and a second pass updates **the same branch and the same PR** without redoing what already meets the task. Exception: after an agent push to the base branch or a Claude usage limit it isn't queued again; the comment says the changes are pending.
 
-**Varios repos:** cada repo procesa sus tareas de una en una (su runner ejecuta un job a la vez). Entre repos, como mucho `AGENT_MAX_CONCURRENT` agentes trabajan a la vez (2 por defecto); el resto comenta "⏳ En espera de un lugar libre" y empieza en cuanto se libera uno.
+**Several repos:** each repo processes its tasks one at a time (its runner runs one job at a time). Across repos, at most `AGENT_MAX_CONCURRENT` agents work at the same time (2 by default); the others comment "⏳ Waiting for a free slot" and start as soon as one frees up.
 
-**Operación sin supervisión:** cada hora, *Agent maintenance* hace lo siguiente:
-- detiene el sandbox del repo (o lo elimina si caducó) y borra los logs y `TASK.md` de más de 30 días;
-- recupera tareas atascadas en `agent:working`;
-- vuelve a disparar las `agent:ready` cuyo job expiró en la cola de GitHub (más de 24 h, por ejemplo con la Mac apagada);
-- reintenta tras un límite de uso de Claude o una espera agotada (`busy`);
-- abre un issue **"Rotar tokens del agente"** cuando a un token le quedan 14 días o menos;
-- si la sesión de Docker de `sbx` caducó, abre el issue **"Iniciar sesión en Docker (`sbx login`)"** y termina en rojo (llega el correo de GitHub) con la anotación "Sesión de Docker caducada", sin dejar de hacer lo demás. Cuando `sbx` vuelve a responder, cierra el issue y reintenta las tareas que fallaron por eso.
+**Unattended operation:** every hour, *Agent maintenance*:
+- stops the repo's sandbox (or removes it if it's too old) and deletes logs and `TASK.md` files older than 30 days;
+- recovers tasks stuck in `agent:working`;
+- triggers again the `agent:ready` tasks whose job expired in GitHub's queue (more than 24 h, for example with the Mac off);
+- retries after a Claude usage limit or a slot wait that ran out (`busy`);
+- opens a **"Rotate the agent tokens"** issue when a token has 14 days or less left;
+- if the `sbx` Docker session expired, opens the **"Sign in to Docker (`sbx login`)"** issue and ends in red (you get GitHub's email), without skipping the rest. When `sbx` responds again, it closes the issue and retries the tasks that failed because of it.
 
-Para ver el estado de todo, usa `agent-runner status`. Para ver qué hace el agente en una tarea, mientras trabaja o después, usa `agent-runner progress --issue <n> --repo owner/name --follow` en la Mac (no necesita token; `status` lo sugiere en cada lugar ocupado).
+To see the state of everything, use `agent-runner status`. To see what the agent is doing on a task, while it works or afterwards, use `agent-runner progress --issue <n> --repo owner/name --follow` on the Mac (no token needed; `status` suggests it for each busy slot).
 
-### Revisión del PR
+### PR review
 
-Con la etiqueta `agent:ready` en un PR del agente (rama `agent/issue-<n>`), *Agent review* **no ejecuta al agente**: comprueba que quien la puso esté en la `allowlist`, que el PR esté abierto y sea del mismo repo, y que el issue esté abierto. Después quita la etiqueta del PR, comenta "🔁 Revisión recibida" y pone `agent:ready` en el **issue**, así que la tarea pasa por la ejecución normal (cola, límite de agentes y tablero).
+With the `agent:ready` label on an agent PR (branch `agent/issue-<n>`), *Agent review* **doesn't run the agent**: it checks that whoever added the label is in the `allowlist`, that the PR is open and from the same repo, and that the issue is open. Then it removes the label from the PR, comments "🔁 Review received" and adds `agent:ready` to the **issue**, so the task goes through the normal run (queue, agent limit and board).
 
-En esa ejecución, el `TASK.md` del agente incluye una sección **"Revisión del PR"** con **todo el historial** de la revisión, solo de usuarios permitidos:
-- los comentarios de línea agrupados por hilo, con archivo, línea y estado (`resuelto`, `pendiente`, `desactualizado`);
-- el texto de cada revisión enviada;
-- la conversación del PR.
+In that run, the agent's `TASK.md` includes a **"PR review"** section with the **whole review history**, only from allowed users:
+- the line comments grouped by thread, with file, line and state (`resolved`, `pending`, `outdated`);
+- the text of each submitted review;
+- the PR conversation.
 
-No entran las revisiones **pendientes** (sin enviar) ni los comentarios del orquestador.
+**Pending** (unsubmitted) reviews and the orchestrator's comments are left out.
 
-El agente atiende lo pendiente, no rehace los hilos resueltos y **no responde en los hilos**. En la descripción del PR explica qué atendió en esta pasada y qué no; al terminar, el orquestador comenta "✅ Revisión atendida" (o el fallo) en el PR, además del comentario habitual en el issue.
+The agent addresses what's pending, doesn't redo resolved threads and **doesn't reply in the threads**. In the PR description it explains what this pass addressed and what it didn't; when it finishes, the orchestrator comments "✅ Review addressed" (or the failure) on the PR, in addition to the usual comment on the issue.
 
-Qué tener en cuenta:
-- **Resuelve** los hilos ya atendidos para que el agente no los vuelva a evaluar. Al enviar una revisión, GitHub puede marcar como resueltos todos sus hilos: reabre los que quieras que el agente atienda.
-- *Request changes* no sirve: los PRs del agente salen a nombre del dueño de su token, y GitHub no permite pedir cambios en un PR propio.
-- **Solo hay otra pasada si hay algo nuevo.** El comentario "✅ Revisión atendida" guarda (oculta) la fecha de lo último de la revisión que recibió el agente. Si pones la etiqueta y no hay ningún comentario publicado ni editado después de esa fecha, *Agent review* quita la etiqueta, comenta "ℹ️ Sin comentarios nuevos" en el PR y no lanza al agente. Las revisiones se fechan al **enviarlas**, no al redactarlas. Es lo habitual si pones la etiqueta mientras el agente trabaja en esa tarea: *Agent review* espera a que el runner quede libre (un job a la vez) y, si la pasada en curso ya vio tus comentarios, no repite.
-- También funciona desde el issue: `agent:ready` en el issue reejecuta la tarea siempre (haya o no comentarios nuevos), y el agente igualmente recibe la revisión del PR abierto.
+Keep in mind:
+- **Resolve** the threads already addressed so the agent doesn't evaluate them again. When you submit a review, GitHub may mark all its threads as resolved: reopen the ones you want the agent to address.
+- *Request changes* doesn't work: the agent's PRs are opened under the name of its token's owner, and GitHub doesn't allow requesting changes on your own PR.
+- **There's only another pass if there's something new.** The "✅ Review addressed" comment keeps (hidden) the date of the latest review item the agent got. If you add the label and nothing was published or edited after that date, *Agent review* removes the label, comments "ℹ️ No new comments" on the PR and doesn't launch the agent. Reviews are dated when they're **submitted**, not when they're drafted. This is what usually happens if you add the label while the agent is working on that task: *Agent review* waits for the runner to be free (one job at a time) and, if the current pass already saw your comments, it doesn't repeat.
+- It also works from the issue: `agent:ready` on the issue always runs the task again (with or without new comments), and the agent still gets the open PR's review.
 
-### Ciclo de vida
+### Lifecycle
 
-| Etiqueta | Columna | Significado |
+| Label | Column | Meaning |
 |---|---|---|
-| — | Backlog | Tarea en redacción o revisión |
-| `agent:ready` | Ready for agent | Lista para el agente (la pones tú, o el orquestador al reencolar o al recibir una revisión del PR). En un PR del agente, pide que atienda la revisión |
-| `agent:working` | In progress | El agente está trabajando |
-| `agent:review` | In review | Terminó; revisa el PR |
-| `agent:failed` | Blocked | Falló, faltan secciones, la rama destino no existe, el PR quedó en borrador o se interrumpió; ver el comentario en el issue |
-| `agent:changed` | — | (Opcional, manual) Fuerza el reencolado al terminar la ejecución actual. Los cambios en la tarea se detectan solos |
+| — | Backlog | Task being written or reviewed |
+| `agent:ready` | Ready for agent | Ready for the agent (you add it, or the orchestrator when it queues a task again or receives a PR review). On an agent PR, asks it to address the review |
+| `agent:working` | In progress | The agent is working |
+| `agent:review` | In review | Finished; review the PR |
+| `agent:failed` | Blocked | Failed, sections are missing, the target branch doesn't exist, the PR was left as a draft or the run was interrupted; see the comment on the issue |
+| `agent:changed` | — | (Optional, manual) Forces the task to be queued again when the current run finishes. Changes to the task are detected automatically |
 
-## Actualizar
+## Update
 
-1. Instala la versión nueva (los runners deben estar libres; `agent-runner status` lo muestra):
+1. Install the new version (the runners must be free; `agent-runner status` shows it):
    ```bash
    npm i -g @edcilo/agent-runner@X.Y.Z
    ```
-   Los runners usan el CLI nuevo desde la siguiente tarea, sin reiniciarlos.
-2. Corre `agent-runner doctor owner/repo` en cada repo. Si dice que los archivos del flujo están desactualizados (plantillas nuevas), vuelve a correr `agent-runner init owner/repo`: abre un PR solo con lo que cambió. Tu `.github/agent-runner.yml` no se toca.
+   The runners use the new CLI from the next task, without restarting them.
+2. Run `agent-runner doctor owner/repo` on each repo. If it says the workflow files are outdated (new templates), run `agent-runner init owner/repo` again: it opens a PR with only what changed. Your `.github/agent-runner.yml` isn't touched.
 
-Los workflows reutilizables (`@v0`) se actualizan solos al publicarse una versión. Si necesitan un CLI más nuevo que el instalado, el job falla con código 2 y muestra el comando para actualizar (ver [Versiones](#versiones)).
+The reusable workflows (`@v1`) update by themselves when a version is published. If they need a newer CLI than the installed one, the job fails with exit code 2 and shows the command to update.
 
-**Rotar un token:** crea el nuevo con los mismos permisos y vuelve a ejecutar el `gh secret set` correspondiente en cada repo que lo use. `doctor` y el mantenimiento muestran cuándo vence cada uno.
+**Rotate a token:** create the new one with the same permissions and run the corresponding `gh secret set` again on each repo that uses it. `doctor` and maintenance show when each one expires.
 
-## Referencia
+## Security model
 
-### Cómo trabaja el agente
+- **Private repositories only**, as explained in [Scope](#scope).
+- **The agent never sees a token.** `sbx` injects the agent's GitHub token through its proxy, only for that sandbox, and the Claude credential from the keychain. The orchestration token stays on the runner.
+- **The agent works on a clone** inside the sandbox. Your mirror copy of the repo is mounted read-only.
+- **Least privilege.** The agent's fine-grained token only has *Contents* and *Pull requests* on one repo, and no *Workflows*, so it can't change `.github/workflows/`. The agent's rules also keep it out of `agent.protectedPaths` unless the task asks.
+- **Protected branches are checked afterwards.** After each run, the orchestrator compares the base branch and `protectedBranches` with their SHAs from just before the agent ran, and reports any commit the agent pushed there (`main_push`). Use GitHub branch protection as well.
+- **Only allowed users.** The orchestrator checks that both the issue author and whoever added `agent:ready` are in the `allowlist` before changing anything.
+- **Configuration from the default branch.** `.github/agent-runner.yml` is always read from the default branch through the API, never from the agent's branch.
+- **The runner only runs published code.** It uses the package installed from npm, so code from an agent branch never reaches it.
 
-1. Sincroniza una **copia espejo** del repositorio en `~/.agent-runner/<owner>/<repo>/repo` (HTTPS, idéntica a `origin/<rama destino>`). La rama destino es el campo **Rama destino** de la tarea o, si está vacío, `pullRequest.base`; si la tarea indica una rama que no existe, queda *Blocked* sin ejecutar al agente.
-2. Toma un **lugar del límite global de agentes** (`AGENT_MAX_CONCURRENT`, 2 por defecto, compartido por todos los repos de la Mac; se cambia en `~/.agent-runner/config.env`). Si no hay, comenta "⏳ En espera de un lugar libre" y reintenta cada 15 s hasta `AGENT_SLOT_WAIT_MINUTES`; si se agota, la tarea falla con `busy` y el mantenimiento la reintenta sola. El lugar es un lock de `lockf` que retiene el kernel: se suelta al detener el sandbox y, si el proceso muere, se libera solo.
-3. Prepara el **Docker Sandbox** del repositorio, `agent-<repo>`, en *clone mode* (`sbx create --clone`): el agente trabaja en un clon privado; la copia espejo se monta solo lectura. El sandbox **se reutiliza** entre tareas, y conserva lo ignorado por git (`node_modules`) y las imágenes de su Docker:
-   - si ya existe, se **reinicia**: rama base idéntica a `origin`, sin cambios, ramas, hooks ni contenedores de la tarea anterior, y sin el historial ni la memoria de Claude;
-   - se **recrea** si no tiene metadatos, pasa de `AGENT_SANDBOX_MAX_AGE_DAYS`, cambió `sandbox.template`, el reinicio falla o su disco pasa del 85 %.
-4. Registra el **token del agente** solo para ese sandbox (`sbx secret set github --sandbox …`); el proxy de `sbx` lo inyecta y el agente no puede leerlo. La credencial de Claude (suscripción) también la inyecta `sbx`.
-5. Ejecuta `sandbox.setup`, si está configurado (dependencias). Copia `TASK.md` a `/home/agent/task/` y ejecuta **Claude Code** sin interacción (`claude -p` con las reglas del agente, modelo, límite de turnos y timeout). La salida es `stream-json`: cada evento se guarda en el log **a medida que llega**.
-6. El agente trabaja en `agent/issue-<n>`, verifica, hace commits como `agent-runner`, hace push y abre o actualiza el PR hacia la rama destino. Actualiza un PR existente con `gh api` (en el sandbox, `gh pr edit` falla por un error de GitHub sobre Projects classic). En una reejecución en la que cambió la rama destino, rebasa su rama y cambia la base del PR. Si el PR tiene revisión, la atiende según la sección "Revisión del PR" de `TASK.md`.
-7. El orquestador busca el PR, comprueba que apunte a la rama destino, verifica que el agente **no haya escrito en la rama base ni en ninguna de `protectedBranches`** (capa 3: compara con el SHA que cada una tenía justo antes de ejecutar al agente), comenta el resultado, guarda el **log completo** y el **log de eventos** en `~/.agent-runner/<owner>/<repo>/logs/` y **libera el sandbox** siempre: elimina los contenedores, borra el token y lo detiene (`sbx stop`), conservando su disco.
+## Reference
 
-### Tipos de fallo
+### How the agent works
 
-| Tipo (`kind`) | Cuándo |
+1. Syncs a **mirror copy** of the repository in `~/.agent-runner/<owner>/<repo>/repo` (HTTPS, identical to `origin/<target branch>`). The target branch is the task's **Target branch** field or, if it's empty, `pullRequest.base`; if the task names a branch that doesn't exist, it goes to *Blocked* without running the agent.
+2. Takes a **slot of the global agent limit** (`AGENT_MAX_CONCURRENT`, 2 by default, shared by all the repos on the Mac). If there's none, it comments "⏳ Waiting for a free slot" and tries again every 15 s up to `AGENT_SLOT_WAIT_MINUTES`; if that runs out, the task fails with `busy` and maintenance retries it. The slot is a `lockf` lock held by the kernel: it's released when the sandbox stops and, if the process dies, it frees itself.
+3. Prepares the repository's **Docker Sandbox**, `agent-<repo>`, in *clone mode* (`sbx create --clone`): the agent works on a private clone; the mirror copy is mounted read-only. The sandbox **is reused** across tasks, and keeps what git ignores (`node_modules`) and its Docker images:
+   - if it already exists, it's **reset**: base branch identical to `origin`, without the previous task's changes, branches, hooks or containers, and without Claude's history or memory;
+   - it's **recreated** if it has no metadata, is older than `AGENT_SANDBOX_MAX_AGE_DAYS`, `sandbox.template` changed, the reset fails or its disk is over 85 % full.
+4. Registers the **agent token** only for that sandbox (`sbx secret set github --sandbox …`); the `sbx` proxy injects it and the agent can't read it. `sbx` also injects the Claude credential.
+5. Runs `sandbox.setup`, if configured (dependencies). Copies `TASK.md` to `/home/agent/task/` and runs **Claude Code** non-interactively (`claude -p` with the agent's rules, model, turn limit and timeout). The output is `stream-json`: each event is written to the log **as it arrives**.
+6. The agent works on `agent/issue-<n>`, verifies, commits as `agent-runner`, pushes and opens or updates the PR to the target branch. It updates an existing PR with `gh api` (inside the sandbox, `gh pr edit` fails because of a GitHub error about Projects classic). In a rerun where the target branch changed, it rebases its branch and changes the PR base. If the PR has a review, it addresses it following the "PR review" section of `TASK.md`.
+7. The orchestrator finds the PR, checks that it targets the target branch, checks that the agent **didn't write to the base branch or any of the `protectedBranches`**, comments the result, saves the **full log** and the **event log** in `~/.agent-runner/<owner>/<repo>/logs/` and always **releases the sandbox**: it removes the containers, deletes the token and stops it (`sbx stop`), keeping its disk.
+
+### Failure kinds
+
+| Kind | When |
 |---|---|
-| `usage_limit` | Límite de uso de Claude Max (con la hora de reinicio). El mantenimiento lo reintenta solo |
-| `busy` | La Mac tuvo `AGENT_MAX_CONCURRENT` agentes ocupados durante `AGENT_SLOT_WAIT_MINUTES`. El mantenimiento lo reintenta solo |
-| `docker_login` | `sbx` no tiene sesión de Docker (`not signed in to Docker`): ejecuta `sbx login` en la Mac. El mantenimiento reintenta la tarea sola cuando `sbx` vuelve a responder |
-| `max_turns` · `prompt_too_long` | Límite de turnos o de contexto |
-| `api_error` · `execution_error` | Error de la API de Claude o de la ejecución. Con "this login reached its time limit", venció el login de Claude de `sbx`: renuévalo (ver [Docker Sandboxes y la credencial de Claude](#2-docker-sandboxes-y-la-credencial-de-claude)) y vuelve a poner `agent:ready` |
-| `timeout` | El agente superó `agent.timeoutMinutes`. El comentario muestra el **último progreso** (su último mensaje y su última acción) |
-| `invalid_output` · `no_pr` | Salida no interpretable o el agente terminó sin abrir un PR |
-| `draft_pr` | El agente abrió el PR en borrador: la verificación no pasó |
-| `wrong_base` | El PR apunta a otra rama que la rama destino de la tarea |
-| `setup_failed` | `sandbox.setup` falló o superó 20 min; el agente no se ejecutó |
-| `main_push` | ⚠️ El agente escribió directamente en la rama base o en una rama protegida (no se revierte nada automáticamente) |
-| `interrupted` | El job se canceló o se agotó, o la Mac se reinició (lo marca `recover`, en el job o en el mantenimiento) |
-| `agent_error` · `orchestrator_error` | Error al preparar el sandbox o del propio orquestador |
+| `usage_limit` | Claude usage limit (with the reset time). Maintenance retries it |
+| `busy` | The Mac had `AGENT_MAX_CONCURRENT` busy agents for `AGENT_SLOT_WAIT_MINUTES`. Maintenance retries it |
+| `docker_login` | `sbx` has no Docker session (`not signed in to Docker`): run `sbx login` on the Mac. Maintenance retries the task when `sbx` responds again |
+| `max_turns` · `prompt_too_long` | Turn or context limit |
+| `api_error` · `execution_error` | Claude API or execution error. With "this login reached its time limit", the `sbx` Claude login expired: renew it (see [Docker Sandboxes and the Claude credential](#2-docker-sandboxes-and-the-claude-credential)) and add `agent:ready` again |
+| `timeout` | The agent went over `agent.timeoutMinutes`. The comment shows the **latest progress** (its last message and its last action) |
+| `invalid_output` · `no_pr` | Output that can't be interpreted, or the agent finished without opening a PR |
+| `draft_pr` | The agent opened the PR as a draft: verification didn't pass |
+| `wrong_base` | The PR targets a branch other than the task's target branch |
+| `setup_failed` | `sandbox.setup` failed or took more than 20 min; the agent didn't run |
+| `main_push` | ⚠️ The agent wrote directly to the base branch or a protected branch (nothing is reverted automatically) |
+| `interrupted` | The job was cancelled or timed out, or the Mac restarted (marked by `recover`, in the job or in maintenance) |
+| `agent_error` · `orchestrator_error` | Error preparing the sandbox, or in the orchestrator itself |
 
-### Comandos
+### Commands
 
 ```bash
-# Activa el flujo en un repo privado (idempotente). Necesita un token con `repo`, `project` y `workflow`: GH_TOKEN
-# o, si no está definido, la sesión de `gh` (`gh auth token`). Rechaza repos públicos (código 1). --dry-run solo
-# muestra qué haría.
-#  1. GitHub: etiquetas agent:* y model:*, Project "Agent – <repo>" vinculado con las columnas de Status
-#     (si .github/agent-runner.yml ya tiene `project: N`, usa ese), borrar la rama al mergear y Squash merge.
-#  2. Archivos: .github/agent-runner.yml (si no existe; uno existente no se toca), los agent-*.yml que llaman
-#     a los workflows reutilizables, el Issue Form, MANUAL.md y, si hay AGENTS.md sin CLAUDE.md, un CLAUDE.md
-#     que lo importa. Van en un PR desde agent-runner/init, o en un commit directo si el repo está vacío.
-#     Sin config, pregunta (si stdin es una terminal) los usuarios permitidos, la rama destino, las ramas
-#     protegidas, el modelo y setup/verify/image, con valores sugeridos según el stack (package.json y su
-#     lockfile, .nvmrc, go.mod, Cargo.toml; avisa si hay compose o Dockerfile, y si hay Prettier, qué archivos
-#     generados faltan en .prettierignore). Vacío acepta la sugerencia
-#     y `-` la quita. Con --yes, o con las opciones, no pregunta. El placeholder de "Rama destino" en el Issue
-#     Form es la rama destino configurada.
-#  3. Runner y secrets: escribe ~/.agent-runner/<owner>/<repo>/install-runner.sh (o migrate-runner.sh si
-#     detecta el runner anterior del repo en ~/actions-runner) para que lo ejecutes desde tu terminal, y lista
-#     los `gh secret set` que faltan. init no cambia la Mac ni maneja valores de tokens.
-# --workflows owner/name: repo de los workflows reutilizables (por defecto edcilo/agent-runner; para un fork).
-# Se guarda en workflows.repo del config; con un config existente, se cambia en ese archivo.
-agent-runner init <owner/name> [--dry-run] [--yes] [--allowlist a,b] [--base <rama>] [--protected a,b]
-                  [--model <id>] [--setup <cmd>] [--verify <cmd>] [--image <imagen>] [--workflows <owner/name>]
+# Enables the workflow in a private repo (idempotent). Needs a token with `repo`, `project` and `workflow`:
+# GH_TOKEN or, if it isn't set, the `gh` session (`gh auth token`). Refuses public repos (exit code 1).
+# --dry-run only shows what it would do.
+#  1. GitHub: agent:* and model:* labels, the "Agent – <repo>" Project linked with the Status columns (if
+#     .github/agent-runner.yml already has `project: N`, it uses that one), delete branch on merge, squash merge.
+#  2. Files: .github/agent-runner.yml (if it doesn't exist; an existing one isn't touched), the agent-*.yml
+#     files that call the reusable workflows, the Issue Form, MANUAL.md and, if there's AGENTS.md without
+#     CLAUDE.md, a CLAUDE.md that imports it. In a PR from agent-runner/init, or a direct commit if the repo
+#     is empty. Without a config it asks (if stdin is a terminal) for the allowed users, the target branch,
+#     the protected branches, the model, setup/verify/image and the language, with values suggested from the
+#     stack. Empty accepts the suggestion and `-` removes it. With --yes, or with the options, it doesn't ask.
+#  3. Runner and secrets: writes ~/.agent-runner/<owner>/<repo>/install-runner.sh for you to run from your
+#     terminal, and lists the missing `gh secret set` commands. init doesn't change the Mac or handle tokens.
+# --workflows owner/name: repo of the reusable workflows (edcilo/agent-runner by default; for a fork). Saved in
+# workflows.repo in the config; with an existing config, change it in that file.
+agent-runner init <owner/name> [--dry-run] [--yes] [--allowlist a,b] [--base <branch>] [--protected a,b]
+                  [--model <id>] [--setup <cmd>] [--verify <cmd>] [--image <image>] [--workflows <owner/name>]
                   [--language <en|es>]
 
-# Sin repo: revisa la Mac (macOS, Node 24+, sesión de gh y sus scopes, Docker Desktop, sbx diagnose, credencial
-# de Claude en sbx, config.env y los repos con runner).
+# Without a repo: checks the Mac (macOS, Node 24+, gh session and scopes, Docker Desktop, sbx diagnose, the
+# Claude credential in sbx, config.env and the repos with a runner).
 agent-runner doctor
 
-# Comprueba que un repo esté listo y dice qué falta y cómo arreglarlo (código 1 si algo falla). Mismo token
-# que init (GH_TOKEN o la sesión de `gh`). Revisa: los scopes del token, lo de init (en simulación), el config, la rama destino y
-# que los archivos del flujo estén al día, los secrets, el acceso a los workflows de agent-runner y la versión que piden (@v0), el runner en la
-# Mac (instalación, servicio cargado, SessionCreate=false y herramientas en su .path), el runner en GitHub
-# (online, etiqueta agent) y la plantilla propia de sbx si se usa. Al final lanza agent-diagnose.yml con
-# check_token (prueba el token del agente en un sandbox temporal del runner) y espera el resultado; no se
-# lanza si hay problemas antes. --skip-sandbox la omite.
+# Checks that a repo is ready and says what's missing and how to fix it (exit code 1 if something fails). Same
+# token as init. Checks: the token scopes, what init does (simulated), the config, the target branch and that
+# the workflow files are up to date, the secrets, access to the workflows and the CLI version they require, the
+# runner on the Mac (installation, service loaded, SessionCreate=false and tools on its .path), the runner on
+# GitHub (online, agent label) and the custom sbx template if used. Finally it launches agent-diagnose.yml with
+# check_token (tests the agent token in a temporary sandbox on the runner) and waits for the result; it's not
+# launched if something failed before. --skip-sandbox skips it.
 agent-runner doctor [<owner/name>] [--skip-sandbox]
 
-# La prueba del token que lanza doctor (la ejecuta agent-diagnose.yml): sandbox temporal doctor-<repo> con el
-# token del agente por el proxy de sbx, gh auth status, git ls-remote y git push --dry-run; luego lo borra.
-# Necesita AGENT_REPO, GH_TOKEN y AGENT_SANDBOX_GH_TOKEN.
+# The token test doctor launches (agent-diagnose.yml runs it): a temporary doctor-<repo> sandbox with the agent
+# token through the sbx proxy, gh auth status, git ls-remote and git push --dry-run; then it's removed.
+# Needs AGENT_REPO, GH_TOKEN and AGENT_SANDBOX_GH_TOKEN.
 agent-runner sandbox check-token
 
-# Solo lectura: resumen de la tarea y el TASK.md que recibiría el agente
+# Read-only: task summary and the TASK.md the agent would get
 agent-runner show --issue <n>
 
-# Procesa un issue con agent:ready usando el agente real. --timeout-minutes reemplaza
-# agent.timeoutMinutes del config (para diagnóstico)
+# Processes an issue with agent:ready using the real agent. --timeout-minutes overrides agent.timeoutMinutes
+# (for diagnostics)
 agent-runner run --issue <n> [--sender <login>] [--timeout-minutes <m>]
 
-# Igual, pero simulando el resultado del agente (sin sandbox ni Claude)
+# Same, simulating the agent's result (no sandbox, no Claude)
 agent-runner run --issue <n> --simulate success|failure
 
-# Issue cerrado: quita las etiquetas agent:* y borra la rama huérfana (lo usa close.yml)
+# Closed issue: removes the agent:* labels and deletes the orphan branch (used by close.yml)
 agent-runner close --issue <n>
 
-# PR del agente mergeado en cualquier rama: cierra su issue con "Mergeado en `<rama>`"
-# (lo usa merged.yml). Idempotente: si el issue ya está cerrado, no hace nada
+# Agent PR merged into any branch: closes its issue with "Merged into `<branch>`" (used by merged.yml).
+# Idempotent: if the issue is already closed, it does nothing
 agent-runner merged --pr <n>
 
-# agent:ready en un PR del agente (lo usa review.yml): valida y releva la petición al issue de la
-# tarea (agent:ready, o agent:changed si el agente está trabajando). No ejecuta al agente, y si la
-# última pasada ya atendió toda la revisión, solo lo comenta en el PR (no-new-feedback)
+# agent:ready on an agent PR (used by review.yml): validates the request and relays it to the task's issue
+# (agent:ready, or agent:changed if the agent is working). It doesn't run the agent, and if the last pass
+# already addressed the whole review, it only comments that on the PR
 agent-runner review --pr <n> --sender <login>
 
-# Tras un job cancelado o agotado: elimina el sandbox y marca la tarea interrumpida (idempotente)
+# After a cancelled or timed-out job: removes the sandbox and marks the task as interrupted (idempotent)
 agent-runner recover --issue <n>
 
-# Mantenimiento (lo usa maintenance.yml): limpieza, tareas atascadas o expiradas,
-# reintentos automáticos, aviso de tokens por vencer y de la sesión de Docker caducada
-# (termina con 1 si `sbx` no tiene sesión). --dry-run solo muestra qué haría
+# Maintenance (used by maintenance.yml): cleanup, stuck or expired tasks, automatic retries, warnings about
+# expiring tokens and an expired Docker session (ends with 1 if `sbx` has no session). --dry-run only shows
+# what it would do
 agent-runner maintain [--dry-run]
 
-# Estado: issues por etiqueta, sandboxes, lugares de agentes (quién ocupa cada uno), últimas ejecuciones,
-# uso de Max y vencimiento de tokens
+# Status: issues by label, sandboxes, agent slots (who holds each one), latest runs, Claude usage and token
+# expiration
 agent-runner status [--json]
 
-# Progreso de la ejecución más reciente de un issue en esta Mac (no necesita token; lee los logs
-# locales): estado (preparando, en curso, terminada o interrumpida), tiempo, turnos, tokens, costo
-# al terminar, PR y una línea por mensaje (💬) o acción (🔧) del agente, con ✗ si falló. Por
-# defecto las últimas 20 líneas; --follow sigue mostrando lo nuevo hasta que termina (Ctrl+C sale
-# sin afectar a la tarea); --json no se combina con --follow. Sale con 1 si no hay ejecuciones.
-# Una tarea que falla o se cancela durante la preparación (copia espejo o sandbox) no deja log:
-# sin --follow se ve la ejecución anterior (o ninguna); --follow avisa que dejó su lugar sin que
-# el agente empezara. El motivo está en el comentario del issue
+# Progress of an issue's latest run on this Mac (no token needed; reads the local logs): state (preparing,
+# running, finished or interrupted), time, turns, tokens, cost when finished, PR, and one line per agent
+# message (💬) or action (🔧), with ✗ if it failed. The last 20 lines by default; --follow keeps showing new
+# output until it finishes (Ctrl+C exits without affecting the task); --json can't be combined with --follow.
+# Exits with 1 if there are no runs. A task that fails or is cancelled while preparing (mirror copy or
+# sandbox) leaves no log; the reason is in the issue comment
 agent-runner progress --issue <n> [--repo owner/name] [--all] [--follow | --json]
 
-# Sandbox reutilizable: lo elimina (la próxima tarea lo crea de nuevo). Se niega si hay una
-# tarea en agent:working, salvo con --force
+# Reusable sandbox: removes it (the next task creates it again). Refuses if a task is in agent:working,
+# unless --force
 agent-runner sandbox reset [--repo owner/name] [--force]
 
-# Sandboxes del agente con su repositorio y antigüedad (no necesita token)
+# The agent's sandboxes with their repository and age (no token needed)
 agent-runner sandbox ls
 ```
 
-Los mensajes de progreso van a stderr (`[agent-runner] …`) y el resultado (JSON) a stdout.
+Progress messages go to stderr (`[agent-runner] …`) and the result (JSON) to stdout.
 
-| Código de salida | Cuándo |
+| Exit code | When |
 |---|---|
-| `0` | Terminó bien (`succeeded`) o no había nada que hacer (`skipped`) |
-| `1` | La tarea falló (`failed`), está incompleta (`invalid`) o el repo es público (`run`, `init`) |
-| `2` | Error de configuración, de uso o inesperado |
+| `0` | Finished well (`succeeded`) or there was nothing to do (`skipped`) |
+| `1` | The task failed (`failed`), is incomplete (`invalid`) or the repo is public (`run`, `init`) |
+| `2` | Configuration, usage or unexpected error |
 
-### Configuración del repositorio (`.github/agent-runner.yml`)
+### Repository configuration (`.github/agent-runner.yml`)
 
-Versionada con el código. El orquestador la lee **siempre desde la rama por defecto** (API), nunca desde la rama del agente. Las claves desconocidas son un error, para detectar errores de escritura.
+Versioned with the code. The orchestrator **always reads it from the default branch** (API), never from the agent's branch. Unknown keys are an error, to catch typos.
 
-| Clave | Obligatoria | Por defecto |
+| Key | Required | Default |
 |---|---|---|
-| `allowlist` | Sí | — (usuarios que pueden crear tareas y poner `agent:ready`) |
-| `project` | Sí | — (número del Project del dueño del repositorio) |
-| `pullRequest.base` | No | `main` (rama destino de los PR y base de la rama del agente; una tarea puede indicar otra con el campo **Rama destino**) |
+| `language` | No | `es` if the key is missing (configs from before it existed); `init` always writes it and asks with `en` as the default. Language of what the repo sees: Issue Form, comments, `MANUAL.md`, `TASK.md`, PR description |
+| `allowlist` | Yes | — (users who can create tasks and add `agent:ready`) |
+| `project` | Yes | — (number of the repository owner's Project) |
+| `pullRequest.base` | No | `main` (PR target branch and base of the agent's branch; a task can name another one in the **Target branch** field) |
 | `protectedBranches` | No | `[pullRequest.base]` |
-| `agent.model` | No | `claude-opus-5-5` (una etiqueta `model:*` del issue tiene prioridad) |
+| `agent.model` | No | `claude-opus-5-5` (a `model:*` label on the issue takes precedence) |
 | `agent.timeoutMinutes` | No | `45` |
-| `agent.protectedPaths` | No | `[".github/"]` (rutas que el agente no modifica salvo que la tarea lo pida; `.github/workflows/` nunca) |
-| `sandbox.setup` | No | — (se ejecuta en el sandbox **antes de Claude**, tras crearlo o reiniciarlo, con 20 min de límite; si falla, la tarea falla con `setup_failed`. Usa un comando que reutilice lo instalado: `npm install`, no `npm ci`) |
-| `sandbox.verify` | No | — (cómo verificar con el Docker del repositorio, p. ej. `docker compose run --rm test`; tiene prioridad sobre `image`) |
-| `sandbox.image` | No | — (imagen oficial, p. ej. `node:22`, que el agente usa con `docker run --rm -v "$PWD":/work -w /work <imagen> <comando>` si el repo no tiene Docker) |
-| `sandbox.template` | No | — (plantilla propia de `sbx`, solo como optimización) |
-| `workflows.repo` | No | `edcilo/agent-runner` (repo `owner/name` de los workflows reutilizables que llaman los `agent-*.yml`, p. ej. un fork; `init --workflows` lo escribe y `doctor` compara los archivos con él) |
-| `language` | No | `es` si falta la clave (configs anteriores a la i18n); `init` la escribe siempre y pregunta con `en` por defecto. Idioma de lo que ve el repo: Issue Form, comentarios, `MANUAL.md`, descripción del PR |
+| `agent.protectedPaths` | No | `[".github/"]` (paths the agent doesn't modify unless the task asks; `.github/workflows/` never) |
+| `sandbox.setup` | No | — (runs in the sandbox **before Claude**, after creating or resetting it, with a 20 min limit; if it fails, the task fails with `setup_failed`. Use a command that reuses what's installed: `npm install`, not `npm ci`) |
+| `sandbox.verify` | No | — (how to verify with the repository's Docker, e.g. `docker compose run --rm test`; takes precedence over `image`) |
+| `sandbox.image` | No | — (official image, e.g. `node:24`, that the agent uses with `docker run --rm -v "$PWD":/work -w /work <image> <command>` if the repo has no Docker setup) |
+| `sandbox.template` | No | — (custom `sbx` template, only as an optimization) |
+| `workflows.repo` | No | `edcilo/agent-runner` (`owner/name` repo of the reusable workflows the `agent-*.yml` files call, e.g. a fork; `init --workflows` writes it and `doctor` compares the files with it) |
 
-Sin `verify` ni `image`, el agente usa lo que ya hay en el sandbox. En ningún caso adivina el stack ni instala lenguajes por su cuenta: si no puede verificar, abre el PR en borrador.
+Without `verify` or `image`, the agent uses what's already in the sandbox. It never guesses the stack or installs languages on its own: if it can't verify, it opens the PR as a draft.
 
-### Configuración de la Mac (variables de entorno y `config.env`)
+### Mac configuration (environment variables and `config.env`)
 
-| Variable | Obligatoria | Por defecto |
+| Variable | Required | Default |
 |---|---|---|
-| `GH_TOKEN` | Sí | — (`init` y `doctor` usan la sesión de `gh` si no está definido) |
-| `AGENT_LANG` | No | Idioma del CLI en la Mac (`en` o `es`); sin él, el del sistema (`LANG`, `LC_ALL`), y si no hay traducción, `en` |
-| `AGENT_REPO` | Sí | — (`owner/name`; en los workflows, `github.repository`) |
-| `AGENT_HOME` | No | `~/.agent-runner`. Por repositorio: `<owner>/<repo>/repo` (copia espejo), `work` (`TASK.md`) y `logs` (logs completos, permisos `0600`) |
-| `AGENT_SANDBOX_GH_TOKEN` | Con el agente real | — |
+| `GH_TOKEN` | Yes | — (`init` and `doctor` use the `gh` session if it isn't set) |
+| `AGENT_LANG` | No | Language of the CLI on the Mac (`en` or `es`); without it, the system's (`LC_ALL`, `LC_MESSAGES`, `LANG`), and `en` if there's no translation |
+| `AGENT_REPO` | Yes | — (`owner/name`; in the workflows, `github.repository`) |
+| `AGENT_HOME` | No | `~/.agent-runner`. Per repository: `<owner>/<repo>/repo` (mirror copy), `work` (`TASK.md`) and `logs` (full logs, `0600` permissions) |
+| `AGENT_SANDBOX_GH_TOKEN` | With the real agent | — |
 | `AGENT_MAX_TURNS` | No | `150` |
-| `AGENT_KEEP_SANDBOX` | No | `false` (`1` conserva el sandbox para depurar) |
-| `AGENT_RETENTION_DAYS` | No | `30` (logs y `TASK.md` más viejos se borran en el mantenimiento) |
-| `AGENT_SANDBOX_MAX_AGE_DAYS` | No | `7` (días tras los que el sandbox reutilizable se recrea) |
-| `AGENT_READY_EXPIRY_HOURS` | No | `24` (acepta decimales; `agent:ready` más viejo se vuelve a disparar) |
-| `AGENT_USAGE_LIMIT_MAX_RETRIES` | No | `3` (reintentos automáticos por issue tras un límite de uso, y aparte tras `busy` y tras `docker_login`) |
-| `AGENT_MAX_CONCURRENT` | No | `2` (agentes a la vez en la Mac, sumando todos los repos; lugares en `<AGENT_HOME>/slots/`) |
-| `AGENT_SLOT_WAIT_MINUTES` | No | `30` (espera máxima por un lugar libre antes de fallar con `busy`) |
-| `AGENT_TOKEN_EXPIRY_WARN_DAYS` | No | `14` (aviso de tokens por vencer) |
+| `AGENT_KEEP_SANDBOX` | No | `false` (`1` keeps the sandbox for debugging) |
+| `AGENT_RETENTION_DAYS` | No | `30` (older logs and `TASK.md` files are deleted by maintenance) |
+| `AGENT_SANDBOX_MAX_AGE_DAYS` | No | `7` (days after which the reusable sandbox is recreated) |
+| `AGENT_READY_EXPIRY_HOURS` | No | `24` (decimals allowed; an older `agent:ready` is triggered again) |
+| `AGENT_USAGE_LIMIT_MAX_RETRIES` | No | `3` (automatic retries per issue after a usage limit, and separately after `busy` and after `docker_login`) |
+| `AGENT_MAX_CONCURRENT` | No | `2` (agents at the same time on the Mac, across all repos; slots in `<AGENT_HOME>/slots/`) |
+| `AGENT_SLOT_WAIT_MINUTES` | No | `30` (maximum wait for a free slot before failing with `busy`) |
+| `AGENT_TOKEN_EXPIRY_WARN_DAYS` | No | `14` (warning about expiring tokens) |
 
-**Dónde se ponen:**
-- `GH_TOKEN`, `AGENT_SANDBOX_GH_TOKEN` y `AGENT_REPO` las ponen los workflows (secrets y `github.repository`).
-- Los ajustes de operación (`AGENT_MAX_CONCURRENT` y los demás `AGENT_*`, salvo `AGENT_HOME`) van en **`~/.agent-runner/config.env`** (`<AGENT_HOME>/config.env`), el archivo global de la Mac, una línea `KEY=VALUE` cada uno:
+**Where they go:**
+- The workflows set `GH_TOKEN`, `AGENT_SANDBOX_GH_TOKEN` and `AGENT_REPO` (secrets and `github.repository`).
+- The operation settings (`AGENT_MAX_CONCURRENT` and the other `AGENT_*`, except `AGENT_HOME`) go in **`~/.agent-runner/config.env`** (`<AGENT_HOME>/config.env`), the Mac's global file, one `KEY=VALUE` line each:
   ```bash
   # ~/.agent-runner/config.env
   AGENT_MAX_CONCURRENT=1
   ```
-  Lo leen todos los runners en cada tarea, así que un cambio aplica desde la siguiente sin reiniciar nada. Solo admite esas claves: nunca tokens. Un valor inválido hace fallar al comando nombrando el archivo y la línea.
-- Una variable de entorno gana sobre `config.env`, por ejemplo una línea en `~/.agent-runner/<owner>/<repo>/runner/.env` (requiere reiniciar ese runner con `./svc.sh stop && ./svc.sh start`). Sirve para una excepción de un repo, pero no para los ajustes globales (`AGENT_MAX_CONCURRENT`, `AGENT_SLOT_WAIT_MINUTES`): cada runner aplica su valor sobre los mismos lugares, y con valores distintos el límite deja de ser global. `doctor` muestra `config.env` y avisa si el `.env` del runner define alguno de esos ajustes.
+  Every runner reads it on each task, so a change applies from the next one without restarting anything. It only accepts those keys: never tokens. An invalid value makes the command fail, naming the file and the line.
+- An environment variable wins over `config.env`, for example a line in `~/.agent-runner/<owner>/<repo>/runner/.env` (requires restarting that runner with `./svc.sh stop && ./svc.sh start`). It's useful for one repo's exception, but not for the global settings (`AGENT_MAX_CONCURRENT`, `AGENT_SLOT_WAIT_MINUTES`): each runner applies its own value over the same slots, and with different values the limit stops being global. `doctor` shows `config.env` and warns if a runner's `.env` defines one of those settings.
 
-Solo se lee `GH_TOKEN`, nunca `GITHUB_TOKEN`. Los errores de configuración nunca muestran el valor recibido. Sin `AGENT_SANDBOX_GH_TOKEN`, el agente real se niega a arrancar antes de tocar el issue.
+Only `GH_TOKEN` is read, never `GITHUB_TOKEN`. Configuration errors never show the value received. Without `AGENT_SANDBOX_GH_TOKEN`, the real agent refuses to start before touching the issue.
 
-Para probar localmente: `GH_TOKEN=$(gh auth token) AGENT_REPO=owner/repo agent-runner show --issue 1`.
+To try it locally: `GH_TOKEN=$(gh auth token) AGENT_REPO=owner/repo agent-runner show --issue 1`.
 
-### Operación del runner
+### Runner operation
 
-Cada repo tiene su runner `mac-agent` (etiqueta `agent`) en `~/.agent-runner/<owner>/<repo>/runner`, instalado con el script que genera `agent-runner init` (los binarios se descargan una vez por versión en `~/.agent-runner/runner-dist/` y se clonan con `cp -c`). El servicio de launchd se llama `actions.runner.<owner>-<repo>.mac-agent`.
+Each repo has its own `mac-agent` runner (label `agent`) in `~/.agent-runner/<owner>/<repo>/runner`, installed with the script `agent-runner init` generates (the binaries are downloaded once per version to `~/.agent-runner/runner-dist/` and cloned with `cp -c`). The launchd service is called `actions.runner.<owner>-<repo>.mac-agent`.
 
-| Acción | Comando (desde el directorio del runner) |
+| Action | Command (from the runner directory) |
 |---|---|
-| Estado | `./svc.sh status` |
-| Detener / arrancar | `./svc.sh stop` / `./svc.sh start` |
-| Logs en vivo | `tail -f ~/Library/Logs/actions.runner.<owner>-<repo>.mac-agent/stdout.log` |
+| Status | `./svc.sh status` |
+| Stop / start | `./svc.sh stop` / `./svc.sh start` |
+| Live logs | `tail -f ~/Library/Logs/actions.runner.<owner>-<repo>.mac-agent/stdout.log` |
 
-- **`SessionCreate = false`** en el plist (`cat .service` da su ruta): sin esto el runner no accede al llavero y `sbx` no encuentra la credencial de Claude. El script de `init` instala el servicio con la plantilla del paquete (`templates/runner/`), que ya lo trae en `false`, y lo comprueba. Si reinstalas el servicio a mano con `./svc.sh install`, usa la misma plantilla:
+- **`SessionCreate = false`** in the plist (`cat .service` gives its path): without it the runner can't access the keychain and `sbx` doesn't find the Claude credential. The `init` script installs the service with the package's template (`templates/runner/`), which already has it as `false`, and checks it. If you reinstall the service by hand with `./svc.sh install`, use the same template:
   ```bash
   GITHUB_ACTIONS_RUNNER_SERVICE_TEMPLATE="$PWD/.agent-runner.plist.template" ./svc.sh install
   plutil -extract SessionCreate raw "$(cat .service)"   # false
   ```
-- Si cambias de versión de Node con nvm, repite la instalación (`npm i -g @edcilo/agent-runner@X.Y.Z`) y actualiza la ruta del bin en `.path` del runner.
-- El runner ejecuta el paquete instalado en el npm global, no una copia de trabajo: el código de una rama del agente nunca llega al runner sin una versión publicada.
+- If you switch Node versions with nvm, install again (`npm i -g @edcilo/agent-runner@X.Y.Z`) and update the bin path in the runner's `.path`.
 
 ### Workflows
 
-Los workflows viven en este repo como **reutilizables** (`on: workflow_call`, en [`.github/workflows/`](.github/workflows/)). Cada repo tiene unos `agent-*.yml` cortos que declaran el trigger, el `if`, el `concurrency` y los `permissions`, y llaman al reutilizable del repo de workflows (`workflows.repo`, por defecto este) con el tag mayor de la versión del CLI (`@v0` en las 0.x). El job corre en el runner self-hosted del repo que llama.
+The workflows live in this repo as **reusable** workflows (`on: workflow_call`, in [`.github/workflows/`](.github/workflows/)). Each repo has short `agent-*.yml` files that declare the trigger, the `if`, the `concurrency` and the `permissions`, and call the reusable workflow of the workflows repo (`workflows.repo`, this one by default) with the CLI's major version tag (`@v1`). The job runs on the calling repo's self-hosted runner.
 
-| Reutilizable | Lo llama | Qué hace |
+| Reusable | Called by | What it does |
 |---|---|---|
-| `run.yml` | `agent-run.yml` (`issues: labeled`, `if` de `agent:ready`, `concurrency` por issue) | `run`, con un step `recover` si el job falla o se cancela. La lista permitida está en `.github/agent-runner.yml`: `run` comprueba el autor y el `sender` antes de cambiar nada. El job tiene 90 min: hasta 30 de espera de un lugar libre, el agente y la limpieza |
-| `merged.yml` | `agent-merged.yml` (`pull_request: closed`, PR mergeado desde `agent/issue-*` del mismo repo) | `merged`: cierra el issue en cualquier rama destino. Usa `pull_request`, así que en un repo público un PR desde un fork lo dispararía en la Mac: solo repos privados |
-| `review.yml` | `agent-review.yml` (`pull_request: labeled`, `if` de `agent:ready` en un PR desde `agent/issue-*` del mismo repo, `concurrency` por PR) | `review`: releva la revisión del PR al issue de la tarea (ver [Revisión del PR](#revisión-del-pr)). Usa `pull_request`, así que solo repos privados, igual que `merged.yml` |
-| `close.yml` | `agent-close.yml` (`issues: closed`, con alguna etiqueta `agent:*`) | `close` |
-| `maintenance.yml` | `agent-maintenance.yml` (cron cada hora, minuto 23, y a mano: `gh workflow run agent-maintenance.yml`, por defecto en `dry_run`; `-f dry_run=false` para aplicar) | `maintain`, y `status` en el resumen del run. Corre en el runner del repo, que ejecuta un job a la vez: mientras corre, ningún agente de ese repo está trabajando. GitHub puede tardar horas en activar el cron de un workflow nuevo |
-| `diagnose.yml` | `agent-diagnose.yml` (a mano: `gh workflow run agent-diagnose.yml`, o `doctor`) | Entorno del runner, `sbx` y llavero (solo lectura); con `check_token`, la prueba del token del agente en un sandbox temporal |
+| `run.yml` | `agent-run.yml` (`issues: labeled`, `if` for `agent:ready`, `concurrency` per issue) | `run`, with a `recover` step if the job fails or is cancelled. The allowlist is in `.github/agent-runner.yml`: `run` checks the author and the `sender` before changing anything. The job has 90 min: up to 30 waiting for a free slot, the agent and the cleanup |
+| `merged.yml` | `agent-merged.yml` (`pull_request: closed`, PR merged from `agent/issue-*` of the same repo) | `merged`: closes the issue for any target branch. It uses `pull_request`, so in a public repo a PR from a fork would trigger it on the Mac: private repos only |
+| `review.yml` | `agent-review.yml` (`pull_request: labeled`, `if` for `agent:ready` on a PR from `agent/issue-*` of the same repo, `concurrency` per PR) | `review`: relays the PR review to the task's issue (see [PR review](#pr-review)). It uses `pull_request`, so private repos only, like `merged.yml` |
+| `close.yml` | `agent-close.yml` (`issues: closed`, with some `agent:*` label) | `close` |
+| `maintenance.yml` | `agent-maintenance.yml` (cron every hour at minute 23, and by hand: `gh workflow run agent-maintenance.yml`, `dry_run` by default; `-f dry_run=false` to apply) | `maintain`, and `status` in the run summary. It runs on the repo's runner, which runs one job at a time: while it runs, no agent of that repo is working. GitHub may take hours to activate the cron of a new workflow |
+| `diagnose.yml` | `agent-diagnose.yml` (by hand: `gh workflow run agent-diagnose.yml`, or `doctor`) | Runner environment, `sbx` and keychain (read-only); with `check_token`, the agent token test in a temporary sandbox |
 
-Ejemplo de `agent-run.yml` en un repo:
+Example `agent-run.yml` in a repo:
 
 ```yaml
 on:
@@ -482,7 +490,7 @@ jobs:
     concurrency:
       group: agent-issue-${{ github.event.issue.number }}
       cancel-in-progress: false
-    uses: edcilo/agent-runner/.github/workflows/run.yml@v0
+    uses: edcilo/agent-runner/.github/workflows/run.yml@v1
     with:
       issue: ${{ github.event.issue.number }}
       sender: ${{ github.event.sender.login }}
@@ -491,120 +499,31 @@ jobs:
       AGENT_SANDBOX_GH_TOKEN: ${{ secrets.AGENT_SANDBOX_GH_TOKEN }}
 ```
 
-- **Secrets explícitos**, no `secrets: inherit`: cada reutilizable recibe solo los tokens que usa (`diagnose.yml`, los dos y solo para `check_token`).
-- **Acceso:** mientras este repo sea privado, sus workflows solo se pueden llamar con el acceso a nivel usuario activado (*Settings → Actions → General → Access*, o `gh api -X PUT repos/edcilo/agent-runner/actions/permissions/access -f access_level=user`). Sin él, GitHub rechaza el evento sin crear un run y la tarea "no hace nada".
-- **Versión mínima del CLI:** cada job declara `AGENT_RUNNER_REQUIRES` y llama a `agent-runner --requires "$AGENT_RUNNER_REQUIRES" …`. Si un cambio de los workflows necesita un CLI nuevo, sube ese valor en la misma versión. `tests/workflows.test.ts` comprueba que todas las llamadas lo pasen y que la versión no sea posterior a la de `package.json`.
+- **Explicit secrets**, not `secrets: inherit`: each reusable workflow gets only the tokens it uses (`diagnose.yml`, both, and only for `check_token`).
+- **Minimum CLI version:** each job declares `AGENT_RUNNER_REQUIRES` and calls `agent-runner --requires "$AGENT_RUNNER_REQUIRES" …`. The workflows and the CLI on the Mac update separately: when `v1` moves, the repos use the new workflow right away, but the Mac keeps its installed CLI. If it's older than required, the job fails with exit code 2 before doing anything and shows the command to update.
+- **A fork as the workflows repo:** point `workflows.repo` to it (`init --workflows owner/name`). If the fork is private, GitHub only lets repos of the same account call it, with access enabled in the fork (*Settings → Actions → General → Access*); `doctor` checks it.
 
-`agent-sandbox-test.yml` (pruebas manuales del sandbox: `-f mode=github|claude|all|agent`) no es reutilizable y vive solo en `docker-sandbox-test`.
-
-`run.yml` ejecuta el orquestador con `exec` para que la cancelación del job le llegue directamente.
-
-### Instalación
-
-En la Mac, con una versión fija desde npm. El paquete publicado ya viene compilado (`dist/`), así que la instalación no compila nada:
+## Development
 
 ```bash
-npm i -g @edcilo/agent-runner@X.Y.Z
-```
-
-Las versiones 0.x se instalaban con `scripts/install.sh` desde los tags del repo; ese instalador se retiró en la 1.0.
-
-`agent-runner` queda en el bin global de npm de nvm, que está en el `PATH` del runner (`.path` en el directorio del runner, que `config.sh` copia de la terminal donde se registró).
-
-## Mantenimiento del paquete
-
-### Versiones
-
-- cada versión tiene un tag exacto (`v0.1.1`), que es el que se instala;
-- un tag mayor móvil (`v0`) apunta a la última `v0.x.y`. Es el que usan los workflows reutilizables (`@v0`).
-
-**Publicar una versión** (workflow `release.yml`, en runners de GitHub):
-1. sube `version` en `package.json` y `package-lock.json` (`npm version X.Y.Z --no-git-tag-version`);
-2. comprueba con `npm test` y `npm run typecheck`, haz commit (`chore: release X.Y.Z`) y súbelo a `main`;
-3. crea y sube el tag: `git tag vX.Y.Z && git push origin vX.Y.Z`;
-4. *Release* comprueba que el tag coincida con `package.json` y esté en `main`, y corre los tests;
-5. aprueba la publicación en Actions (environment `npm`): se publica en npm con trusted publishing (sin token) y provenance, y se mueve el tag mayor (`v1`) si es la versión más nueva de esa serie;
-6. con los runners libres (`agent-runner status`), instala en la Mac con `npm i -g @edcilo/agent-runner@X.Y.Z`;
-7. si cambiaron las plantillas (`templates/`), corre `agent-runner init` en cada repo (ver [Actualizar](#actualizar)).
-
-**Workflow y CLI se actualizan por separado:** al mover `v0`, los repos usan el workflow nuevo enseguida, pero la Mac sigue con el CLI instalado. Por eso el workflow pasa la versión mínima que necesita (`agent-runner --requires 0.2.0 run …`). Si el CLI es más viejo, falla con código 2 antes de hacer nada y muestra el comando para actualizarlo.
-
-### Desarrollo
-
-```bash
-npm test            # vitest
+npm test                    # vitest
 npm run test:watch
-npm run typecheck   # tsc --noEmit
-npm run dev -- show --issue 1   # ejecuta src/cli.ts con tsx, sin compilar
-npm run build && npm link   # opcional: usa esta copia como `agent-runner` global (se deshace con npm i -g @edcilo/agent-runner@X.Y.Z)
+npm run typecheck           # tsc --noEmit
+npm run dev -- show --issue 1   # runs src/cli.ts with tsx, without building
+npm run build && npm link   # optional: use this copy as the global `agent-runner` (undo with npm i -g @edcilo/agent-runner@X.Y.Z)
 ```
 
-Estructura:
+The CI (`.github/workflows/ci.yml`) runs the typecheck, the tests and `npm pack` on every pull request and every push to `main`.
 
-```
-src/
-  cli.ts                 # comandos y códigos de salida
-  services.ts            # composición: arma octokit y los módulos desde la configuración
-  version.ts             # versión del paquete y --requires
-  config/config.ts       # variables de entorno, config.env, etiquetas y columnas
-  config/repo-config.ts  # .github/agent-runner.yml
-  config/paths.ts        # rutas por repositorio y nombre del sandbox
-  config/models.ts       # etiquetas model:* → modelo
-  github/
-    task.ts              # parseo de las secciones del Issue Form
-    issues.ts            # lectura del issue y sus comentarios
-    labels.ts            # etiquetas agent:* (estados excluyentes y banderas)
-    board.ts             # columnas del Project (GraphQL)
-    comments.ts          # plantillas de comentarios
-    pulls.ts             # busca el PR abierto de agent/issue-<n> y lee un PR
-    pr-review.ts         # revisión de un PR: hilos, revisiones, conversación y marcas de atendida (GraphQL)
-    branches.ts          # busca y borra la rama del agente
-    main-guard.ts        # capa 3: commits del agente en las ramas protegidas
-    meta.ts              # metadatos invisibles en los comentarios (reintentos, revisión atendida)
-    maintenance-gateway.ts # consultas del mantenimiento (issues por etiqueta, timeline)
-    token-expiry.ts      # vencimiento de los tokens e issue "Rotar tokens"
-    scopes.ts            # scopes del token de gh que piden init y doctor
-    docker-login.ts      # issue "Iniciar sesión en Docker (`sbx login`)"
-    repo-files.ts        # archivos y visibilidad del repo (API)
-  orchestrator/
-    run.ts               # máquina de estados de una ejecución
-    changes.ts           # detecta cambios en la tarea durante la ejecución
-    close.ts             # limpieza al cerrar un issue
-    merged.ts            # cierra el issue de un PR del agente mergeado
-    review.ts            # releva agent:ready de un PR del agente a su issue
-    previous-work.ts     # rama, PR y revisión de una ejecución anterior
-    recover.ts           # recuperación de una ejecución interrumpida
-    maintain.ts          # mantenimiento periódico
-    maintenance-actions.ts # reintentos del mantenimiento (comentario, tablero, etiqueta)
-    usage-limit.ts       # cuándo reintentar tras usage_limit, busy o docker_login
-    status.ts            # salida de `status`
-    task-file.ts         # genera TASK.md
-    show.ts              # salida de `show`
-    agent.ts             # interfaz del agente (+ agente simulado)
-    workspace.ts         # escritura de TASK.md en disco
-    sandbox-admin.ts     # sandbox reset y sandbox ls
-  sandbox/
-    agent-runner.ts      # agente real: copia espejo → sandbox → Claude → PR → limpieza
-    sbx.ts               # adaptador del CLI sbx
-    mirror.ts            # copia espejo HTTPS del repositorio
-    prompts.ts           # reglas del agente y comando de Claude Code
-    claude-output.ts     # interpreta stream-json: resultado, consumo, uso de Max y progreso
-    failures.ts          # clasificación de fallos y sugerencias
-    run-log.ts           # log completo y log de eventos de cada ejecución
-    progress.ts          # lee el log de eventos: turnos, tokens y una línea por mensaje o acción
-    run-progress.ts      # ejecución más reciente de un issue, su estado y la salida de `progress`
-    follow-progress.ts   # `progress --follow`
-    lifecycle.ts         # reutilizar, reiniciar o recrear el sandbox del repo
-    slots.ts             # límite global de agentes (locks lockf)
-  init/
-    github.ts            # etiquetas, Project, columnas y ajustes
-    files.ts             # detección del stack, config, workflows, Issue Form, MANUAL y CLAUDE.md
-    runner.ts            # script install-runner.sh
-  doctor/
-    doctor.ts            # orden de las comprobaciones y prueba del token
-    mac.ts               # doctor sin repo: la Mac
-    checks.ts            # cada comprobación y cómo arreglarla
-    token-check.ts       # prueba del token del agente en un sandbox temporal
-  system/command.ts      # ejecución de procesos (sin shell, timeout, stdin, salida incremental)
-tests/                   # mismos nombres que src/, con dobles en memoria (sin red)
-```
+**Releases** (`.github/workflows/release.yml`, on GitHub-hosted runners):
+1. bump `version` in `package.json` and `package-lock.json` (`npm version X.Y.Z --no-git-tag-version`);
+2. check with `npm test` and `npm run typecheck`, commit (`chore: release X.Y.Z`) and push it to `main`;
+3. create and push the tag: `git tag vX.Y.Z && git push origin vX.Y.Z`;
+4. *Release* checks that the tag matches `package.json` and is on `main`, and runs the tests;
+5. approve the publication in Actions (environment `npm`): it's published to npm with trusted publishing (no token) and provenance, and the major tag (`v1`) moves if it's the newest version of its series.
+
+If a change to the reusable workflows needs a newer CLI, raise `AGENT_RUNNER_REQUIRES` in the same version. `tests/workflows.test.ts` checks that every call passes it and that it's not later than the `package.json` version.
+
+## License
+
+[MIT](LICENSE)
