@@ -303,6 +303,7 @@ Los workflows reutilizables (`@v0`) se actualizan solos al publicarse una versi�
 # Se guarda en workflows.repo del config; con un config existente, se cambia en ese archivo.
 agent-runner init <owner/name> [--dry-run] [--yes] [--allowlist a,b] [--base <rama>] [--protected a,b]
                   [--model <id>] [--setup <cmd>] [--verify <cmd>] [--image <imagen>] [--workflows <owner/name>]
+                  [--language <en|es>]
 
 # Sin repo: revisa la Mac (macOS, Node 24+, sesión de gh y sus scopes, Docker Desktop, sbx diagnose, credencial
 # de Claude en sbx, config.env y los repos con runner).
@@ -400,6 +401,7 @@ Versionada con el código. El orquestador la lee **siempre desde la rama por def
 | `sandbox.image` | No | — (imagen oficial, p. ej. `node:22`, que el agente usa con `docker run --rm -v "$PWD":/work -w /work <imagen> <comando>` si el repo no tiene Docker) |
 | `sandbox.template` | No | — (plantilla propia de `sbx`, solo como optimización) |
 | `workflows.repo` | No | `edcilo/agent-runner` (repo `owner/name` de los workflows reutilizables que llaman los `agent-*.yml`, p. ej. un fork; `init --workflows` lo escribe y `doctor` compara los archivos con él) |
+| `language` | No | `es` si falta la clave (configs anteriores a la i18n); `init` la escribe siempre y pregunta con `en` por defecto. Idioma de lo que ve el repo: Issue Form, comentarios, `MANUAL.md`, descripción del PR |
 
 Sin `verify` ni `image`, el agente usa lo que ya hay en el sandbox. En ningún caso adivina el stack ni instala lenguajes por su cuenta: si no puede verificar, abre el PR en borrador.
 
@@ -408,6 +410,7 @@ Sin `verify` ni `image`, el agente usa lo que ya hay en el sandbox. En ningún c
 | Variable | Obligatoria | Por defecto |
 |---|---|---|
 | `GH_TOKEN` | Sí | — (`init` y `doctor` usan la sesión de `gh` si no está definido) |
+| `AGENT_LANG` | No | Idioma del CLI en la Mac (`en` o `es`); sin él, el del sistema (`LANG`, `LC_ALL`), y si no hay traducción, `en` |
 | `AGENT_REPO` | Sí | — (`owner/name`; en los workflows, `github.repository`) |
 | `AGENT_HOME` | No | `~/.agent-runner`. Por repositorio: `<owner>/<repo>/repo` (copia espejo), `work` (`TASK.md`) y `logs` (logs completos, permisos `0600`) |
 | `AGENT_SANDBOX_GH_TOKEN` | Con el agente real | — |

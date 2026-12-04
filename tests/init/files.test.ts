@@ -10,6 +10,7 @@ import {
   planFiles,
   renderRepoConfig,
   resolveAnswers,
+  languageConflict,
   workflowsRepoConflict,
   type InitAnswers,
   type InitFilesGateway,
@@ -109,6 +110,12 @@ const answers: InitAnswers = {
 };
 
 describe("renderRepoConfig", () => {
+  it("escribe el idioma elegido", () => {
+    const text = renderRepoConfig({ ...answers, language: "en" }, 7);
+    expect(text).toMatch(/^language: en /m);
+    expect(parseRepoConfig(text).language).toBe("en");
+  });
+
   it("genera un agent-runner.yml válido con los valores elegidos", () => {
     const text = renderRepoConfig(answers, 7);
 
@@ -120,6 +127,7 @@ describe("renderRepoConfig", () => {
       agent: { model: "claude-opus-5-5", timeoutMinutes: 45, protectedPaths: [".github/"] },
       sandbox: { setup: answers.setup, image: "node:24-alpine" },
       workflows: { repo: DEFAULT_WORKFLOWS_REPO },
+      language: "es",
     });
   });
 
@@ -180,6 +188,21 @@ describe("resolveAnswers", () => {
 
   it("rechaza un modelo desconocido", async () => {
     await expect(resolveAnswers(defaults, { model: "gpt" })).rejects.toThrow(/modelo/i);
+  });
+
+  it("pregunta el idioma del repo con el sugerido y lo valida", async () => {
+    const withLang: InitAnswers = { ...defaults, language: "en" };
+    const asked: string[] = [];
+    const answer = (reply: string) => async (question: string) => {
+      asked.push(question);
+      return question.startsWith("Idioma") ? reply : "";
+    };
+
+    expect((await resolveAnswers(withLang, {}, answer(""))).language).toBe("en");
+    expect(asked).toContain("Idioma del repo (en/es)");
+    expect((await resolveAnswers(withLang, {}, answer("ES"))).language).toBe("es");
+    expect((await resolveAnswers(withLang, { language: "es" })).language).toBe("es");
+    await expect(resolveAnswers(withLang, {}, answer("fr"))).rejects.toThrow(/Idioma desconocido "fr"/);
   });
 });
 
@@ -333,5 +356,13 @@ describe("initFiles", () => {
     expect(calls).toEqual([]);
     expect(formatInitFiles(result)).toMatch(/PR/);
     expect(formatInitFiles(result)).toContain("  | project: 7");
+  });
+});
+
+describe("languageConflict", () => {
+  it("explica que language se cambia en el config", () => {
+    expect(languageConflict("es", undefined)).toBeUndefined();
+    expect(languageConflict("es", "es")).toBeUndefined();
+    expect(languageConflict("es", "en")).toMatch(/--language en no coincide con language \(es\)/);
   });
 });

@@ -42,6 +42,7 @@ import {
   initFiles,
   planFiles,
   resolveAnswers,
+  languageConflict,
   workflowsRepoConflict,
   type Ask,
   type InitAnswers,
@@ -394,6 +395,7 @@ const answersFromConfig = (current: RepoConfig): InitAnswers => ({
   model: current.agent.model,
   ...current.sandbox,
   workflowsRepo: current.workflows.repo,
+  language: current.language,
 });
 
 /** Entorno de `init` y `doctor` en la Mac: AGENT_REPO del argumento y, sin GH_TOKEN, la sesión de `gh`. */
@@ -439,7 +441,9 @@ export async function initCommand({ repo, dryRun, yes, answers: flags }: InitCom
   const config = existing[REPO_CONFIG_PATH];
   if (config !== undefined) {
     answers = answersFromConfig(parseRepoConfig(config, ` (rama ${branch})`));
-    const conflict = workflowsRepoConflict(answers.workflowsRepo!, flags.workflowsRepo);
+    const conflict =
+      workflowsRepoConflict(answers.workflowsRepo!, flags.workflowsRepo) ??
+      languageConflict(answers.language!, flags.language);
     if (conflict) throw new ConfigError(conflict);
   } else {
     const stack = await detectStack({ names: rootNames, read });
@@ -448,7 +452,7 @@ export async function initCommand({ repo, dryRun, yes, answers: flags }: InitCom
     const base = branch ?? "main";
     const { notes: _notes, ...suggested } = stack;
     answers = await resolveAnswers(
-      { allowlist: [viewer.login], base, protectedBranches: [base], model: "claude-opus-5-5", ...suggested },
+      { allowlist: [viewer.login], base, protectedBranches: [base], model: "claude-opus-5-5", language: "en", ...suggested },
       flags,
       yes ? undefined : ask,
     );

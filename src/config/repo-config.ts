@@ -1,5 +1,6 @@
 import { parse, YAMLParseError } from "yaml";
 import { z } from "zod";
+import { LANGUAGES, type Lang } from "../i18n/index.js";
 import { DEFAULT_WORKFLOWS_REPO } from "../version.js";
 import { ConfigError } from "./config.js";
 
@@ -27,6 +28,8 @@ export interface RepoConfig {
   sandbox: SandboxSettings;
   /** Repo (`owner/name`) de los workflows reutilizables que llaman los `agent-*.yml`. */
   workflows: { repo: string };
+  /** Idioma de lo que ve el repo (comentarios, Issue Form, MANUAL.md…). Sin la clave, español. */
+  language: Lang;
 }
 
 /** Lectura de archivos del repositorio en GitHub. */
@@ -61,6 +64,8 @@ const schema = z
     workflows: z
       .strictObject({ repo: repoName.default(DEFAULT_WORKFLOWS_REPO) })
       .default({ repo: DEFAULT_WORKFLOWS_REPO }),
+    // Sin la clave es un config anterior a la i18n (Fase 11): esos repos siguen en español.
+    language: z.enum(LANGUAGES, { message: "debe ser en o es" }).default("es"),
   })
   .transform(({ protectedBranches, ...config }) => ({
     ...config,

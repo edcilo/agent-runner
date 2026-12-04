@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { parseLang, type Lang } from "./i18n/index.js";
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { Command, CommanderError, InvalidArgumentError, Option } from "commander";
@@ -71,6 +72,12 @@ const EXIT_ERROR = 2;
 function parseRepo(value: string): string {
   if (!/^[\w.-]+\/[\w.-]+$/.test(value)) throw new InvalidArgumentError("debe tener el formato owner/name.");
   return value;
+}
+
+function parseLanguage(value: string): Lang {
+  const lang = parseLang(value);
+  if (!lang) throw new InvalidArgumentError("debe ser en o es.");
+  return lang;
 }
 
 function parsePositiveInt(value: string): number {
@@ -182,6 +189,7 @@ export function createProgram({
     .option("--setup <comando>", "sandbox.setup")
     .option("--verify <comando>", "sandbox.verify")
     .option("--image <imagen>", "sandbox.image")
+    .option("--language <en|es>", "idioma de lo que ve el repo (por defecto, en)", parseLanguage)
     .option("--workflows <owner/name>", "repo de los workflows reutilizables (por defecto, el del paquete)", parseRepo)
     .action(
       async (

@@ -246,6 +246,15 @@ describe("agent-runner init", () => {
     expect(exitCodes).toEqual([0]);
   });
 
+  it("--language elige el idioma del repo (en o es)", async () => {
+    const { parse, handlers } = setup();
+
+    await parse("init", "acme/web", "--yes", "--language", "ES");
+
+    expect(handlers.init).toHaveBeenCalledWith({ repo: "acme/web", dryRun: false, yes: true, answers: { language: "es" } });
+    await expect(parse("init", "acme/web", "--language", "fr")).rejects.toThrow(/en o es/);
+  });
+
   it("--workflows elige el repo de los workflows reutilizables (owner/name)", async () => {
     const { parse, handlers } = setup();
 

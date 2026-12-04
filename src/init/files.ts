@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import type { Octokit } from "octokit";
 import { MODEL_LABELS } from "../config/models.js";
 import { REPO_CONFIG_PATH } from "../config/repo-config.js";
+import { LANGUAGES, parseLang, type Lang } from "../i18n/index.js";
 import { DEFAULT_WORKFLOWS_REPO, WORKFLOWS_REF } from "../version.js";
 
 /** `init`, archivos: `agent-runner.yml`, workflows, Issue Form, MANUAL y `CLAUDE.md`, por PR o commit directo. */
@@ -131,19 +132,27 @@ export interface InitAnswers {
   image?: string | undefined;
   /** Repo de los workflows reutilizables (`--workflows`); sin valor, el de siempre. No se pregunta. */
   workflowsRepo?: string | undefined;
+  /** Idioma de lo que ve el repo. */
+  language?: Lang | undefined;
 }
 
 /**
- * `init` no modifica un `agent-runner.yml` existente: si `--workflows` pide otro repo que el del
+ * `init` no modifica un `agent-runner.yml` existente: si una opción pide otro valor que el del
  * config, se explica dónde cambiarlo. Devuelve el mensaje, o undefined si no hay conflicto.
  */
-export function workflowsRepoConflict(configured: string, flag: string | undefined): string | undefined {
+function configConflict(option: string, key: string, configured: string, flag: string | undefined): string | undefined {
   if (flag === undefined || flag.toLowerCase() === configured.toLowerCase()) return undefined;
   return (
-    `--workflows ${flag} no coincide con workflows.repo (${configured}) de ${REPO_CONFIG_PATH}, que init no ` +
-    `modifica. Cámbialo en ese archivo (workflows.repo) y vuelve a correr init.`
+    `${option} ${flag} no coincide con ${key} (${configured}) de ${REPO_CONFIG_PATH}, que init no ` +
+    `modifica. Cámbialo en ese archivo (${key}) y vuelve a correr init.`
   );
 }
+
+export const workflowsRepoConflict = (configured: string, flag: string | undefined) =>
+  configConflict("--workflows", "workflows.repo", configured, flag);
+
+export const languageConflict = (configured: Lang, flag: Lang | undefined) =>
+  configConflict("--language", "language", configured, flag);
 
 /** Pregunta con un valor sugerido; devuelve lo escrito (vacío = aceptar la sugerencia). */
 export type Ask = (question: string, suggestion: string) => Promise<string>;
@@ -184,6 +193,12 @@ export async function resolveAnswers(defaults: InitAnswers, flags: Partial<InitA
     const value = (await pick(key, question, "optional")) as string | undefined;
     if (value !== undefined) answers[key] = value;
   }
+  const language = (await pick("language", "Idioma del repo (en/es)", "text")) as string | undefined;
+  if (language !== undefined) {
+    const lang = parseLang(language);
+    if (!lang) throw new Error(`Idioma desconocido "${language}". Opciones: ${LANGUAGES.join(", ")}`);
+    answers.language = lang;
+  }
   const workflowsRepo = flags.workflowsRepo ?? defaults.workflowsRepo;
   if (workflowsRepo !== undefined) answers.workflowsRepo = workflowsRepo;
 
@@ -205,6 +220,9 @@ export function renderRepoConfig(answers: InitAnswers, project: number): string 
     "# Configuración de agent-runner para este repositorio (la generó `agent-runner init`).",
     "# El orquestador la lee siempre desde la rama por defecto, nunca desde la rama del agente.",
     "",
+    ...(answers.language
+      ? [`language: ${answers.language} # idioma de lo que ve el repo: issues, comentarios, MANUAL.md (en o es)`, ""]
+      : []),
     "# Usuarios que pueden crear tareas y poner agent:ready.",
     `allowlist: ${flow(answers.allowlist)}`,
     "# Número del Project (tablero) del dueño del repositorio.",

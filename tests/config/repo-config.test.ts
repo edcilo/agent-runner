@@ -18,6 +18,7 @@ describe("parseRepoConfig", () => {
       agent: { model: "claude-opus-5-5", timeoutMinutes: 45, protectedPaths: [".github/"] },
       sandbox: {},
       workflows: { repo: DEFAULT_WORKFLOWS_REPO },
+      language: "es",
     });
   });
 
@@ -54,6 +55,7 @@ workflows:
         template: "agent-node",
       },
       workflows: { repo: "acme/agent-runner" },
+      language: "es",
     });
   });
 
@@ -129,5 +131,22 @@ describe("loadRepoConfig", () => {
 
   it("indica la rama en los errores de validación", async () => {
     await expect(loadRepoConfig(files("project: 1", "trunk"))).rejects.toThrow(/trunk/);
+  });
+});
+
+describe("language", () => {
+  const base = "allowlist: [edcilo]\nproject: 1\n";
+
+  it("sin la clave es español: los configs anteriores a la i18n no cambian", () => {
+    expect(parseRepoConfig(base).language).toBe("es");
+  });
+
+  it("acepta en y es", () => {
+    expect(parseRepoConfig(`${base}language: en\n`).language).toBe("en");
+    expect(parseRepoConfig(`${base}language: es\n`).language).toBe("es");
+  });
+
+  it("otro idioma es un error", () => {
+    expect(() => parseRepoConfig(`${base}language: fr\n`)).toThrow(/language/);
   });
 });
