@@ -6,7 +6,9 @@ import { VERSION, compareVersions } from "../src/version.js";
 // Los workflows reutilizables (`@v0`) y el CLI de la Mac se actualizan por separado: cada llamada
 // a agent-runner pasa la versión mínima que necesita, y esa versión debe existir.
 const dir = new URL("../.github/workflows/", import.meta.url);
-const files = readdirSync(dir).filter((name) => name.endsWith(".yml"));
+/** Workflows del propio paquete (CI y release): no los llaman los repos. */
+const PACKAGE_WORKFLOWS = ["ci.yml"];
+const files = readdirSync(dir).filter((name) => name.endsWith(".yml") && !PACKAGE_WORKFLOWS.includes(name));
 
 interface Workflow {
   on: Record<string, unknown>;
@@ -43,6 +45,48 @@ describe("workflows reutilizables", () => {
       expect(compareVersions(required, VERSION)).toBeLessThanOrEqual(0);
       for (const line of calls) expect(line).toContain('agent-runner --requires "$AGENT_RUNNER_REQUIRES" ');
     }
+  });
+});
+
+// CI del paquete (D8): en runners hospedados, nunca self-hosted, porque el repo es público.
+describe("CI del paquete (.github/workflows/ci.yml)", () => {
+  interface CiWorkflow {
+    on: { push?: { branches?: string[] }; pull_request?: unknown };
+    permissions: Record<string, string>;
+    concurrency?: { group: string; "cancel-in-progress": unknown };
+    jobs: Record<string, { "runs-on": string; "timeout-minutes"?: number; steps: { uses?: string; run?: string; with?: Record<string, unknown> }[] }>;
+  }
+  const ci = parse(readFileSync(new URL("ci.yml", dir), "utf8")) as CiWorkflow;
+  const steps = Object.values(ci.jobs).flatMap((job) => job.steps);
+  const runs = steps.flatMap((step) => (step.run ? [step.run] : []));
+
+  it("corre en cada PR y en cada push a main, solo con permiso de lectura", () => {
+    expect(ci.on.push?.branches).toEqual(["main"]);
+    expect(ci.on).toHaveProperty("pull_request");
+    expect(ci.permissions).toEqual({ contents: "read" });
+  });
+
+  it("usa runners hospedados de GitHub, con límite de tiempo", () => {
+    for (const job of Object.values(ci.jobs)) {
+      expect(job["runs-on"]).toBe("ubuntu-latest");
+      expect(job["timeout-minutes"]).toBeGreaterThan(0);
+    }
+  });
+
+  it("fija las actions por SHA completo", () => {
+    const uses = steps.flatMap((step) => (step.uses ? [step.uses] : []));
+    expect(uses.length).toBeGreaterThan(0);
+    for (const action of uses) expect(action).toMatch(/^[\w.-]+\/[\w.-]+@[0-9a-f]{40}$/);
+  });
+
+  it("instala con el lockfile, revisa tipos, prueba y empaqueta", () => {
+    expect(runs).toEqual(["npm ci", "npm run typecheck", "npm test", "npm pack --dry-run"]);
+  });
+
+  it("usa la versión mínima de Node que pide el paquete", () => {
+    const setup = steps.find((step) => step.uses?.startsWith("actions/setup-node@"));
+    const engines = (JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { engines: { node: string } }).engines.node;
+    expect(`>=${setup?.with?.["node-version"]}`).toBe(engines);
   });
 });
 
