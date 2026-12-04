@@ -518,12 +518,14 @@ Las versiones 0.x se instalaban con `scripts/install.sh` desde los tags del repo
 - cada versión tiene un tag exacto (`v0.1.1`), que es el que se instala;
 - un tag mayor móvil (`v0`) apunta a la última `v0.x.y`. Es el que usan los workflows reutilizables (`@v0`).
 
-**Publicar una versión:**
+**Publicar una versión** (workflow `release.yml`, en runners de GitHub):
 1. sube `version` en `package.json` y `package-lock.json` (`npm version X.Y.Z --no-git-tag-version`);
 2. comprueba con `npm test` y `npm run typecheck`, haz commit (`chore: release X.Y.Z`) y súbelo a `main`;
-3. crea el tag y mueve el tag mayor: `git tag vX.Y.Z && git tag -f v0 && git push origin vX.Y.Z && git push -f origin v0`;
-4. con los runners libres (`agent-runner status`), instala en la Mac con `npm i -g @edcilo/agent-runner@X.Y.Z`;
-5. si cambiaron las plantillas (`templates/`), corre `agent-runner init` en cada repo (ver [Actualizar](#actualizar)).
+3. crea y sube el tag: `git tag vX.Y.Z && git push origin vX.Y.Z`;
+4. *Release* comprueba que el tag coincida con `package.json` y esté en `main`, y corre los tests;
+5. aprueba la publicación en Actions (environment `npm`): se publica en npm con trusted publishing (sin token) y provenance, y se mueve el tag mayor (`v1`) si es la versión más nueva de esa serie;
+6. con los runners libres (`agent-runner status`), instala en la Mac con `npm i -g @edcilo/agent-runner@X.Y.Z`;
+7. si cambiaron las plantillas (`templates/`), corre `agent-runner init` en cada repo (ver [Actualizar](#actualizar)).
 
 **Workflow y CLI se actualizan por separado:** al mover `v0`, los repos usan el workflow nuevo enseguida, pero la Mac sigue con el CLI instalado. Por eso el workflow pasa la versión mínima que necesita (`agent-runner --requires 0.2.0 run …`). Si el CLI es más viejo, falla con código 2 antes de hacer nada y muestra el comando para actualizarlo.
 

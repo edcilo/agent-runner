@@ -1,0 +1,86 @@
+name: Release
+
+# Publishes a version to npm when its tag vX.Y.Z is pushed: checks the tag, waits for a manual approval
+# (environment `npm`), publishes with trusted publishing (OIDC, no npm token) and provenance, and moves
+# the major tag (v1) that the repos use to call the reusable workflows. GitHub-hosted runners only.
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+
+permissions: {}
+
+# One release at a time; a publication in progress is never cancelled.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - name: Check the tag
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version="$(node -p 'require("./package.json").version')"
+          [ "$TAG" = "v$version" ] || { echo "::error::The tag $TAG doesn't match the package.json version ($version)."; exit 1; }
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::$TAG doesn't point to a commit on main."; exit 1; }
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+
+  publish:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Required reviewers approve the publication; npm only trusts this workflow from this environment.
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # No dependency cache in the job that publishes.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - run: npm ci
+      # prepack builds dist. --provenance makes the publication fail if npm can't attest it.
+      - run: npm publish --provenance
+
+  major-tag:
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Move the major tag
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          major="${TAG%%.*}"
+          latest="$(git tag -l "$major.*" --sort=-v:refname | head -n 1)"
+          if [ "$latest" != "$TAG" ]; then
+            echo "$TAG isn't the newest $major release ($latest): $major stays where it is."
+            exit 0
+          fi
+          git tag -f "$major" "$GITHUB_SHA"
+          git push -f origin "refs/tags/$major"

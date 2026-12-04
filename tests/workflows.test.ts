@@ -7,7 +7,7 @@ import { VERSION, compareVersions } from "../src/version.js";
 // a agent-runner pasa la versión mínima que necesita, y esa versión debe existir.
 const dir = new URL("../.github/workflows/", import.meta.url);
 /** Workflows del propio paquete (CI y release): no los llaman los repos. */
-const PACKAGE_WORKFLOWS = ["ci.yml"];
+const PACKAGE_WORKFLOWS = ["ci.yml", "release.yml"];
 const files = readdirSync(dir).filter((name) => name.endsWith(".yml") && !PACKAGE_WORKFLOWS.includes(name));
 
 interface Workflow {
@@ -87,6 +87,77 @@ describe("CI del paquete (.github/workflows/ci.yml)", () => {
     const setup = steps.find((step) => step.uses?.startsWith("actions/setup-node@"));
     const engines = (JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { engines: { node: string } }).engines.node;
     expect(`>=${setup?.with?.["node-version"]}`).toBe(engines);
+  });
+});
+
+// Release (D8): el tag vX.Y.Z publica en npm con trusted publishing (OIDC) y provenance, tras una
+// aprobación manual (environment `npm`), y luego mueve el tag mayor.
+describe("release del paquete (.github/workflows/release.yml)", () => {
+  interface Step {
+    uses?: string;
+    run?: string;
+    with?: Record<string, unknown>;
+    env?: Record<string, string>;
+  }
+  interface Job {
+    needs?: string | string[];
+    "runs-on": string;
+    "timeout-minutes"?: number;
+    environment?: string;
+    permissions?: Record<string, string>;
+    steps: Step[];
+  }
+  const release = parse(readFileSync(new URL("release.yml", dir), "utf8")) as {
+    on: { push?: { tags?: string[]; branches?: unknown } };
+    permissions: unknown;
+    concurrency?: { group: string; "cancel-in-progress": boolean };
+    jobs: Record<string, Job>;
+  };
+  const { verify, publish, "major-tag": majorTag } = release.jobs;
+  const runs = (job: Job | undefined) => (job?.steps ?? []).flatMap((step) => (step.run ? [step.run] : []));
+
+  it("solo se dispara con un tag X.Y.Z y nunca cancela una publicación en curso", () => {
+    expect(release.on).toEqual({ push: { tags: ["v[0-9]+.[0-9]+.[0-9]+"] } });
+    expect(release.permissions).toEqual({});
+    expect(release.concurrency).toEqual({ group: "release", "cancel-in-progress": false });
+  });
+
+  it("verifica, publica y mueve el tag mayor, en ese orden y en runners hospedados", () => {
+    expect(Object.keys(release.jobs)).toEqual(["verify", "publish", "major-tag"]);
+    expect(publish?.needs).toBe("verify");
+    expect(majorTag?.needs).toBe("publish");
+    for (const job of Object.values(release.jobs)) {
+      expect(job["runs-on"]).toBe("ubuntu-latest");
+      expect(job["timeout-minutes"]).toBeGreaterThan(0);
+      for (const step of job.steps) if (step.uses) expect(step.uses).toMatch(/^[\w.-]+\/[\w.-]+@[0-9a-f]{40}$/);
+    }
+  });
+
+  it("verify: el tag coincide con package.json y está en main; typecheck y tests", () => {
+    expect(verify?.permissions).toEqual({ contents: "read" });
+    const script = runs(verify).join("\n");
+    expect(script).toContain('[ "$TAG" = "v$version" ]');
+    expect(script).toContain('git merge-base --is-ancestor "$GITHUB_SHA" origin/main');
+    expect(runs(verify)).toEqual(expect.arrayContaining(["npm ci", "npm run typecheck", "npm test"]));
+  });
+
+  it("publish: environment con aprobación, solo id-token para OIDC, sin token de npm ni caché", () => {
+    expect(publish?.environment).toBe("npm");
+    expect(publish?.permissions).toEqual({ contents: "read", "id-token": "write" });
+    expect(runs(publish)).toEqual(["npm ci", "npm publish --provenance"]);
+    const text = readFileSync(new URL("release.yml", dir), "utf8");
+    expect(text).not.toMatch(/NPM_TOKEN|NODE_AUTH_TOKEN|secrets\./);
+    const setup = publish?.steps.find((step) => step.uses?.startsWith("actions/setup-node@"));
+    expect(setup?.with?.["registry-url"]).toBe("https://registry.npmjs.org");
+    expect(setup?.with).not.toHaveProperty("cache");
+  });
+
+  it("major-tag: mueve vN solo si es la versión más nueva de esa serie", () => {
+    expect(majorTag?.permissions).toEqual({ contents: "write" });
+    const script = runs(majorTag).join("\n");
+    expect(script).toContain('major="${TAG%%.*}"');
+    expect(script).toContain('git tag -l "$major.*" --sort=-v:refname');
+    expect(script).toContain('git push -f origin "refs/tags/$major"');
   });
 });
 
