@@ -76,6 +76,7 @@ import { createCommandRunner, runChecked } from "./system/command.js";
 import { doctorExitCode, formatDoctor, type TemplateImage } from "./doctor/checks.js";
 import { runDoctor, type DoctorDeps } from "./doctor/doctor.js";
 import { runMacDoctor } from "./doctor/mac.js";
+import { dispatchWorkflow } from "./github/dispatch.js";
 import { INIT_SCOPES, READ_SCOPES, parseScopes, readTokenScopes, requireScopes } from "./github/scopes.js";
 import { checkAgentToken, formatTokenCheck } from "./doctor/token-check.js";
 import { VERSION } from "./version.js";
@@ -793,15 +794,7 @@ export async function doctorCommand({ repo, sandboxTest }: { repo: string | unde
       return `${stdout}\n${stderr}`;
     },
     async dispatchDiagnose() {
-      const { data } = await octokit.request("POST /repos/{owner}/{repo}/actions/workflows/{workflow_id}/dispatches", {
-        ...ref,
-        workflow_id: "agent-diagnose.yml",
-        ref: (await defaultBranch()) ?? "main",
-        inputs: { check_token: true },
-        return_run_details: true,
-      });
-      const run = data as unknown as { workflow_run_id: number; html_url: string };
-      return { id: run.workflow_run_id, url: run.html_url };
+      return dispatchWorkflow(octokit, ref, "agent-diagnose.yml", (await defaultBranch()) ?? "main", { check_token: true });
     },
     async runStatus(id) {
       const { data: run } = await octokit.rest.actions.getWorkflowRun({ ...ref, run_id: id });
