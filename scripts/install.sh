@@ -28,7 +28,7 @@ main() {
   cd "$tmp/src"
   npm ci --no-audit --no-fund --loglevel=error
   npm pack --silent --pack-destination "$tmp" >/dev/null
-  npm i -g --no-audit --no-fund --loglevel=error "$tmp"/agent-runner-*.tgz
+  npm i -g --no-audit --no-fund --loglevel=error "$tmp"/*.tgz
 
   installed="$(agent-runner --version)"
   if [ "$installed" != "$version" ]; then

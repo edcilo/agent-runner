@@ -1,8 +1,28 @@
 {
-  "name": "agent-runner",
+  "name": "@edcilo/agent-runner",
   "version": "0.4.1",
-  "private": true,
-  "description": "Orquestador que ejecuta tareas de GitHub Issues con un agente en Docker Sandbox",
+  "description": "Runs GitHub issues as tasks for a Claude Code agent in a Docker Sandbox on your own Mac, and delivers them as pull requests",
+  "keywords": [
+    "claude-code",
+    "claude",
+    "ai-agent",
+    "github-actions",
+    "github-issues",
+    "docker-sandbox",
+    "self-hosted-runner",
+    "automation",
+    "cli"
+  ],
+  "license": "MIT",
+  "author": "edcilo",
+  "homepage": "https://github.com/edcilo/agent-runner#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/edcilo/agent-runner.git"
+  },
+  "bugs": {
+    "url": "https://github.com/edcilo/agent-runner/issues"
+  },
   "type": "module",
   "bin": {
     "agent-runner": "dist/cli.js"
@@ -14,9 +34,12 @@
   "engines": {
     "node": ">=24"
   },
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
-    "prepare": "npm run build",
+    "build": "node -e \"fs.rmSync('dist', { recursive: true, force: true })\" && tsc -p tsconfig.build.json",
+    "prepack": "npm run build",
     "dev": "tsx src/cli.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
