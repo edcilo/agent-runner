@@ -116,6 +116,10 @@ describe("secretSteps", () => {
     expect(text).not.toMatch(/--body/);
   });
 
+  it("remite a la sección del README que explica cómo crear cada token (F2)", () => {
+    expect(secretSteps("edcilo/web", [])).toContain("https://github.com/edcilo/agent-runner/blob/main/README.es.md#4-secrets");
+  });
+
   it("nada si ya están los dos", () => {
     expect(secretSteps("edcilo/web", ["AGENT_GH_TOKEN", "AGENT_SANDBOX_GH_TOKEN"])).toBe("");
   });

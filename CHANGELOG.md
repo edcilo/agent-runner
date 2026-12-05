@@ -6,6 +6,13 @@ Versions before 1.0.0 were installed from the repository's tags and were never p
 
 ## [Unreleased]
 
+### Changed
+
+- `init` explains its `sandbox.setup`, `sandbox.verify` and `sandbox.image` questions, with an example and what happens if they're left empty, and warns when the agent would have no language to run the code (no `image` or `verify`, as in an empty repo).
+- `init` says its direct commit is on GitHub (`git pull` to get it), and links to the README section on creating the tokens when secrets are missing.
+- The `draft_pr` hint suggests `sandbox.image` or `sandbox.verify` when the agent lacked the project's language.
+- README: what `init` asks about the sandbox and how to choose it, the per-repo fine-grained token from the Mac setup, and the first task in an empty repo.
+
 ## [1.0.1] - 2026-12-05
 
 ### Fixed

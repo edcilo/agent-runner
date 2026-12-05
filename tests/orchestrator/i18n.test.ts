@@ -150,3 +150,12 @@ describe("readRepoLanguage", () => {
     await expect(readRepoLanguage(files(": nope"))).resolves.toBeUndefined();
   });
 });
+
+describe("pista de draft_pr (F4)", () => {
+  it("sugiere sandbox.image o sandbox.verify cuando al agente le faltó el lenguaje", () => {
+    setLang("es");
+    expect(failureHints().draft_pr).toMatch(/sandbox\.image.*sandbox\.verify/s);
+    setLang("en");
+    expect(failureHints().draft_pr).toMatch(/sandbox\.image.*sandbox\.verify/s);
+  });
+});

@@ -43,6 +43,7 @@ import {
   initFiles,
   planFiles,
   resolveAnswers,
+  sandboxNote,
   languageConflict,
   workflowsRepoConflict,
   type Ask,
@@ -475,6 +476,8 @@ export async function initCommand({ repo, dryRun, yes, answers: flags }: InitCom
       flags,
       yes ? undefined : ask,
     );
+    const note = sandboxNote(answers);
+    if (note) console.error(`[agent-runner] ${note}`);
     if (!answers.protectedBranches.includes(answers.base)) {
       console.error(`[agent-runner] ${initMessages().files.baseNotProtected(answers.base)}`);
     }

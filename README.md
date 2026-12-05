@@ -79,6 +79,8 @@ A **classic** personal access token shared by all your repos. The orchestrator u
 3. **Scopes:** all of `repo` and all of `project`. Nothing else.
 4. **Generate token** and keep the value in your password manager: you need it to enable each repo and GitHub won't show it again.
 
+The agent uses a second token, a **fine-grained** one for each repo (`AGENT_SANDBOX_GH_TOKEN`). You create it when you enable each repo: see [Secrets](#4-secrets).
+
 ### 5. (Optional) Global settings
 
 The defaults are fine to start with, for example up to 2 agents at a time on the Mac. To change them, use `~/.agent-runner/config.env` (see [Mac configuration](#mac-configuration-environment-variables-and-configenv)):
@@ -93,6 +95,25 @@ Requirement: the repo is **private**. The Project is created in the account or o
 
 ### 1. `init`
 
+Besides the allowed users and the branches, `init` asks how the agent runs your code. The sandbox has Docker, but **no Node, Python or other languages**:
+
+| Question | What it is | Example | If empty |
+|---|---|---|---|
+| `sandbox.setup` | Installs the dependencies before the agent starts | `docker run --rm -v "$PWD":/work -w /work node:24-alpine npm install` | Nothing is installed |
+| `sandbox.verify` | How the agent checks its work, like your CI | `docker compose run --rm test` | The agent uses `sandbox.image` |
+| `sandbox.image` | Docker image with your project's language | `node:24-alpine`, `python:3.13` | The agent has no language and opens its PRs as drafts |
+
+`init` suggests them from your files (`package.json`, `go.mod`…). **In an empty repo or a new project there's nothing to detect: set at least `sandbox.image`.** You can change them later in `.github/agent-runner.yml`. How to choose them: [the sandbox environment](docs/configuration.md#the-sandbox-environment-setup-verify-and-image).
+
+A complete example for a Node project, as it ends up in `.github/agent-runner.yml` (give the same values to `init`, or edit them in its PR):
+
+```yaml
+sandbox:
+  image: "node:24-alpine"
+  setup: 'docker run --rm -v "$PWD":/work -w /work node:24-alpine npm install --no-audit --no-fund --no-save'
+  verify: 'docker run --rm -v "$PWD":/work -w /work node:24-alpine sh -c "npm run lint && npm test"'
+```
+
 ```bash
 agent-runner init owner/repo --dry-run     # first, to see what it would do
 agent-runner init owner/repo               # asks for the values; with --yes it takes the suggested ones
@@ -100,7 +121,7 @@ agent-runner init owner/repo               # asks for the values; with --yes it 
 
 `init` asks for the allowed users (`allowlist`: only they can create tasks and add `agent:ready`), the PR target branch, the protected branches, the model, the sandbox environment and the repo **language** (`en` or `es`, `en` by default), with suggested values. It's idempotent and does everything that can be automated:
 - **GitHub:** the `agent:*` and `model:*` labels, the "Agent – <repo>" Project with its columns, delete the branch on merge and squash merge.
-- **Files**, in a PR from `agent-runner/init` (or a direct commit if the repo is empty):
+- **Files**, in a PR from `agent-runner/init` (or a direct commit if the repo is empty). Both are on GitHub: `git pull` after merging to get them in your local copy:
   - `.github/agent-runner.yml`: the repo configuration (see [Repository configuration](#repository-configuration-githubagent-runneryml));
   - the `agent-*.yml` workflows, the "Agent task" Issue Form and `MANUAL.md`;
   - a `CLAUDE.md` that imports `@AGENTS.md`, if the repo has `AGENTS.md` and no `CLAUDE.md`.
@@ -172,6 +193,8 @@ It checks everything above except the Project workflows (step 5), which the API 
 ### 7. First task
 
 Create an issue with the **"Agent task"** template (as a user in the `allowlist`) and add `agent:ready`. Within seconds the card moves to *In progress* and the issue gets the comment "🤖 Task taken by the agent" with the link to the run; when it finishes, another comment brings the PR (*In review*) or the reason it failed (*Blocked*). Start with a small task to check `setup` and `verify` end to end.
+
+If the repo is empty or the task creates the project (for example, "create an Astro site"), set `sandbox.image` first (for example `node:24-alpine`): without it the agent can't run `npm` and opens the PR as a draft. Once the project has its `package.json`, add `sandbox.setup` and `sandbox.verify`.
 
 ### Organization repos
 

@@ -1,4 +1,5 @@
 import { localized } from "../i18n/index.js";
+import { PACKAGE_REPO } from "../version.js";
 
 /** Mensajes de `init` en la Mac: pasos, preguntas, avisos, script del runner y secrets. */
 
@@ -85,7 +86,7 @@ const es = {
       `  - AGENT_SANDBOX_GH_TOKEN (fine-grained): Resource owner: ${org}. La organización puede pedir la aprobación de un admin.`,
       `  - La organización debe permitir runners self-hosted en el repo y los workflows reutilizables del paquete: agent-runner doctor ${repo} lo comprueba.`,
     ],
-    emptyRepo: "El repo está vacío: los archivos del flujo irán en un commit directo.",
+    emptyRepo: "El repo está vacío: los archivos del flujo irán en un commit directo en GitHub (git pull para traerlo a tu copia).",
     defaultBranch: (branch: string | undefined) => `Rama por defecto: ${branch}. Los archivos del flujo irán en un PR.`,
     projectPending: "(se crea al aplicar)",
   },
@@ -106,9 +107,13 @@ const es = {
       base: "Rama destino de los PR",
       protectedBranches: "Ramas protegidas",
       model: "Modelo por defecto",
-      setup: "setup",
-      verify: "verify",
-      image: "Imagen",
+      setup: "sandbox.setup: comando que instala las dependencias en el sandbox antes del agente (vacío = ninguno)",
+      verify:
+        "sandbox.verify: comando con el que el agente comprueba su trabajo, como tu CI " +
+        "(vacío = usa sandbox.image o lo que haya en el sandbox)",
+      image:
+        "sandbox.image: imagen de Docker con el lenguaje del proyecto, p. ej. node:24-alpine " +
+        "(vacío = ninguna: el sandbox no trae Node, Python ni otros lenguajes)",
       language: "Idioma del repo (en/es)",
     },
     unknownLanguage: (value: string, options: string) => `Idioma desconocido "${value}". Opciones: ${options}`,
@@ -116,13 +121,17 @@ const es = {
     configKept: "ya existe; no se modifica",
     manualKept: "MANUAL.md propio del repo; no se reemplaza",
     actions: { create: "crear", update: "actualizar", keep: "sin cambios" },
-    modes: { direct: "commit directo (repo vacío)", pr: (branch: string) => `PR desde ${branch}`, none: "nada que escribir" },
+    modes: { direct: "commit directo en GitHub (repo vacío; git pull para traerlo a tu copia)", pr: (branch: string) => `PR desde ${branch}`, none: "nada que escribir" },
     header: (how: string, dryRun: boolean) => `Archivos: ${how}${dryRun ? " (simulación)" : ""}`,
     workflowScope: (message: string) =>
       `${message}\nEl token no puede escribir en .github/workflows/: init necesita un token con el scope ` +
       "`workflow` (p. ej. GH_TOKEN=$(gh auth token), si `gh auth status` lo muestra).",
     nothingToWrite: "No hay archivos que escribir",
     baseNotProtected: (base: string) => `Aviso: la rama destino ${base} no está en protectedBranches.`,
+    noLanguage:
+      "Aviso: sin sandbox.image ni sandbox.verify, el agente no tendrá Node, Python ni otro lenguaje para ejecutar " +
+      "ni probar el código, y abrirá sus PR como borrador. Define sandbox.image (p. ej. node:24-alpine) en " +
+      ".github/agent-runner.yml, en el PR o commit de init.",
     baseMissing: (base: string, repo: string) =>
       `Aviso: la rama ${base} no existe en ${repo}. Créala antes de la primera tarea o las tareas quedarán en Blocked.`,
   },
@@ -134,7 +143,9 @@ const es = {
   },
   runner: {
     releaseNoSha: (tag: string, arch: string) => `Las notas de actions/runner ${tag} no traen el sha256 de ${arch}`,
-    secretsHeader: "Secrets que faltan (gh pide el valor sin mostrarlo; nunca lo pases como argumento):",
+    secretsHeader:
+      "Secrets que faltan (gh pide el valor sin mostrarlo; nunca lo pases como argumento). " +
+      `Cómo crear cada token: https://github.com/${PACKAGE_REPO}/blob/main/README.es.md#4-secrets`,
     secretHelp: {
       AGENT_GH_TOKEN: "PAT clásico del orquestador, con los scopes repo y project (puede ser el mismo para todos los repos).",
       AGENT_SANDBOX_GH_TOKEN:
@@ -260,7 +271,7 @@ const en: typeof es = {
       `  - AGENT_SANDBOX_GH_TOKEN (fine-grained): Resource owner: ${org}. The organization may require an admin's approval.`,
       `  - The organization must allow self-hosted runners in the repo and the package's reusable workflows: agent-runner doctor ${repo} checks it.`,
     ],
-    emptyRepo: "The repo is empty: the workflow files will go in a direct commit.",
+    emptyRepo: "The repo is empty: the workflow files will go in a direct commit on GitHub (git pull to get it in your copy).",
     defaultBranch: (branch) => `Default branch: ${branch}. The workflow files will go in a PR.`,
     projectPending: "(created when applied)",
   },
@@ -281,9 +292,13 @@ const en: typeof es = {
       base: "PR target branch",
       protectedBranches: "Protected branches",
       model: "Default model",
-      setup: "setup",
-      verify: "verify",
-      image: "Image",
+      setup: "sandbox.setup: command that installs the dependencies in the sandbox before the agent (empty = none)",
+      verify:
+        "sandbox.verify: command the agent runs to check its work, like your CI " +
+        "(empty = uses sandbox.image or whatever the sandbox has)",
+      image:
+        "sandbox.image: Docker image with the project's language, e.g. node:24-alpine " +
+        "(empty = none: the sandbox has no Node, Python or other languages)",
       language: "Repo language (en/es)",
     },
     unknownLanguage: (value, options) => `Unknown language "${value}". Options: ${options}`,
@@ -291,13 +306,17 @@ const en: typeof es = {
     configKept: "already exists; not modified",
     manualKept: "the repo's own MANUAL.md; not replaced",
     actions: { create: "create", update: "update", keep: "unchanged" },
-    modes: { direct: "direct commit (empty repo)", pr: (branch) => `PR from ${branch}`, none: "nothing to write" },
+    modes: { direct: "direct commit on GitHub (empty repo; git pull to get it in your copy)", pr: (branch) => `PR from ${branch}`, none: "nothing to write" },
     header: (how, dryRun) => `Files: ${how}${dryRun ? " (dry run)" : ""}`,
     workflowScope: (message) =>
       `${message}\nThe token can't write to .github/workflows/: init needs a token with the ` +
       "`workflow` scope (e.g. GH_TOKEN=$(gh auth token), if `gh auth status` shows it).",
     nothingToWrite: "No files to write",
     baseNotProtected: (base) => `Warning: the target branch ${base} is not in protectedBranches.`,
+    noLanguage:
+      "Warning: without sandbox.image or sandbox.verify, the agent has no Node, Python or other language to run " +
+      "or test the code, and opens its PRs as drafts. Set sandbox.image (e.g. node:24-alpine) in " +
+      ".github/agent-runner.yml, in the init PR or commit.",
     baseMissing: (base, repo) =>
       `Warning: the branch ${base} doesn't exist in ${repo}. Create it before the first task or tasks will end up in Blocked.`,
   },
@@ -309,7 +328,9 @@ const en: typeof es = {
   },
   runner: {
     releaseNoSha: (tag, arch) => `The actions/runner ${tag} release notes don't include the sha256 for ${arch}`,
-    secretsHeader: "Missing secrets (gh asks for the value without showing it; never pass it as an argument):",
+    secretsHeader:
+      "Missing secrets (gh asks for the value without showing it; never pass it as an argument). " +
+      `How to create each token: https://github.com/${PACKAGE_REPO}#4-secrets`,
     secretHelp: {
       AGENT_GH_TOKEN: "Classic PAT for the orchestrator, with the repo and project scopes (it can be the same for every repo).",
       AGENT_SANDBOX_GH_TOKEN:
