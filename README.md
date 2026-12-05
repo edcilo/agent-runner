@@ -25,6 +25,8 @@ The work is tracked on a GitHub Project board, and every step is a label and a c
 
 This README covers how to **prepare the Mac** (once), **enable a repo**, **create tasks** and **update**, and works as a reference. How to write good tasks is in the manual `init` adds to each repo ([`templates/en/MANUAL.md`](templates/en/MANUAL.md)).
 
+More documentation: [configuration guide](docs/configuration.md), [security model](docs/security.md), [troubleshooting](docs/troubleshooting.md), [contributing](CONTRIBUTING.md), [security policy](SECURITY.md) and [changelog](CHANGELOG.md).
+
 ## Prepare the Mac (once)
 
 ### Requirements
@@ -261,6 +263,8 @@ The reusable workflows (`@v1`) update by themselves when a version is published.
 - **Only allowed users.** The orchestrator checks that both the issue author and whoever added `agent:ready` are in the `allowlist` before changing anything.
 - **Configuration from the default branch.** `.github/agent-runner.yml` is always read from the default branch through the API, never from the agent's branch.
 - **The runner only runs published code.** It uses the package installed from npm, so code from an agent branch never reaches it.
+
+The full model, the remaining risks of a self-hosted runner and a checklist: [docs/security.md](docs/security.md). To report a vulnerability: [SECURITY.md](SECURITY.md).
 
 ## Reference
 
