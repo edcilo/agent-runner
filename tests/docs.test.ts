@@ -97,3 +97,9 @@ describe("SECURITY.md", () => {
     expect(text).toMatch(/don't open a public issue/i);
   });
 });
+
+describe("repo público (D9)", () => {
+  it("no lleva la documentación interna", () => {
+    expect(existsSync(new URL("docs/agent-workflow", root))).toBe(false);
+  });
+});

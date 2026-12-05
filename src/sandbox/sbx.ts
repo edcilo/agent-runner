@@ -58,10 +58,7 @@ export function createSbxClient(runner: CommandRunner): SbxClient {
     async checkReady() {
       const { stdout } = await sbx(["secret", "ls"]);
       if (!/\banthropic\b/.test(stdout)) {
-        throw new Error(
-          "sbx no encuentra la credencial de Claude (secret 'anthropic'). Si el runner corre como " +
-            "servicio, verifica SessionCreate=false en su plist de LaunchAgent (ver docs/agent-workflow).",
-        );
+        throw new Error(cliMessages().sandbox.noClaudeCredential);
       }
     },
 

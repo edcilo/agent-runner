@@ -48,7 +48,7 @@ export function dockerLoginFailure(message: string): ClassifiedFailure {
   };
 }
 
-/** Clasifica una salida de Claude Code que no terminó bien (ver phase_3.md, tarea 1). */
+/** Clasifica una salida de Claude Code que no terminó bien. */
 export function classifyClaudeFailure(output: ClaudeOutput): ClassifiedFailure {
   const { result, errors, subtype, terminalReason, apiErrorStatus } = output;
   const detail = errors.length > 0 ? errors.join("; ") : result.trim();

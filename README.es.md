@@ -9,11 +9,15 @@ Las tareas de un repositorio se registran como issues de un GitHub Project y un 
 3. `agent-runner` (este paquete) prepara un sandbox aislado, ejecuta Claude Code con la tarea, comprueba el resultado y comenta en el issue.
 4. Revisas el PR. Si faltan cambios, los comentas en el PR y le pones `agent:ready`: el agente los atiende sobre la misma rama. Si está bien, **Squash and merge**: el issue se cierra y la tarjeta pasa a *Done*.
 
-Este README explica cómo **preparar la Mac** (una vez), **activar un repo** y **actualizar** el paquete, y sirve de referencia. Cómo escribir buenas tareas está en el manual que `init` copia a cada repo ([`templates/MANUAL.md`](templates/MANUAL.md)). El diseño y las decisiones están en [`docs/agent-workflow/flujo-de-trabajo.md`](docs/agent-workflow/flujo-de-trabajo.md).
+Este README explica cómo **preparar la Mac** (una vez), **activar un repo** y **actualizar** el paquete, y sirve de referencia. Cómo escribir buenas tareas está en el manual que `init` copia a cada repo ([`templates/MANUAL.md`](templates/MANUAL.md); en inglés, [`templates/en/MANUAL.md`](templates/en/MANUAL.md)).
+
+Más documentación (en inglés): [guía de configuración](docs/configuration.md), [modelo de seguridad](docs/security.md), [problemas frecuentes](docs/troubleshooting.md), [cómo contribuir](CONTRIBUTING.md), [política de seguridad](SECURITY.md) y [cambios por versión](CHANGELOG.md).
+
+**Alcance:** macOS, Docker Sandboxes (`sbx`), Claude Code (con suscripción o API key) y repos **privados** de cuentas personales y organizaciones en github.com. No se soportan Linux ni Windows, repos públicos, GitHub Enterprise Server ni otros agentes.
 
 **Solo repositorios privados:** el runner ejecuta código en tu Mac y GitHub recomienda runners self-hosted solo en repos privados. `init` y `run` se niegan a trabajar con un repo público.
 
-**Repos de otras cuentas:** los repos usan los workflows de `workflows.repo` (por defecto `edcilo/agent-runner`). Si ese repo es público, cualquier repo puede usarlos. Si es privado, GitHub solo lo permite desde repos de la misma cuenta y con el acceso activado (paso 4); `doctor` lo comprueba y, si el repo es de otra cuenta, sugiere un fork con `init --workflows`.
+**Workflows de un fork:** los repos usan los workflows reutilizables de `workflows.repo`, por defecto `edcilo/agent-runner`, que es público. Si usas un fork privado (`init --workflows owner/name`), GitHub solo deja llamarlo desde repos de la misma cuenta y con el acceso activado en el fork (*Settings → Actions → General → Access*); `doctor` lo comprueba.
 
 ## Preparar la Mac (una vez)
 
@@ -21,7 +25,7 @@ Este README explica cómo **preparar la Mac** (una vez), **activar un repo** y *
 
 - macOS con la sesión iniciada: el runner corre como servicio de tu usuario.
 - [Node.js](https://nodejs.org) 24 o superior, instalado con [nvm](https://github.com/nvm-sh/nvm).
-- [GitHub CLI](https://cli.github.com) (`gh`) y `git` con acceso por SSH a GitHub: el instalador clona `edcilo/agent-runner` (privado) por SSH. Si no tienes una clave, elige SSH en `gh auth login` y deja que la suba.
+- [GitHub CLI](https://cli.github.com) (`gh`) y `git`.
 - [Docker Desktop](https://www.docker.com/products/docker-desktop/) **abierto**, con [Docker Sandboxes](https://docs.docker.com/ai/sandboxes/) (`sbx` en el `PATH`). `install-runner.sh` exige `docker` y `sbx`.
 - Una suscripción de Claude (Max o Pro): el agente consume sus límites de uso.
 
@@ -58,17 +62,7 @@ agent-runner doctor                    # revisa la Mac: macOS, Node, gh y sus sc
 
 Queda en el bin global de npm de nvm. Detalles en [Instalación](#instalación).
 
-### 4. Acceso a los workflows del paquete (una vez, solo si el repo de los workflows es privado)
-
-Los repos llaman a los workflows reutilizables de `workflows.repo`. Si ese repo es privado, GitHub solo lo permite con el acceso a nivel usuario activado (con un repo público no hace falta):
-
-```bash
-gh api -X PUT repos/edcilo/agent-runner/actions/permissions/access -f access_level=user
-```
-
-Sin esto, GitHub ignora el evento sin crear un run y las tareas "no hacen nada". `doctor` lo comprueba.
-
-### 5. Token de la orquestación (`AGENT_GH_TOKEN`)
+### 4. Token de la orquestación (`AGENT_GH_TOKEN`)
 
 Un PAT **clásico** que comparten todos los repos. Lo usa el orquestador en el runner para leer la tarea, cambiar etiquetas, mover la tarjeta y comentar:
 
@@ -77,7 +71,7 @@ Un PAT **clásico** que comparten todos los repos. Lo usa el orquestador en el r
 3. **Scopes:** `repo` completo y `project` completo. Nada más.
 4. **Generate token** y guarda el valor en tu gestor de contraseñas: lo necesitas al activar cada repo y GitHub no lo vuelve a mostrar.
 
-### 6. (Opcional) Ajustes globales
+### 5. (Opcional) Ajustes globales
 
 Los valores por defecto sirven para empezar, por ejemplo hasta 2 agentes a la vez en la Mac. Para cambiarlos, `~/.agent-runner/config.env` (ver [Configuración de la Mac](#configuración-de-la-mac-variables-de-entorno-y-configenv)):
 
@@ -87,7 +81,7 @@ mkdir -p ~/.agent-runner && echo "AGENT_MAX_CONCURRENT=1" >> ~/.agent-runner/con
 
 ## Activar un repo
 
-Requisitos: el repo es **privado** y es de la cuenta `edcilo`, la misma que `edcilo/agent-runner`. El Project se crea en esa cuenta.
+Requisito: el repo es **privado**. El Project se crea en la cuenta u organización dueña del repo.
 
 ### 1. `init`
 
@@ -130,7 +124,7 @@ Registra el runner `mac-agent` en `~/.agent-runner/<owner>/<repo>/runner` y lo i
 ### 4. Secrets
 
 ```bash
-gh secret set AGENT_GH_TOKEN --repo owner/repo            # el PAT clásico del paso 5 de la Mac
+gh secret set AGENT_GH_TOKEN --repo owner/repo            # el PAT clásico del paso 4 de la Mac
 gh secret set AGENT_SANDBOX_GH_TOKEN --repo owner/repo    # un PAT fine-grained nuevo, solo para este repo
 ```
 
@@ -245,7 +239,7 @@ Qué tener en cuenta:
    Los runners usan el CLI nuevo desde la siguiente tarea, sin reiniciarlos.
 2. Corre `agent-runner doctor owner/repo` en cada repo. Si dice que los archivos del flujo están desactualizados (plantillas nuevas), vuelve a correr `agent-runner init owner/repo`: abre un PR solo con lo que cambió. Tu `.github/agent-runner.yml` no se toca.
 
-Los workflows reutilizables (`@v0`) se actualizan solos al publicarse una versión. Si necesitan un CLI más nuevo que el instalado, el job falla con código 2 y muestra el comando para actualizar (ver [Versiones](#versiones)).
+Los workflows reutilizables (`@v1`) se actualizan solos al publicarse una versión. Si necesitan un CLI más nuevo que el instalado, el job falla con código 2 y muestra el comando para actualizar (ver [Versiones](#versiones)).
 
 **Rotar un token:** crea el nuevo con los mismos permisos y vuelve a ejecutar el `gh secret set` correspondiente en cada repo que lo use. `doctor` y el mantenimiento muestran cuándo vence cada uno.
 
@@ -313,7 +307,7 @@ agent-runner doctor
 
 # Comprueba que un repo esté listo y dice qué falta y cómo arreglarlo (código 1 si algo falla). Mismo token
 # que init (GH_TOKEN o la sesión de `gh`). Revisa: los scopes del token, lo de init (en simulación), el config, la rama destino y
-# que los archivos del flujo estén al día, los secrets, el acceso a los workflows de agent-runner y la versión que piden (@v0), el runner en la
+# que los archivos del flujo estén al día, los secrets, el acceso a los workflows de agent-runner y la versión que piden, el runner en la
 # Mac (instalación, servicio cargado, SessionCreate=false y herramientas en su .path), el runner en GitHub
 # (online, etiqueta agent) y la plantilla propia de sbx si se usa. Al final lanza agent-diagnose.yml con
 # check_token (prueba el token del agente en un sandbox temporal del runner) y espera el resultado; no se
@@ -460,7 +454,7 @@ Cada repo tiene su runner `mac-agent` (etiqueta `agent`) en `~/.agent-runner/<ow
 
 ### Workflows
 
-Los workflows viven en este repo como **reutilizables** (`on: workflow_call`, en [`.github/workflows/`](.github/workflows/)). Cada repo tiene unos `agent-*.yml` cortos que declaran el trigger, el `if`, el `concurrency` y los `permissions`, y llaman al reutilizable del repo de workflows (`workflows.repo`, por defecto este) con el tag mayor de la versión del CLI (`@v0` en las 0.x). El job corre en el runner self-hosted del repo que llama.
+Los workflows viven en este repo como **reutilizables** (`on: workflow_call`, en [`.github/workflows/`](.github/workflows/)). Cada repo tiene unos `agent-*.yml` cortos que declaran el trigger, el `if`, el `concurrency` y los `permissions`, y llaman al reutilizable del repo de workflows (`workflows.repo`, por defecto este) con el tag mayor de la versión del CLI (`@v1`). El job corre en el runner self-hosted del repo que llama.
 
 | Reutilizable | Lo llama | Qué hace |
 |---|---|---|
@@ -484,7 +478,7 @@ jobs:
     concurrency:
       group: agent-issue-${{ github.event.issue.number }}
       cancel-in-progress: false
-    uses: edcilo/agent-runner/.github/workflows/run.yml@v0
+    uses: edcilo/agent-runner/.github/workflows/run.yml@v1
     with:
       issue: ${{ github.event.issue.number }}
       sender: ${{ github.event.sender.login }}
@@ -494,10 +488,7 @@ jobs:
 ```
 
 - **Secrets explícitos**, no `secrets: inherit`: cada reutilizable recibe solo los tokens que usa (`diagnose.yml`, los dos y solo para `check_token`).
-- **Acceso:** mientras este repo sea privado, sus workflows solo se pueden llamar con el acceso a nivel usuario activado (*Settings → Actions → General → Access*, o `gh api -X PUT repos/edcilo/agent-runner/actions/permissions/access -f access_level=user`). Sin él, GitHub rechaza el evento sin crear un run y la tarea "no hace nada".
 - **Versión mínima del CLI:** cada job declara `AGENT_RUNNER_REQUIRES` y llama a `agent-runner --requires "$AGENT_RUNNER_REQUIRES" …`. Si un cambio de los workflows necesita un CLI nuevo, sube ese valor en la misma versión. `tests/workflows.test.ts` comprueba que todas las llamadas lo pasen y que la versión no sea posterior a la de `package.json`.
-
-`agent-sandbox-test.yml` (pruebas manuales del sandbox: `-f mode=github|claude|all|agent`) no es reutilizable y vive solo en `docker-sandbox-test`.
 
 `run.yml` ejecuta el orquestador con `exec` para que la cancelación del job le llegue directamente.
 
@@ -509,16 +500,14 @@ En la Mac, con una versión fija desde npm. El paquete publicado ya viene compil
 npm i -g @edcilo/agent-runner@X.Y.Z
 ```
 
-Las versiones 0.x se instalaban con `scripts/install.sh` desde los tags del repo; ese instalador se retiró en la 1.0.
-
 `agent-runner` queda en el bin global de npm de nvm, que está en el `PATH` del runner (`.path` en el directorio del runner, que `config.sh` copia de la terminal donde se registró).
 
 ## Mantenimiento del paquete
 
 ### Versiones
 
-- cada versión tiene un tag exacto (`v0.1.1`), que es el que se instala;
-- un tag mayor móvil (`v0`) apunta a la última `v0.x.y`. Es el que usan los workflows reutilizables (`@v0`).
+- cada versión tiene un tag exacto (`v1.0.0`) y se publica en npm con esa versión;
+- un tag mayor móvil (`v1`) apunta a la última `v1.x.y`. Es el que usan los workflows reutilizables (`@v1`). `v0` se quedó en la última 0.x.
 
 **Publicar una versión** (workflow `release.yml`, en runners de GitHub):
 1. sube `version` en `package.json` y `package-lock.json` (`npm version X.Y.Z --no-git-tag-version`);
@@ -529,7 +518,7 @@ Las versiones 0.x se instalaban con `scripts/install.sh` desde los tags del repo
 6. con los runners libres (`agent-runner status`), instala en la Mac con `npm i -g @edcilo/agent-runner@X.Y.Z`;
 7. si cambiaron las plantillas (`templates/`), corre `agent-runner init` en cada repo (ver [Actualizar](#actualizar)).
 
-**Workflow y CLI se actualizan por separado:** al mover `v0`, los repos usan el workflow nuevo enseguida, pero la Mac sigue con el CLI instalado. Por eso el workflow pasa la versión mínima que necesita (`agent-runner --requires 0.2.0 run …`). Si el CLI es más viejo, falla con código 2 antes de hacer nada y muestra el comando para actualizarlo.
+**Workflow y CLI se actualizan por separado:** al mover `v1`, los repos usan el workflow nuevo enseguida, pero la Mac sigue con el CLI instalado. Por eso el workflow pasa la versión mínima que necesita (`agent-runner --requires 0.2.0 run …`). Si el CLI es más viejo, falla con código 2 antes de hacer nada y muestra el comando para actualizarlo.
 
 ### Desarrollo
 
@@ -541,72 +530,4 @@ npm run dev -- show --issue 1   # ejecuta src/cli.ts con tsx, sin compilar
 npm run build && npm link   # opcional: usa esta copia como `agent-runner` global (se deshace con npm i -g @edcilo/agent-runner@X.Y.Z)
 ```
 
-Estructura:
-
-```
-src/
-  cli.ts                 # comandos y códigos de salida
-  services.ts            # composición: arma octokit y los módulos desde la configuración
-  version.ts             # versión del paquete y --requires
-  config/config.ts       # variables de entorno, config.env, etiquetas y columnas
-  config/repo-config.ts  # .github/agent-runner.yml
-  config/paths.ts        # rutas por repositorio y nombre del sandbox
-  config/models.ts       # etiquetas model:* → modelo
-  github/
-    task.ts              # parseo de las secciones del Issue Form
-    issues.ts            # lectura del issue y sus comentarios
-    labels.ts            # etiquetas agent:* (estados excluyentes y banderas)
-    board.ts             # columnas del Project (GraphQL)
-    comments.ts          # plantillas de comentarios
-    pulls.ts             # busca el PR abierto de agent/issue-<n> y lee un PR
-    pr-review.ts         # revisión de un PR: hilos, revisiones, conversación y marcas de atendida (GraphQL)
-    branches.ts          # busca y borra la rama del agente
-    main-guard.ts        # capa 3: commits del agente en las ramas protegidas
-    meta.ts              # metadatos invisibles en los comentarios (reintentos, revisión atendida)
-    maintenance-gateway.ts # consultas del mantenimiento (issues por etiqueta, timeline)
-    token-expiry.ts      # vencimiento de los tokens e issue "Rotar tokens"
-    scopes.ts            # scopes del token de gh que piden init y doctor
-    docker-login.ts      # issue "Iniciar sesión en Docker (`sbx login`)"
-    repo-files.ts        # archivos y visibilidad del repo (API)
-  orchestrator/
-    run.ts               # máquina de estados de una ejecución
-    changes.ts           # detecta cambios en la tarea durante la ejecución
-    close.ts             # limpieza al cerrar un issue
-    merged.ts            # cierra el issue de un PR del agente mergeado
-    review.ts            # releva agent:ready de un PR del agente a su issue
-    previous-work.ts     # rama, PR y revisión de una ejecución anterior
-    recover.ts           # recuperación de una ejecución interrumpida
-    maintain.ts          # mantenimiento periódico
-    maintenance-actions.ts # reintentos del mantenimiento (comentario, tablero, etiqueta)
-    usage-limit.ts       # cuándo reintentar tras usage_limit, busy o docker_login
-    status.ts            # salida de `status`
-    task-file.ts         # genera TASK.md
-    show.ts              # salida de `show`
-    agent.ts             # interfaz del agente (+ agente simulado)
-    workspace.ts         # escritura de TASK.md en disco
-    sandbox-admin.ts     # sandbox reset y sandbox ls
-  sandbox/
-    agent-runner.ts      # agente real: copia espejo → sandbox → Claude → PR → limpieza
-    sbx.ts               # adaptador del CLI sbx
-    mirror.ts            # copia espejo HTTPS del repositorio
-    prompts.ts           # reglas del agente y comando de Claude Code
-    claude-output.ts     # interpreta stream-json: resultado, consumo, uso de Max y progreso
-    failures.ts          # clasificación de fallos y sugerencias
-    run-log.ts           # log completo y log de eventos de cada ejecución
-    progress.ts          # lee el log de eventos: turnos, tokens y una línea por mensaje o acción
-    run-progress.ts      # ejecución más reciente de un issue, su estado y la salida de `progress`
-    follow-progress.ts   # `progress --follow`
-    lifecycle.ts         # reutilizar, reiniciar o recrear el sandbox del repo
-    slots.ts             # límite global de agentes (locks lockf)
-  init/
-    github.ts            # etiquetas, Project, columnas y ajustes
-    files.ts             # detección del stack, config, workflows, Issue Form, MANUAL y CLAUDE.md
-    runner.ts            # script install-runner.sh
-  doctor/
-    doctor.ts            # orden de las comprobaciones y prueba del token
-    mac.ts               # doctor sin repo: la Mac
-    checks.ts            # cada comprobación y cómo arreglarla
-    token-check.ts       # prueba del token del agente en un sandbox temporal
-  system/command.ts      # ejecución de procesos (sin shell, timeout, stdin, salida incremental)
-tests/                   # mismos nombres que src/, con dobles en memoria (sin red)
-```
+La estructura del código, cómo trabajar (TDD, los dos idiomas) y cómo proponer cambios están en [CONTRIBUTING.md](CONTRIBUTING.md).

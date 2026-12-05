@@ -76,3 +76,11 @@ describe("README.md en inglés para terceros", () => {
     expect(text).not.toMatch(/install\.sh|access_level=user|docs\/agent-workflow/);
   });
 });
+
+describe("README.es.md para terceros", () => {
+  it("sin pasos de la cuenta del autor ni enlaces a la documentación interna", () => {
+    const text = read("README.es.md");
+    expect(text).toContain("run.yml@v1");
+    expect(text).not.toMatch(/@v0\b|install\.sh|access_level=user|docs\/agent-workflow|cuenta `edcilo`|docker-sandbox-test/);
+  });
+});

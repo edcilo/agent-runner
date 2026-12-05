@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { setLang } from "../../src/i18n/index.js";
 import { createSbxClient, isValidSandboxName } from "../../src/sandbox/sbx.js";
 import { commandLine, fakeRunner, when } from "../helpers/fake-runner.js";
 
@@ -26,7 +27,27 @@ describe("createSbxClient", () => {
     it("falla apuntando a SessionCreate si no hay credencial", async () => {
       const runner = fakeRunner(when(["secret", "ls"], { stdout: "No secrets found." }));
 
-      await expect(createSbxClient(runner).checkReady()).rejects.toThrow(/anthropic.*SessionCreate/s);
+      await expect(createSbxClient(runner).checkReady()).rejects.toThrow(/anthropic.*SessionCreate.*agent-runner doctor/s);
+    });
+
+    it("explica la falta de credencial en inglés y sin remitir a documentación interna", async () => {
+      const runner = fakeRunner(when(["secret", "ls"], { stdout: "No secrets found." }));
+      setLang("en");
+      try {
+        const error = await createSbxClient(runner)
+          .checkReady()
+          .then(
+            () => new Error("checkReady no falló"),
+            (e: unknown) => e as Error,
+          );
+        expect(error.message).toBe(
+          "sbx can't find the Claude credential (secret 'anthropic'). If the runner runs as a service, check " +
+            "SessionCreate=false in its LaunchAgent plist: agent-runner doctor <owner/repo> checks it.",
+        );
+        expect(error.message).not.toContain("docs/agent-workflow");
+      } finally {
+        setLang(undefined);
+      }
     });
   });
 

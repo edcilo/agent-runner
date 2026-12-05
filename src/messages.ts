@@ -114,6 +114,9 @@ const es = {
     none: "No hay sandboxes del agente.",
     columns: ["SANDBOX", "ESTADO", "REPOSITORIO", "CREADO", "ANTIGÜEDAD"],
     invalidName: (name: string) => `El nombre de sandbox "${name}" no es válido`,
+    noClaudeCredential:
+      "sbx no encuentra la credencial de Claude (secret 'anthropic'). Si el runner corre como servicio, " +
+      "verifica SessionCreate=false en su plist de LaunchAgent: agent-runner doctor <owner/repo> lo comprueba.",
     lockTake: (code: number | null, file: string) => `lockf terminó con código ${code} al tomar ${file}`,
     lockCheck: (code: number | null, file: string) => `lockf terminó con código ${code} al revisar ${file}`,
   },
@@ -262,6 +265,9 @@ const en: typeof es = {
     none: "The agent has no sandboxes.",
     columns: ["SANDBOX", "STATUS", "REPOSITORY", "CREATED", "AGE"],
     invalidName: (name) => `Invalid sandbox name "${name}"`,
+    noClaudeCredential:
+      "sbx can't find the Claude credential (secret 'anthropic'). If the runner runs as a service, check " +
+      "SessionCreate=false in its LaunchAgent plist: agent-runner doctor <owner/repo> checks it.",
     lockTake: (code, file) => `lockf exited with code ${code} while taking ${file}`,
     lockCheck: (code, file) => `lockf exited with code ${code} while checking ${file}`,
   },
