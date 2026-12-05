@@ -71,6 +71,8 @@ Un PAT **clásico** que comparten todos los repos. Lo usa el orquestador en el r
 3. **Scopes:** `repo` completo y `project` completo. Nada más.
 4. **Generate token** y guarda el valor en tu gestor de contraseñas: lo necesitas al activar cada repo y GitHub no lo vuelve a mostrar.
 
+El agente usa un segundo token, uno **fine-grained** por repo (`AGENT_SANDBOX_GH_TOKEN`). Lo creas al activar cada repo: ver [Secrets](#4-secrets).
+
 ### 5. (Opcional) Ajustes globales
 
 Los valores por defecto sirven para empezar, por ejemplo hasta 2 agentes a la vez en la Mac. Para cambiarlos, `~/.agent-runner/config.env` (ver [Configuración de la Mac](#configuración-de-la-mac-variables-de-entorno-y-configenv)):
@@ -85,6 +87,16 @@ Requisito: el repo es **privado**. El Project se crea en la cuenta u organizaci�
 
 ### 1. `init`
 
+Además de los usuarios permitidos y las ramas, `init` pregunta cómo ejecuta el agente tu código. El sandbox tiene Docker, pero **no trae Node, Python ni otros lenguajes**:
+
+| Pregunta | Qué es | Ejemplo | Si queda vacía |
+|---|---|---|---|
+| `sandbox.setup` | Instala las dependencias antes de que empiece el agente | `docker run --rm -v "$PWD":/work -w /work node:24-alpine npm install` | No se instala nada |
+| `sandbox.verify` | Cómo comprueba el agente su trabajo, como tu CI | `docker compose run --rm test` | El agente usa `sandbox.image` |
+| `sandbox.image` | Imagen de Docker con el lenguaje de tu proyecto | `node:24-alpine`, `python:3.13` | El agente no tiene lenguaje y abre sus PR como borrador |
+
+`init` las sugiere a partir de tus archivos (`package.json`, `go.mod`…). **En un repo vacío o un proyecto nuevo no hay nada que detectar: define al menos `sandbox.image`.** Puedes cambiarlas después en `.github/agent-runner.yml`. Cómo elegirlas: [el entorno del sandbox](docs/configuration.md#the-sandbox-environment-setup-verify-and-image) (en inglés).
+
 ```bash
 agent-runner init owner/repo --dry-run     # primero, para ver qué haría
 agent-runner init owner/repo               # pregunta los valores; con --yes usa los sugeridos
@@ -92,7 +104,7 @@ agent-runner init owner/repo               # pregunta los valores; con --yes usa
 
 `init` pregunta los usuarios permitidos (`allowlist`: solo ellos pueden crear tareas y poner `agent:ready`), la rama destino de los PR, las ramas protegidas, el modelo y el entorno del sandbox, con valores sugeridos. Es idempotente y hace todo lo que se puede automatizar:
 - **GitHub:** etiquetas `agent:*` y `model:*`, el Project "Agent – <repo>" con sus columnas, borrar la rama al mergear y Squash merge.
-- **Archivos**, en un PR desde `agent-runner/init` (o en un commit directo si el repo está vacío):
+- **Archivos**, en un PR desde `agent-runner/init` (o en un commit directo si el repo está vacío). Los dos quedan en GitHub: haz `git pull` después de mergear para tenerlos en tu copia local:
   - `.github/agent-runner.yml`: la configuración del repo (ver [Configuración del repositorio](#configuración-del-repositorio-githubagent-runneryml));
   - los workflows `agent-*.yml`, el Issue Form "Tarea para agente" y `MANUAL.md`;
   - un `CLAUDE.md` que importa `@AGENTS.md`, si el repo tiene `AGENTS.md` y no `CLAUDE.md`.
@@ -162,6 +174,8 @@ Revisa todo lo anterior salvo los workflows del Project (paso 5), que la API no 
 ### 7. Primera tarea
 
 Crea un issue con la plantilla **"Tarea para agente"** (con un usuario de la `allowlist`) y ponle `agent:ready`. En segundos la tarjeta pasa a *In progress* y el issue recibe el comentario "🤖 Tarea tomada por el agente" con el enlace al run; al terminar, otro comentario trae el PR (*In review*) o el motivo del fallo (*Blocked*). Empieza con una tarea pequeña para comprobar el `setup` y el `verify` de punta a punta.
+
+Si el repo está vacío o la tarea crea el proyecto (por ejemplo, "crea un sitio con Astro"), define antes `sandbox.image` (por ejemplo `node:24-alpine`): sin ella el agente no puede correr `npm` y abre el PR como borrador. Cuando el proyecto ya tenga su `package.json`, agrega `sandbox.setup` y `sandbox.verify`.
 
 ### Repos de una organización
 

@@ -96,7 +96,10 @@ const es = {
     invalid_output: "Revisa el log de la ejecución y el estado de `sbx` (`gh workflow run agent-diagnose.yml`).",
     no_pr:
       "Lee el resumen del agente: puede que no haya podido completar la tarea. Ajusta la descripción y vuelve a poner `agent:ready`.",
-    draft_pr: "Revisa el PR: corrige la tarea o el código y vuelve a poner `agent:ready`, o termina el PR a mano.",
+    draft_pr:
+      "Revisa el PR: corrige la tarea o el código y vuelve a poner `agent:ready`, o termina el PR a mano. " +
+      "Si el agente no tenía el lenguaje del proyecto (p. ej. `node: command not found`), define `sandbox.image` " +
+      "o `sandbox.verify` en `.github/agent-runner.yml`.",
     wrong_base:
       "El PR apunta a otra rama que la **Rama destino** de la tarea. Cambia su base (`gh pr edit --base`) o vuelve a poner `agent:ready` para que el agente lo corrija.",
     setup_failed:
@@ -388,7 +391,10 @@ const en: typeof es = {
     invalid_output: "Check the run log and the state of `sbx` (`gh workflow run agent-diagnose.yml`).",
     no_pr:
       "Read the agent summary: it may not have been able to complete the task. Adjust the description and add `agent:ready` again.",
-    draft_pr: "Check the PR: fix the task or the code and add `agent:ready` again, or finish the PR by hand.",
+    draft_pr:
+      "Check the PR: fix the task or the code and add `agent:ready` again, or finish the PR by hand. " +
+      "If the agent didn't have the project's language (e.g. `node: command not found`), set `sandbox.image` " +
+      "or `sandbox.verify` in `.github/agent-runner.yml`.",
     wrong_base:
       "The PR targets a branch other than the task's **Target branch**. Change its base (`gh pr edit --base`) or add `agent:ready` again so the agent fixes it.",
     setup_failed:

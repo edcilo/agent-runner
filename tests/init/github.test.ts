@@ -241,6 +241,7 @@ describe("formatInitGithub", () => {
 
     expect(text).toContain("edcilo/web");
     expect(text).toContain("vacío");
+    expect(text).toMatch(/GitHub.*git pull/); // F3: el commit no está en la copia local
     expect(text).toContain("https://github.com/users/edcilo/projects/7");
     expect(text).toContain("project: 7");
   });

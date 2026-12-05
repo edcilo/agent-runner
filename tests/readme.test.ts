@@ -84,3 +84,56 @@ describe("README.es.md para terceros", () => {
     expect(text).not.toMatch(/@v0\b|install\.sh|access_level=user|docs\/agent-workflow|cuenta `edcilo`|docker-sandbox-test/);
   });
 });
+
+/** Texto de una sección: desde su título hasta el siguiente título del mismo nivel o superior. */
+const section = (text: string, heading: string) => {
+  const start = text.indexOf(heading);
+  expect(start, heading).toBeGreaterThanOrEqual(0);
+  const level = /^#+/.exec(heading)![0].length;
+  const rest = text.slice(start + heading.length);
+  const end = rest.search(new RegExp(`\\n#{1,${level}} `));
+  return end < 0 ? rest : rest.slice(0, end);
+};
+
+describe.each([
+  {
+    name: "README.md",
+    token: "### 4. Orchestration token",
+    init: "### 1. `init`",
+    first: "### 7. First task",
+  },
+  {
+    name: "README.es.md",
+    token: "### 4. Token de la orquestación",
+    init: "### 1. `init`",
+    first: "### 7. Primera tarea",
+  },
+])("$name: fricciones de la prueba desde cero (tarea 20)", ({ name, token, init, first }) => {
+  const text = read(name);
+
+  it("F2: el paso del token clásico avisa del fine-grained por repo y enlaza a Secrets", () => {
+    const body = section(text, token);
+    expect(body).toMatch(/fine-grained/);
+    expect(body).toContain("(#4-secrets)");
+  });
+
+  it("F1: init explica setup, verify e image antes del comando, qué pasa si quedan vacíos, y enlaza a la guía", () => {
+    const body = section(text, init);
+    const command = body.indexOf("agent-runner init owner/repo");
+    for (const key of ["sandbox.setup", "sandbox.verify", "sandbox.image"]) {
+      expect(body.indexOf(key), key).toBeGreaterThanOrEqual(0);
+      expect(body.indexOf(key), key).toBeLessThan(command);
+    }
+    expect(body).toContain("docs/configuration.md#the-sandbox-environment-setup-verify-and-image");
+  });
+
+  it("F3: dice que el commit directo o el PR de init quedan en GitHub (git pull)", () => {
+    expect(section(text, init)).toContain("git pull");
+  });
+
+  it("F4: la primera tarea en un repo vacío necesita sandbox.image", () => {
+    const body = section(text, first);
+    expect(body).toContain("sandbox.image");
+    expect(body).toContain("node:24-alpine");
+  });
+});

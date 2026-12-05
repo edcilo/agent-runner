@@ -198,6 +198,11 @@ export async function resolveAnswers(defaults: InitAnswers, flags: Partial<InitA
   return answers;
 }
 
+/** Aviso si el agente se queda sin lenguaje: sin `image` ni `verify` (p. ej. repo vacío o sin stack detectado). */
+export function sandboxNote(answers: InitAnswers): string | undefined {
+  return answers.image || answers.verify ? undefined : msg().files.noLanguage;
+}
+
 // --- Archivos ---
 
 const TIMEOUT_MINUTES = 45;

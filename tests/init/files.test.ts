@@ -10,6 +10,7 @@ import {
   planFiles,
   renderRepoConfig,
   resolveAnswers,
+  sandboxNote,
   languageConflict,
   workflowsRepoConflict,
   type InitAnswers,
@@ -169,10 +170,10 @@ describe("resolveAnswers", () => {
 
   it("pregunta lo que no vino en las opciones; vacío acepta el valor sugerido y '-' lo quita", async () => {
     const asked: string[] = [];
-    const replies: Record<string, string> = { "Rama destino de los PR": "develop", "Ramas protegidas": "main, develop", Imagen: "-" };
+    const replies: Record<string, string> = { "Rama destino de los PR": "develop", "Ramas protegidas": "main, develop" };
     const ask = async (question: string) => {
       asked.push(question);
-      return replies[question] ?? "";
+      return question.startsWith("sandbox.image") ? "-" : (replies[question] ?? "");
     };
 
     const result = await resolveAnswers(defaults, { model: "claude-sonnet-5-5" }, ask);
@@ -184,6 +185,21 @@ describe("resolveAnswers", () => {
       protectedBranches: ["main", "develop"],
       model: "claude-sonnet-5-5",
     });
+  });
+
+  it("las preguntas del sandbox explican qué es cada valor, con un ejemplo y qué pasa si queda vacío (F1)", async () => {
+    const asked: string[] = [];
+    await resolveAnswers(defaults, {}, async (question) => {
+      asked.push(question);
+      return "";
+    });
+    const setup = asked.find((q) => q.startsWith("sandbox.setup"));
+    const verify = asked.find((q) => q.startsWith("sandbox.verify"));
+    const image = asked.find((q) => q.startsWith("sandbox.image"));
+    expect(setup).toMatch(/dependencias/);
+    expect(verify).toMatch(/comprueba/);
+    expect(image).toContain("node:24-alpine");
+    for (const question of [setup, verify, image]) expect(question).toMatch(/vacío/);
   });
 
   it("rechaza un modelo desconocido", async () => {
@@ -213,6 +229,19 @@ const baseInput: PlanInput = {
   existing: {},
   hasAgentsMd: false,
 };
+
+describe("sandboxNote (F4)", () => {
+  const base: InitAnswers = { allowlist: ["edcilo"], base: "main", protectedBranches: ["main"], model: "claude-opus-5-5" };
+
+  it("sin image ni verify avisa que el agente no tendrá ningún lenguaje", () => {
+    expect(sandboxNote(base)).toMatch(/sandbox\.image.*node:24-alpine/s);
+  });
+
+  it("con image o con verify no avisa", () => {
+    expect(sandboxNote({ ...base, image: "node:24-alpine" })).toBeUndefined();
+    expect(sandboxNote({ ...base, verify: "docker compose run --rm test" })).toBeUndefined();
+  });
+});
 
 describe("planFiles", () => {
   it("en un repo sin el flujo crea config, workflows, Issue Form y MANUAL", () => {
@@ -324,6 +353,12 @@ describe("initFiles", () => {
     expect(result).toMatchObject({ mode: "direct", url: "https://github.com/edcilo/web/commit/abc" });
     expect(calls).toHaveLength(1);
     expect(calls[0]).toContain(".github/agent-runner.yml,.github/workflows/agent-run.yml");
+  });
+
+  it("el commit directo dice que está en GitHub y que hay que traerlo con git pull (F3)", async () => {
+    const { gateway } = fakeFilesGateway();
+    const result = await initFiles(gateway, baseInput, { empty: true, defaultBranch: undefined, dryRun: false });
+    expect(formatInitFiles(result)).toMatch(/GitHub.*git pull/);
   });
 
   it("repo con rama por defecto: PR solo con lo que cambia", async () => {
