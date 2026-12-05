@@ -4,7 +4,9 @@ All notable changes to this project are documented here. The format is based on 
 
 Versions before 1.0.0 were installed from the repository's tags and were never published to npm.
 
-## [Unreleased] - 1.0.0
+## [Unreleased]
+
+## [1.0.0] - 2026-12-04
 
 The first public release, published to npm as `@edcilo/agent-runner`.
 
@@ -16,6 +18,7 @@ The first public release, published to npm as `@edcilo/agent-runner`.
 - Repos owned by organizations: `init` creates the Project in the organization and lists what it may require (SSO, token approval, Actions policies).
 - A configurable workflows repo (`workflows.repo`, `init --workflows owner/name`) for forks.
 - The token rotation issue also opens when a token stops working, and closes once the tokens work again.
+- Dependabot version updates for the package's dependencies and actions.
 - CI on every pull request, and releases to npm with trusted publishing and provenance.
 - Documentation for third parties: README in English (Spanish in `README.es.md`), `docs/` (configuration, security, troubleshooting), `CONTRIBUTING.md` and `SECURITY.md`.
 
@@ -33,6 +36,10 @@ The first public release, published to npm as `@edcilo/agent-runner`.
 ### Fixed
 
 - `doctor` dispatches the diagnose workflow with the current GitHub API version.
+
+### Security
+
+- `zod` 4.6.6, which fixes memory exhaustion when validating oversized constrained collections.
 
 ## [0.4.1] - 2026-11-13
 
@@ -156,7 +163,8 @@ The first public release, published to npm as `@edcilo/agent-runner`.
 - One reusable sandbox per repo, a global limit of agents on the Mac, protected paths and the sandbox environment from `.github/agent-runner.yml`, a target branch per task, and closing issues when their PR merges into any branch.
 - The version check (`--requires`) between the workflows and the CLI.
 
-[Unreleased]: https://github.com/edcilo/agent-runner/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/edcilo/agent-runner/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/edcilo/agent-runner/compare/v0.4.1...v1.0.0
 [0.4.1]: https://github.com/edcilo/agent-runner/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/edcilo/agent-runner/compare/v0.3.5...v0.4.0
 [0.3.5]: https://github.com/edcilo/agent-runner/compare/v0.3.4...v0.3.5
