@@ -1,6 +1,6 @@
 {
   "name": "@edcilo/agent-runner",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Runs GitHub issues as tasks for a Claude Code agent in a Docker Sandbox on your own Mac, and delivers them as pull requests",
   "keywords": [
     "claude-code",
