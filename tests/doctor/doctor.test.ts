@@ -232,6 +232,41 @@ describe("runDoctor", () => {
     expect(checks.at(-1)).toMatchObject({ status: "warn", fix: expect.stringContaining("/runs/7") });
   });
 
+  it("espera si GitHub todavía no encuentra el run recién lanzado (404)", async () => {
+    let polls = 0;
+    const { deps } = fakeDeps({
+      runStatus: async () => {
+        polls++;
+        if (polls < 3) throw Object.assign(new Error("Not Found"), { status: 404 });
+        return { status: "completed", conclusion: "success", failedSteps: [] };
+      },
+    });
+    const checks = await runDoctor(deps, options);
+    expect(polls).toBe(3);
+    expect(checks.at(-1)).toMatchObject({ status: "ok" });
+  });
+
+  it("si el run sigue sin aparecer al vencer el tiempo, avisa con su URL", async () => {
+    const { deps } = fakeDeps({
+      runStatus: async () => {
+        throw Object.assign(new Error("Not Found"), { status: 404 });
+      },
+    });
+    let time = 0;
+    deps.now = () => (time += 10_000);
+    const checks = await runDoctor(deps, options);
+    expect(checks.at(-1)).toMatchObject({ status: "warn", fix: expect.stringContaining("/runs/7") });
+  });
+
+  it("otros errores al leer el run se siguen propagando", async () => {
+    const { deps } = fakeDeps({
+      runStatus: async () => {
+        throw Object.assign(new Error("Server Error"), { status: 500 });
+      },
+    });
+    await expect(runDoctor(deps, options)).rejects.toThrow("Server Error");
+  });
+
   it("un run fallido lista los pasos que fallaron", async () => {
     const { deps } = fakeDeps({
       runStatus: async () => ({ status: "completed", conclusion: "failure", failedSteps: ["Token del agente en un sandbox"] }),

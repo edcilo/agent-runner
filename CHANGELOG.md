@@ -6,6 +6,10 @@ Versions before 1.0.0 were installed from the repository's tags and were never p
 
 ## [Unreleased]
 
+### Fixed
+
+- `doctor` waits when GitHub doesn't find the diagnose run it just dispatched yet, instead of failing with `Not Found`.
+
 ## [1.0.0] - 2026-12-04
 
 The first public release, published to npm as `@edcilo/agent-runner`.

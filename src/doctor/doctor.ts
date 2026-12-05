@@ -137,11 +137,24 @@ async function tokenTest(
   const run = await deps.dispatchDiagnose();
   const deadline = deps.now() + timeoutMs;
   for (;;) {
-    const state = await deps.runStatus(run.id);
-    if (state.status === "completed") {
+    const state = await runStatusOrPending(deps, run.id);
+    if (state?.status === "completed") {
       return { kind: "run", conclusion: state.conclusion ?? msg().tokenTest.unknown, url: run.url, failedSteps: state.failedSteps };
     }
     if (deps.now() >= deadline) return { kind: "timeout", url: run.url };
     await deps.sleep(pollMs);
+  }
+}
+
+/**
+ * El estado del run, o undefined si GitHub todavía no lo encuentra: justo después del dispatch,
+ * la API puede responder 404 unos segundos aunque el run ya exista.
+ */
+async function runStatusOrPending(deps: DoctorDeps, id: number): Promise<RunState | undefined> {
+  try {
+    return await deps.runStatus(id);
+  } catch (error) {
+    if ((error as { status?: number }).status === 404) return undefined;
+    throw error;
   }
 }
