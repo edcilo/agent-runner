@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { parse } from "yaml";
 
 const root = new URL("../", import.meta.url);
 const read = (name: string) => readFileSync(new URL(name, root), "utf8");
@@ -125,6 +126,16 @@ describe.each([
       expect(body.indexOf(key), key).toBeLessThan(command);
     }
     expect(body).toContain("docs/configuration.md#the-sandbox-environment-setup-verify-and-image");
+  });
+
+  it("F1: trae un ejemplo completo de sandbox para un proyecto Node, válido para agent-runner.yml", () => {
+    const body = section(text, init);
+    const example = /```yaml\n([\s\S]*?)```/.exec(body)?.[1];
+    expect(example).toBeDefined();
+    const config = parse(example!) as { sandbox: Record<string, string> };
+    expect(config.sandbox.image).toBe("node:24-alpine");
+    expect(config.sandbox.setup).toContain("node:24-alpine npm install");
+    expect(config.sandbox.verify).toContain("node:24-alpine");
   });
 
   it("F3: dice que el commit directo o el PR de init quedan en GitHub (git pull)", () => {

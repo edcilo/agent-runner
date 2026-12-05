@@ -97,6 +97,15 @@ Además de los usuarios permitidos y las ramas, `init` pregunta cómo ejecuta el
 
 `init` las sugiere a partir de tus archivos (`package.json`, `go.mod`…). **En un repo vacío o un proyecto nuevo no hay nada que detectar: define al menos `sandbox.image`.** Puedes cambiarlas después en `.github/agent-runner.yml`. Cómo elegirlas: [el entorno del sandbox](docs/configuration.md#the-sandbox-environment-setup-verify-and-image) (en inglés).
 
+Un ejemplo completo para un proyecto Node, tal como queda en `.github/agent-runner.yml` (dale los mismos valores a `init`, o edítalos en su PR):
+
+```yaml
+sandbox:
+  image: "node:24-alpine"
+  setup: 'docker run --rm -v "$PWD":/work -w /work node:24-alpine npm install --no-audit --no-fund --no-save'
+  verify: 'docker run --rm -v "$PWD":/work -w /work node:24-alpine sh -c "npm run lint && npm test"'
+```
+
 ```bash
 agent-runner init owner/repo --dry-run     # primero, para ver qué haría
 agent-runner init owner/repo               # pregunta los valores; con --yes usa los sugeridos
