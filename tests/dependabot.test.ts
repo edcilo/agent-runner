@@ -11,6 +11,7 @@ interface Update {
   schedule: { interval: string };
   "open-pull-requests-limit"?: number;
   groups?: Record<string, unknown>;
+  ignore?: { "dependency-name": string; "update-types"?: string[] }[];
 }
 
 describe("Dependabot (.github/dependabot.yml)", () => {
@@ -28,5 +29,18 @@ describe("Dependabot (.github/dependabot.yml)", () => {
       expect(update!.schedule.interval).toBe("weekly");
       expect(Object.keys(update!.groups ?? {})).not.toHaveLength(0);
     }
+  });
+
+  it("no propone versiones mayores de @types/node, que siguen a la versión mínima de Node", () => {
+    const updates = (parse(readFileSync(file, "utf8")) as { updates: Update[] }).updates;
+    const npm = updates.find((u) => u["package-ecosystem"] === "npm")!;
+    const rule = npm.ignore?.find((i) => i["dependency-name"] === "@types/node");
+    expect(rule?.["update-types"]).toEqual(["version-update:semver-major"]);
+  });
+
+  it("@types/node tiene la misma versión mayor que engines.node", () => {
+    const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+    const engine = /(\d+)/.exec(pkg.engines.node)![1];
+    expect(pkg.devDependencies["@types/node"].split(".")[0].replace(/\D/g, "")).toBe(engine);
   });
 });
