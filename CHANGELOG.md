@@ -6,6 +6,14 @@ Versions before 1.0.0 were installed from the repository's tags and were never p
 
 ## [Unreleased]
 
+### Changed
+
+- Without `sandbox.image` or `sandbox.verify`, the agent runs the code with the official Docker Hub image for the project's language instead of giving up, and says in the PR which image it used so it can be set in `sandbox.image`. It still never installs languages inside the sandbox.
+- `init` explains its `sandbox.setup`, `sandbox.verify` and `sandbox.image` questions, with an example and what happens if they're left empty, and when there's no `image` or `verify` (as in an empty repo), says the agent will pick an image and that `sandbox.setup` runs on the base branch, so an empty repo needs only `image`.
+- `init` says its direct commit is on GitHub (`git pull` to get it), and links to the README section on creating the tokens when secrets are missing.
+- The `draft_pr` hint suggests `sandbox.image` or `sandbox.verify` when the agent lacked the project's language.
+- README: what `init` asks about the sandbox and how to choose it, the per-repo fine-grained token from the Mac setup, the first task in an empty repo, and the organization as *Resource owner* and SSO in the token steps.
+
 ## [1.0.1] - 2026-12-05
 
 ### Fixed

@@ -145,11 +145,27 @@ describe("buildSystemPrompt: entorno y verificación", () => {
     expect(buildSystemPrompt({ ...ctx, sandbox: { setup: "npm install" } })).toContain("`npm install`");
   });
 
-  it("sin configuración de entorno, no instala lenguajes por su cuenta", () => {
+  it("sin verify ni image, elige una imagen oficial del lenguaje y dice cuál usó en el PR", () => {
     const rules = buildSystemPrompt(ctx);
 
-    expect(rules).toMatch(/no instales lenguajes/i);
-    expect(rules).not.toContain("docker run");
+    expect(rules).toMatch(/imagen oficial/i);
+    expect(rules).toContain('docker run --rm -v "$PWD":/work -w /work <imagen> <comando>');
+    expect(rules).toMatch(/qué imagen usaste/i);
+    expect(rules).toContain("sandbox.image");
+    expect(rules).toMatch(/no instales lenguajes[^.]*dentro del sandbox/i);
+    expect(rules).not.toMatch(/no adivines el stack/i);
+  });
+
+  it("sin verify ni image, también en inglés", () => {
+    process.env.AGENT_LANG = "en";
+    try {
+      const rules = buildSystemPrompt(ctx);
+      expect(rules).toMatch(/official Docker Hub image/i);
+      expect(rules).toMatch(/which image you used/i);
+      expect(rules).toContain("sandbox.image");
+    } finally {
+      process.env.AGENT_LANG = "es";
+    }
   });
 });
 
