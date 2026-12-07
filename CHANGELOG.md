@@ -6,6 +6,8 @@ Versions before 1.0.0 were installed from the repository's tags and were never p
 
 ## [Unreleased]
 
+## [1.0.2] - 2026-12-07
+
 ### Changed
 
 - Without `sandbox.image` or `sandbox.verify`, the agent runs the code with the official Docker Hub image for the project's language instead of giving up, and says in the PR which image it used so it can be set in `sandbox.image`. It still never installs languages inside the sandbox.
@@ -177,7 +179,8 @@ The first public release, published to npm as `@edcilo/agent-runner`.
 - One reusable sandbox per repo, a global limit of agents on the Mac, protected paths and the sandbox environment from `.github/agent-runner.yml`, a target branch per task, and closing issues when their PR merges into any branch.
 - The version check (`--requires`) between the workflows and the CLI.
 
-[Unreleased]: https://github.com/edcilo/agent-runner/compare/v1.0.1...HEAD
+[Unreleased]: https://github.com/edcilo/agent-runner/compare/v1.0.2...HEAD
+[1.0.2]: https://github.com/edcilo/agent-runner/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/edcilo/agent-runner/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/edcilo/agent-runner/compare/v0.4.1...v1.0.0
 [0.4.1]: https://github.com/edcilo/agent-runner/compare/v0.4.0...v0.4.1
