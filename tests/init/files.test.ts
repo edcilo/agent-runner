@@ -202,6 +202,16 @@ describe("resolveAnswers", () => {
     for (const question of [setup, verify, image]) expect(question).toMatch(/vacío/);
   });
 
+  it("vacío en image = el agente elige una imagen oficial (F5); setup se deja vacío en un repo vacío (F6)", async () => {
+    const asked: string[] = [];
+    await resolveAnswers(defaults, {}, async (question) => {
+      asked.push(question);
+      return "";
+    });
+    expect(asked.find((q) => q.startsWith("sandbox.image"))).toMatch(/vacío = el agente elige una imagen oficial/);
+    expect(asked.find((q) => q.startsWith("sandbox.setup"))).toMatch(/repo vacío/);
+  });
+
   it("rechaza un modelo desconocido", async () => {
     await expect(resolveAnswers(defaults, { model: "gpt" })).rejects.toThrow(/modelo/i);
   });
@@ -233,8 +243,15 @@ const baseInput: PlanInput = {
 describe("sandboxNote (F4)", () => {
   const base: InitAnswers = { allowlist: ["edcilo"], base: "main", protectedBranches: ["main"], model: "claude-opus-5-5" };
 
-  it("sin image ni verify avisa que el agente no tendrá ningún lenguaje", () => {
-    expect(sandboxNote(base)).toMatch(/sandbox\.image.*node:24-alpine/s);
+  it("sin image ni verify avisa que el agente elegirá una imagen oficial y que conviene fijarla (F5)", () => {
+    const note = sandboxNote(base)!;
+    expect(note).toMatch(/imagen oficial/);
+    expect(note).toMatch(/sandbox\.image.*node:24-alpine/s);
+    expect(note).not.toMatch(/borrador/);
+  });
+
+  it("dice que en un repo vacío va solo image, y setup cuando exista el archivo de dependencias (F6)", () => {
+    expect(sandboxNote(base)).toMatch(/repo vacío.*solo sandbox\.image.*sandbox\.setup/s);
   });
 
   it("con image o con verify no avisa", () => {

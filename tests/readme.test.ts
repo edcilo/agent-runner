@@ -102,14 +102,20 @@ describe.each([
     token: "### 4. Orchestration token",
     init: "### 1. `init`",
     first: "### 7. First task",
+    secrets: "### 4. Secrets",
+    org: "(#organization-repos)",
+    words: { official: "official image", base: "base branch", empty: "empty repo", owner: /Resource owner:\*\* your account, or the organization/ },
   },
   {
     name: "README.es.md",
     token: "### 4. Token de la orquestación",
     init: "### 1. `init`",
     first: "### 7. Primera tarea",
+    secrets: "### 4. Secrets",
+    org: "(#repos-de-una-organización)",
+    words: { official: "imagen oficial", base: "rama base", empty: "repo vacío", owner: /Resource owner:\*\* tu cuenta, o la organización/ },
   },
-])("$name: fricciones de la prueba desde cero (tarea 20)", ({ name, token, init, first }) => {
+])("$name: fricciones de la prueba desde cero (tarea 20)", ({ name, token, init, first, secrets, org, words }) => {
   const text = read(name);
 
   it("F2: el paso del token clásico avisa del fine-grained por repo y enlaza a Secrets", () => {
@@ -140,6 +146,28 @@ describe.each([
 
   it("F3: dice que el commit directo o el PR de init quedan en GitHub (git pull)", () => {
     expect(section(text, init)).toContain("git pull");
+  });
+
+  it("F5: sin sandbox.image el agente elige una imagen oficial (init y primera tarea)", () => {
+    expect(section(text, init)).toContain(words.official);
+    expect(section(text, first)).toContain(words.official);
+  });
+
+  it("F6: setup corre sobre la rama base antes del agente; en un repo vacío va solo image (también en el ejemplo)", () => {
+    const body = section(text, init);
+    expect(body).toContain(words.base);
+    expect(body).toContain(words.empty);
+    const example = /```yaml\n([\s\S]*?)```/.exec(body)![1]!;
+    expect(example).toContain(words.empty);
+    expect(section(text, first)).toContain(words.base);
+  });
+
+  it("F7: el token fine-grained menciona la organización en el mismo paso, y el clásico el SSO", () => {
+    const body = section(text, secrets);
+    expect(body).toMatch(words.owner);
+    expect(body).toContain(org);
+    expect(section(text, token)).toMatch(/SSO/);
+    expect(section(text, token)).toContain(org);
   });
 
   it("F4: la primera tarea en un repo vacío necesita sandbox.image", () => {

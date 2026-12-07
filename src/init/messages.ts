@@ -107,13 +107,14 @@ const es = {
       base: "Rama destino de los PR",
       protectedBranches: "Ramas protegidas",
       model: "Modelo por defecto",
-      setup: "sandbox.setup: comando que instala las dependencias en el sandbox antes del agente (vacío = ninguno)",
+      setup: "sandbox.setup: comando que instala las dependencias en el sandbox antes del agente, sobre la rama base " +
+        "(vacío = ninguno; déjalo vacío en un repo vacío)",
       verify:
         "sandbox.verify: comando con el que el agente comprueba su trabajo, como tu CI " +
-        "(vacío = usa sandbox.image o lo que haya en el sandbox)",
+        "(vacío = usa sandbox.image)",
       image:
         "sandbox.image: imagen de Docker con el lenguaje del proyecto, p. ej. node:24-alpine " +
-        "(vacío = ninguna: el sandbox no trae Node, Python ni otros lenguajes)",
+        "(vacío = el agente elige una imagen oficial y dice cuál en el PR; el sandbox no trae lenguajes)",
       language: "Idioma del repo (en/es)",
     },
     unknownLanguage: (value: string, options: string) => `Idioma desconocido "${value}". Opciones: ${options}`,
@@ -129,9 +130,11 @@ const es = {
     nothingToWrite: "No hay archivos que escribir",
     baseNotProtected: (base: string) => `Aviso: la rama destino ${base} no está en protectedBranches.`,
     noLanguage:
-      "Aviso: sin sandbox.image ni sandbox.verify, el agente no tendrá Node, Python ni otro lenguaje para ejecutar " +
-      "ni probar el código, y abrirá sus PR como borrador. Define sandbox.image (p. ej. node:24-alpine) en " +
-      ".github/agent-runner.yml, en el PR o commit de init.",
+      "Aviso: sin sandbox.image ni sandbox.verify, el sandbox no trae Node, Python ni otro lenguaje: el agente " +
+      "elegirá una imagen oficial del lenguaje del proyecto y dirá en el PR cuál usó. Para que sea siempre la misma, " +
+      "define sandbox.image (p. ej. node:24-alpine) en .github/agent-runner.yml. En un repo vacío pon solo " +
+      "sandbox.image: sandbox.setup corre antes del agente sobre la rama base, así que agrégalo cuando exista el " +
+      "archivo de dependencias (p. ej. package.json).",
     baseMissing: (base: string, repo: string) =>
       `Aviso: la rama ${base} no existe en ${repo}. Créala antes de la primera tarea o las tareas quedarán en Blocked.`,
   },
@@ -292,13 +295,14 @@ const en: typeof es = {
       base: "PR target branch",
       protectedBranches: "Protected branches",
       model: "Default model",
-      setup: "sandbox.setup: command that installs the dependencies in the sandbox before the agent (empty = none)",
+      setup: "sandbox.setup: command that installs the dependencies in the sandbox before the agent, on the base branch " +
+        "(empty = none; leave it empty in an empty repo)",
       verify:
         "sandbox.verify: command the agent runs to check its work, like your CI " +
-        "(empty = uses sandbox.image or whatever the sandbox has)",
+        "(empty = uses sandbox.image)",
       image:
         "sandbox.image: Docker image with the project's language, e.g. node:24-alpine " +
-        "(empty = none: the sandbox has no Node, Python or other languages)",
+        "(empty = the agent picks an official image and says which in the PR; the sandbox has no languages)",
       language: "Repo language (en/es)",
     },
     unknownLanguage: (value, options) => `Unknown language "${value}". Options: ${options}`,
@@ -314,9 +318,11 @@ const en: typeof es = {
     nothingToWrite: "No files to write",
     baseNotProtected: (base) => `Warning: the target branch ${base} is not in protectedBranches.`,
     noLanguage:
-      "Warning: without sandbox.image or sandbox.verify, the agent has no Node, Python or other language to run " +
-      "or test the code, and opens its PRs as drafts. Set sandbox.image (e.g. node:24-alpine) in " +
-      ".github/agent-runner.yml, in the init PR or commit.",
+      "Warning: without sandbox.image or sandbox.verify, the sandbox has no Node, Python or other language: the " +
+      "agent picks an official image for the project's language and says in the PR which one it used. To always use " +
+      "the same one, set sandbox.image (e.g. node:24-alpine) in .github/agent-runner.yml. In an empty repo set only " +
+      "sandbox.image: sandbox.setup runs before the agent on the base branch, so add it once the dependency file " +
+      "exists (e.g. package.json).",
     baseMissing: (base, repo) =>
       `Warning: the branch ${base} doesn't exist in ${repo}. Create it before the first task or tasks will end up in Blocked.`,
   },

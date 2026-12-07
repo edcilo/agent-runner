@@ -100,7 +100,14 @@ Reglas (el orquestador verifica las marcadas con ✱):
     image: (image: string) =>
       `Para ejecutar código y tests usa la imagen \`${image}\` con Docker, montando el repositorio: ` +
       `\`docker run --rm -v "$PWD":/work -w /work ${image} <comando>\`.`,
-    tools: "Usa las herramientas que ya hay en el sandbox.",
+    officialImage:
+      "No hay una imagen configurada: si el sandbox no tiene el lenguaje del proyecto, usa con Docker la imagen oficial " +
+      "de Docker Hub de ese lenguaje (sin `usuario/` en el nombre), con la versión que declare el proyecto (p. ej. " +
+      "`.nvmrc`, `engines.node`, `go.mod`) o la estable más reciente: " +
+      '`docker run --rm -v "$PWD":/work -w /work <imagen> <comando>` (p. ej. `node:24-alpine`, `python:3.13`). ' +
+      "En \"cómo se verificó\" del PR, di qué imagen usaste y sugiere fijarla en `sandbox.image` de " +
+      "`.github/agent-runner.yml`. No instales lenguajes ni runtimes dentro del sandbox: si aun así no puedes " +
+      "verificar, abre el PR como borrador y explica qué falta.",
     noGuess:
       "No adivines el stack y no instales lenguajes, runtimes o versiones por tu cuenta: si con este entorno no puedes verificar, abre el PR como borrador y explica qué falta.",
     task: (taskFile: string, workspace: string) =>
@@ -167,7 +174,14 @@ Rules (the orchestrator checks the ones marked with ✱):
     image: (image) =>
       `To run code and tests, use the \`${image}\` image with Docker, mounting the repository: ` +
       `\`docker run --rm -v "$PWD":/work -w /work ${image} <command>\`.`,
-    tools: "Use the tools already in the sandbox.",
+    officialImage:
+      "No image is configured: if the sandbox doesn't have the project's language, use with Docker the official " +
+      "Docker Hub image for that language (no `user/` in the name), with the version the project declares (e.g. " +
+      "`.nvmrc`, `engines.node`, `go.mod`) or the latest stable one: " +
+      '`docker run --rm -v "$PWD":/work -w /work <image> <command>` (e.g. `node:24-alpine`, `python:3.13`). ' +
+      "In the PR's \"how it was verified\", say which image you used and suggest setting it in `sandbox.image` of " +
+      "`.github/agent-runner.yml`. Don't install languages or runtimes inside the sandbox: if you still can't " +
+      "verify, open the PR as a draft and explain what's missing.",
     noGuess:
       "Don't guess the stack and don't install languages, runtimes or versions on your own: if you can't verify with this environment, open the PR as a draft and explain what's missing.",
     task: (taskFile, workspace) =>

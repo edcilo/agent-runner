@@ -78,6 +78,7 @@ A **classic** personal access token shared by all your repos. The orchestrator u
 2. **Note:** `agent-runner orchestrator`. **Expiration:** 90 days, for example. Always set one: maintenance opens an issue to rotate it 14 days before it expires.
 3. **Scopes:** all of `repo` and all of `project`. Nothing else.
 4. **Generate token** and keep the value in your password manager: you need it to enable each repo and GitHub won't show it again.
+5. **Organization repos with SAML SSO:** in the token list, **Configure SSO** → authorize it for the organization (see [Organization repos](#organization-repos)).
 
 The agent uses a second token, a **fine-grained** one for each repo (`AGENT_SANDBOX_GH_TOKEN`). You create it when you enable each repo: see [Secrets](#4-secrets).
 
@@ -99,17 +100,18 @@ Besides the allowed users and the branches, `init` asks how the agent runs your 
 
 | Question | What it is | Example | If empty |
 |---|---|---|---|
-| `sandbox.setup` | Installs the dependencies before the agent starts | `docker run --rm -v "$PWD":/work -w /work node:24-alpine npm install` | Nothing is installed |
+| `sandbox.setup` | Installs the dependencies before the agent starts, on the base branch | `docker run --rm -v "$PWD":/work -w /work node:24-alpine npm install` | Nothing is installed |
 | `sandbox.verify` | How the agent checks its work, like your CI | `docker compose run --rm test` | The agent uses `sandbox.image` |
-| `sandbox.image` | Docker image with your project's language | `node:24-alpine`, `python:3.13` | The agent has no language and opens its PRs as drafts |
+| `sandbox.image` | Docker image with your project's language | `node:24-alpine`, `python:3.13` | The agent picks an official image for the language and says which one in the PR |
 
-`init` suggests them from your files (`package.json`, `go.mod`…). **In an empty repo or a new project there's nothing to detect: set at least `sandbox.image`.** You can change them later in `.github/agent-runner.yml`. How to choose them: [the sandbox environment](docs/configuration.md#the-sandbox-environment-setup-verify-and-image).
+`init` suggests them from your files (`package.json`, `go.mod`…). **In an empty repo or a new project there's nothing to detect: set only `sandbox.image`.** `sandbox.setup` runs on the base branch before the agent, so it fails until the dependency file (`package.json`…) exists there; add it once the project is merged. Without `sandbox.image`, the agent picks an official image for the project's language and says which one in the PR, so you can set it. You can change them later in `.github/agent-runner.yml`. How to choose them: [the sandbox environment](docs/configuration.md#the-sandbox-environment-setup-verify-and-image).
 
 A complete example for a Node project, as it ends up in `.github/agent-runner.yml` (give the same values to `init`, or edit them in its PR):
 
 ```yaml
 sandbox:
   image: "node:24-alpine"
+  # In an empty repo, only image: setup and verify once package.json is on the base branch.
   setup: 'docker run --rm -v "$PWD":/work -w /work node:24-alpine npm install --no-audit --no-fund --no-save'
   verify: 'docker run --rm -v "$PWD":/work -w /work node:24-alpine sh -c "npm run lint && npm test"'
 ```
@@ -162,7 +164,7 @@ gh secret set AGENT_SANDBOX_GH_TOKEN --repo owner/repo    # a new fine-grained t
 `gh` asks for the value without showing it: never pass it as an argument. For `AGENT_SANDBOX_GH_TOKEN`, the token the agent works with:
 
 1. Open <https://github.com/settings/personal-access-tokens/new> (*Fine-grained tokens*).
-2. **Token name:** `agent-runner sandbox – <repo>`. **Resource owner:** the repo owner. **Expiration:** 30 to 90 days.
+2. **Token name:** `agent-runner sandbox – <repo>`. **Resource owner:** your account, or the organization that owns the repo (see [Organization repos](#organization-repos)). **Expiration:** 30 to 90 days.
 3. **Repository access:** *Only select repositories* → only this repo.
 4. **Repository permissions:** **Contents** and **Pull requests** as *Read and write* (Metadata stays *Read-only*). **Workflows** and everything else: *No access*.
 
@@ -194,7 +196,7 @@ It checks everything above except the Project workflows (step 5), which the API 
 
 Create an issue with the **"Agent task"** template (as a user in the `allowlist`) and add `agent:ready`. Within seconds the card moves to *In progress* and the issue gets the comment "🤖 Task taken by the agent" with the link to the run; when it finishes, another comment brings the PR (*In review*) or the reason it failed (*Blocked*). Start with a small task to check `setup` and `verify` end to end.
 
-If the repo is empty or the task creates the project (for example, "create an Astro site"), set `sandbox.image` first (for example `node:24-alpine`): without it the agent can't run `npm` and opens the PR as a draft. Once the project has its `package.json`, add `sandbox.setup` and `sandbox.verify`.
+If the repo is empty or the task creates the project (for example, "create an Astro site"), set only `sandbox.image` (for example `node:24-alpine`). Without it the agent picks an official image for the language and says which one in the PR: set it in `sandbox.image` so every task uses the same one. Once the project's `package.json` is merged into the base branch, add `sandbox.setup` and `sandbox.verify`.
 
 ### Organization repos
 
@@ -433,13 +435,13 @@ Versioned with the code. The orchestrator **always reads it from the default bra
 | `agent.model` | No | `claude-opus-5-5` (a `model:*` label on the issue takes precedence) |
 | `agent.timeoutMinutes` | No | `45` |
 | `agent.protectedPaths` | No | `[".github/"]` (paths the agent doesn't modify unless the task asks; `.github/workflows/` never) |
-| `sandbox.setup` | No | — (runs in the sandbox **before Claude**, after creating or resetting it, with a 20 min limit; if it fails, the task fails with `setup_failed`. Use a command that reuses what's installed: `npm install`, not `npm ci`) |
+| `sandbox.setup` | No | — (runs in the sandbox **before Claude**, on the base branch, after creating or resetting it, with a 20 min limit; if it fails, the task fails with `setup_failed`. Use a command that reuses what's installed: `npm install`, not `npm ci`) |
 | `sandbox.verify` | No | — (how to verify with the repository's Docker, e.g. `docker compose run --rm test`; takes precedence over `image`) |
 | `sandbox.image` | No | — (official image, e.g. `node:24`, that the agent uses with `docker run --rm -v "$PWD":/work -w /work <image> <command>` if the repo has no Docker setup) |
 | `sandbox.template` | No | — (custom `sbx` template, only as an optimization) |
 | `workflows.repo` | No | `edcilo/agent-runner` (`owner/name` repo of the reusable workflows the `agent-*.yml` files call, e.g. a fork; `init --workflows` writes it and `doctor` compares the files with it) |
 
-Without `verify` or `image`, the agent uses what's already in the sandbox. It never guesses the stack or installs languages on its own: if it can't verify, it opens the PR as a draft.
+Without `verify` or `image`, the agent runs the code with the official image for the project's language (`docker run`) and says in the PR which one it used, so you can set it in `sandbox.image`. It never installs languages inside the sandbox: if it can't verify, it opens the PR as a draft.
 
 ### Mac configuration (environment variables and `config.env`)
 

@@ -72,7 +72,7 @@ The agent runs in a Docker Sandbox with Docker inside it. It never guesses your 
 
 ### `sandbox.setup`
 
-Runs inside the sandbox **before Claude**, after the sandbox is created or reset, with a 20-minute limit. Use it for dependencies. The sandbox is reused across tasks and keeps what git ignores (`node_modules`, build caches), so use a command that reuses what's already installed.
+Runs inside the sandbox **before Claude**, on the base branch as it is on GitHub (not the agent's branch), after the sandbox is created or reset, with a 20-minute limit. In an empty repo, or before the dependency file (`package.json`…) is merged, leave it empty: it would fail with `setup_failed`. Use it for dependencies. The sandbox is reused across tasks and keeps what git ignores (`node_modules`, build caches), so use a command that reuses what's already installed.
 
 `init` suggests one from the files at the root of the repo, run with Docker in the matching image:
 
@@ -107,7 +107,7 @@ If verification doesn't pass and the agent can't fix it, it opens the PR as a **
 
 When the repo has no Docker setup of its own, an official image the agent uses with `docker run --rm -v "$PWD":/work -w /work <image> <command>`, for example `node:24-alpine`, `golang:1-alpine` or `python:3.13`. `verify` takes precedence over `image`.
 
-Without `verify` or `image`, the agent uses the tools already in the sandbox, and if it can't verify, it opens the PR as a draft.
+Without `verify` or `image`, the agent runs the code with the official Docker Hub image for the project's language (from `.nvmrc`, `engines.node`, `go.mod`… or the latest stable version) and says in the PR which one it used: set it in `image` so every task uses the same one. It never installs languages inside the sandbox; if it still can't verify, it opens the PR as a draft.
 
 ### `sandbox.template`
 

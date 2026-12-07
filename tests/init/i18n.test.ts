@@ -182,6 +182,8 @@ describe("onboarding en inglés (F1–F4)", () => {
     const note = sandboxNote({ allowlist: ["a"], base: "main", protectedBranches: ["main"], model: "claude-opus-5-5" })!;
     english(note);
     expect(note).toContain("sandbox.image");
+    expect(note).toMatch(/official image/);
+    expect(note).toMatch(/empty repo.*only sandbox\.image.*sandbox\.setup/s);
     expect(secretSteps("acme/web", [])).toContain("https://github.com/edcilo/agent-runner#4-secrets");
   });
 });

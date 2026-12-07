@@ -57,15 +57,14 @@ export function buildSystemPrompt(ctx: PromptContext): string {
   });
 }
 
-/** Cómo ejecutar y verificar según `sandbox.*`: Docker del repo, imagen declarada o lo que haya. */
+/** Cómo ejecutar y verificar según `sandbox.*`: Docker del repo, imagen declarada o una imagen oficial que elige el agente. */
 function environment({ setup, verify, image }: PromptContext["sandbox"]): string {
   const m = taskMessages().prompt;
   const parts: string[] = [];
   if (setup) parts.push(m.setup(setup));
-  if (verify) parts.push(m.verify(verify));
-  else if (image) parts.push(m.image(image));
-  else parts.push(m.tools);
-  parts.push(m.noGuess);
+  if (verify) parts.push(m.verify(verify), m.noGuess);
+  else if (image) parts.push(m.image(image), m.noGuess);
+  else parts.push(m.officialImage);
   return parts.join(" ");
 }
 
