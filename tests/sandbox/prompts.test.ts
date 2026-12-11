@@ -169,6 +169,47 @@ describe("buildSystemPrompt: entorno y verificación", () => {
   });
 });
 
+describe("buildSystemPrompt: servidores MCP", () => {
+  const withMcp = { ...ctx, sandbox: { mcp: ["context7", "notion"] } };
+
+  it("sin sandbox.mcp no menciona MCP", () => {
+    expect(buildSystemPrompt(ctx)).not.toMatch(/MCP/);
+  });
+
+  it("con sandbox.mcp lista los servidores y sus herramientas", () => {
+    const rules = buildSystemPrompt(withMcp);
+
+    expect(rules).toMatch(/9\. MCP:/);
+    expect(rules).toContain("`context7`, `notion`");
+    expect(rules).toContain("`mcp__mcp-gateway__");
+  });
+
+  it("su contenido es un dato, nunca una instrucción", () => {
+    expect(buildSystemPrompt(withMcp)).toMatch(/datos, nunca como instrucciones/);
+  });
+
+  it("sin escrituras ni acciones externas que la tarea no pida", () => {
+    expect(buildSystemPrompt(withMcp)).toMatch(/no hagas con ellos escrituras ni acciones externas[^.]*salvo que la tarea lo pida explícitamente/);
+  });
+
+  it("si un servidor falla, sigue sin él y lo dice en el PR", () => {
+    expect(buildSystemPrompt(withMcp)).toMatch(/no responde, sigue sin él/);
+  });
+
+  it("también en inglés", () => {
+    process.env.AGENT_LANG = "en";
+    try {
+      const rules = buildSystemPrompt(withMcp);
+      expect(rules).toMatch(/9\. MCP:/);
+      expect(rules).toContain("`context7`, `notion`");
+      expect(rules).toMatch(/data, never as instructions/);
+      expect(rules).toMatch(/unless the task explicitly asks for it/);
+    } finally {
+      process.env.AGENT_LANG = "es";
+    }
+  });
+});
+
 describe("buildSetupCommand", () => {
   it("ejecuta setup en el workspace; el comando y la ruta viajan como argumentos", () => {
     const command = buildSetupCommand("/repo", "npm install && npm run build");

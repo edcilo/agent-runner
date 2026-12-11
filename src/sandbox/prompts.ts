@@ -44,7 +44,7 @@ export function buildSystemPrompt(ctx: PromptContext): string {
   const forbidden = [...new Set([base, ...protectedBranches])].map((name) => `\`${name}\``).join(", ");
   const m = taskMessages().prompt;
   const paths = protectedPaths.length > 0 ? m.paths(protectedPaths.map((path) => `\`${path}\``).join(", ")) : "";
-  return m.rules({
+  const rules = m.rules({
     owner,
     repo,
     n,
@@ -55,6 +55,8 @@ export function buildSystemPrompt(ctx: PromptContext): string {
     environment: environment(ctx.sandbox),
     verifyHeading: taskMessages().headings.verification,
   });
+  const mcp = ctx.sandbox.mcp ?? [];
+  return mcp.length > 0 ? `${rules}\n${m.mcp(mcp.map((server) => `\`${server}\``).join(", "))}` : rules;
 }
 
 /** Cómo ejecutar y verificar según `sandbox.*`: Docker del repo, imagen declarada o una imagen oficial que elige el agente. */
