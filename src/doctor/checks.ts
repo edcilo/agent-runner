@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { MAC_CONFIG_KEYS } from "../config/config.js";
 import type { InitGithubResult } from "../init/github.js";
@@ -394,6 +394,66 @@ export interface RunnerLocalInput {
   loaded: boolean;
   /** Herramientas del flujo que no se encuentran con el PATH de `.path`. */
   missingBins: string[];
+  /** `node` y `agent-runner` que encuentra el PATH de `.path`; undefined si no encuentra node. */
+  runtime?: RunnerRuntime | undefined;
+  /** El `node` y el CLI de esta terminal. */
+  current?: CurrentRuntime;
+}
+
+/** Lo que el runner ejecuta: el primer `node` y el primer `agent-runner` de su `.path`. */
+export interface RunnerRuntime {
+  /** Ruta donde lo encontró el PATH, y su ruta real (sin enlaces). */
+  node: string;
+  nodeReal: string;
+  nodeVersion: string;
+  /** El `agent-runner` del PATH y su `--version` ejecutado con ese node; undefined si no lo encuentra. */
+  cli: { path: string; version: string } | undefined;
+}
+
+/** El `node` (ruta real) y el CLI de la terminal que ejecuta `doctor`. */
+export interface CurrentRuntime {
+  node: string;
+  nodeVersion: string;
+  version: string;
+}
+
+/** Node del runner contra el de la terminal (D6, Fase 12). */
+export function runnerNodeCheck(runtime: RunnerRuntime, current: CurrentRuntime, name = msg().runner.node): Check {
+  const m = msg();
+  const base = { section: m.sections.runnerMac, name, fix: m.runner.nodeFix(installCommand(current.version)) };
+  if (Number(runtime.nodeVersion.split(".")[0]) < MIN_NODE_MAJOR) {
+    return { ...base, status: "fail", detail: m.runner.nodeTooOld(runtime.nodeVersion, runtime.node, MIN_NODE_MAJOR) };
+  }
+  const { cli } = runtime;
+  if (cli && dirname(cli.path) !== dirname(runtime.node)) {
+    return { ...base, status: "warn", detail: m.runner.nodeCliElsewhere(cli.path, runtime.node) };
+  }
+  if (cli && cli.version !== current.version) {
+    return { ...base, status: "warn", detail: m.runner.nodeCliVersion(cli.version, current.version) };
+  }
+  if (runtime.nodeReal !== current.node) {
+    return { ...base, status: "warn", detail: m.runner.nodeOther(runtime.nodeVersion, runtime.node, current.nodeVersion, current.node) };
+  }
+  return { section: base.section, name, status: "ok", detail: m.runner.nodeOk(runtime.nodeVersion, cli?.version ?? "?") };
+}
+
+/** `doctor` de la Mac: Node de todos los runners. Un solo ok si todos están bien; si no, uno por runner con problemas. */
+export function runnersNodeChecks(
+  runners: readonly { repo: string; runtime: RunnerRuntime | undefined }[],
+  current: CurrentRuntime,
+): Check[] {
+  const m = msg();
+  const section = m.sections.repos;
+  const problems = runners.flatMap(({ repo, runtime }): Check[] => {
+    const name = m.runner.nodeOf(repo);
+    if (!runtime) {
+      return [{ section, name, status: "fail", detail: m.runner.nodeMissing, fix: m.runner.nodeFix(installCommand(current.version)) }];
+    }
+    const check = runnerNodeCheck(runtime, current, name);
+    return check.status === "ok" ? [] : [{ ...check, section }];
+  });
+  if (problems.length > 0 || runners.length === 0) return problems;
+  return [{ section, name: m.runner.nodes, status: "ok", detail: m.runner.nodesOk(runners.length, current.nodeVersion) }];
 }
 
 export function runnerLocalChecks(input: RunnerLocalInput): Check[] {
@@ -470,6 +530,7 @@ export function runnerLocalChecks(input: RunnerLocalInput): Check[] {
           fix: m.runner.pathFix(dir),
         },
   );
+  if (input.runtime && input.current) checks.push(runnerNodeCheck(input.runtime, input.current));
   return checks;
 }
 
