@@ -92,6 +92,10 @@ export function buildClaudeCommand(
     'cd "$1" && shift && exec "$@" </dev/null',
     "sh",
     ctx.workspace,
+    // Sin los conectores de la cuenta de claude.ai con la que se inició sesión en sbx (Gmail, Drive,
+    // Calendar, Docs…): llegarían al agente con herramientas de lectura y escritura que nadie pidió.
+    "env",
+    "ENABLE_CLAUDEAI_MCP_SERVERS=false",
     "claude",
     "-p",
     buildTaskPrompt(ctx),

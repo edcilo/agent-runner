@@ -214,8 +214,12 @@ describe("buildClaudeCommand", () => {
     ]);
   });
 
+  it("ejecuta claude sin los conectores de la cuenta de claude.ai (Gmail, Drive, Docs…)", () => {
+    expect(command.slice(5, 8)).toEqual(["env", "ENABLE_CLAUDEAI_MCP_SERVERS=false", "claude"]);
+  });
+
   it("ejecuta claude sin interacción, con el modelo, salida JSON y límite de turnos", () => {
-    const claude = command.slice(5);
+    const claude = command.slice(7);
 
     expect(claude[0]).toBe("claude");
     expect(claude).toEqual(
