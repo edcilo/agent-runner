@@ -411,6 +411,11 @@ agent-runner sandbox reset [--repo owner/name] [--force]
 
 # The agent's sandboxes with their repository and age (no token needed)
 agent-runner sandbox ls
+
+# After changing Node versions (run it with the new Node, with agent-runner installed in it): writes this
+# terminal's PATH to every runner's .path and restarts its service. Skips runners with a job in progress,
+# unless --wait
+agent-runner runner repath [--repo owner/name] [--wait]
 ```
 
 Progress messages go to stderr (`[agent-runner] …`) and the result (JSON) to stdout.

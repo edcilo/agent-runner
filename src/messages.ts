@@ -45,6 +45,11 @@ const es = {
     force: "elimina aunque haya una tarea en agent:working",
     checkToken: "Prueba el token del agente en un sandbox temporal (lo ejecuta agent-diagnose.yml para doctor)",
     ls: "Muestra los sandboxes del agente con su repositorio y antigüedad",
+    runner: "Administra los runners self-hosted de esta Mac",
+    repath:
+      "Tras cambiar de versión de Node: escribe el PATH de esta terminal en el .path de cada runner y reinicia su servicio (omite los que tienen un job en curso)",
+    repathRepo: "solo el runner de este repositorio",
+    wait: "espera a que terminen los jobs en curso (hasta 60 minutos por runner)",
   },
   args: {
     repo: "debe tener el formato owner/name.",
@@ -208,6 +213,11 @@ const en: typeof es = {
     force: "remove it even if a task is in agent:working",
     checkToken: "Test the agent token in a temporary sandbox (agent-diagnose.yml runs it for doctor)",
     ls: "List the agent's sandboxes with their repository and age",
+    runner: "Manage this Mac's self-hosted runners",
+    repath:
+      "After changing Node versions: write this terminal's PATH to each runner's .path and restart its service (skips those with a job in progress)",
+    repathRepo: "only this repository's runner",
+    wait: "wait for jobs in progress to finish (up to 60 minutes per runner)",
   },
   args: {
     repo: "must be in owner/name format.",

@@ -40,6 +40,7 @@ function setup(handlers: Partial<CliHandlers> = {}) {
     doctor: vi.fn().mockResolvedValue({ text: "doctor edcilo/web\nTodo listo.", exitCode: 0 }),
     checkToken: vi.fn().mockResolvedValue({ text: "✓ gh en el sandbox: autenticado", ok: true }),
     progress: vi.fn().mockResolvedValue({ repo: "edcilo/web", run: progressRun }),
+    runnerRepath: vi.fn().mockResolvedValue({ text: "✓ edcilo/web: Node 24.21.0 → 24.24.0", ok: true }),
     ...handlers,
   };
   const program = createProgram({
@@ -492,6 +493,27 @@ describe("agent-runner sandbox", () => {
 
     expect(exitCodes).toEqual([2]);
     expect(output.join("\n")).toContain("Hay tareas en curso");
+  });
+});
+
+describe("agent-runner runner repath", () => {
+  it("pasa --repo y --wait al handler, imprime y sale con 0", async () => {
+    const { parse, handlers, output, exitCodes } = setup();
+
+    await parse("runner", "repath", "--repo", "edcilo/web", "--wait");
+
+    expect(handlers.runnerRepath).toHaveBeenCalledWith({ repo: "edcilo/web", wait: true });
+    expect(output.join("\n")).toContain("24.21.0 → 24.24.0");
+    expect(exitCodes).toEqual([0]);
+  });
+
+  it("sin opciones: todos los runners y sin esperar; si algo quedó pendiente sale con 1", async () => {
+    const { parse, handlers, exitCodes } = setup({ runnerRepath: vi.fn().mockResolvedValue({ text: "! ocupado", ok: false }) });
+
+    await parse("runner", "repath");
+
+    expect(handlers.runnerRepath).toHaveBeenCalledWith({ wait: false });
+    expect(exitCodes).toEqual([1]);
   });
 });
 

@@ -76,6 +76,8 @@ import { createSbxClient } from "./sandbox/sbx.js";
 import { createLockfLocker, createSlots, slotOwners, waitForSlot } from "./sandbox/slots.js";
 import { readRunProgress, type RunProgress } from "./sandbox/run-progress.js";
 import { createCommandRunner, runChecked, type CommandRunner } from "./system/command.js";
+import { formatRepath, repathPreflight, repathRunners } from "./runner/repath.js";
+import { runnerMessages } from "./runner/messages.js";
 import { doctorExitCode, formatDoctor, type CurrentRuntime, type RunnerRuntime, type TemplateImage } from "./doctor/checks.js";
 import { runDoctor, type DoctorDeps } from "./doctor/doctor.js";
 import { runMacDoctor } from "./doctor/mac.js";
@@ -663,6 +665,59 @@ async function activeRepos(home: string): Promise<string[]> {
 /** El node (ruta real) y el CLI de esta terminal. */
 async function currentRuntime(): Promise<CurrentRuntime> {
   return { node: await realpath(process.execPath), nodeVersion: process.versions.node, version: VERSION };
+}
+
+/** `agent-runner runner repath`: el PATH de esta terminal en el `.path` de cada runner (D6, Fase 12). */
+export async function runnerRepathCommand({ repo, wait }: { repo?: string; wait: boolean }) {
+  const m = runnerMessages();
+  const runner = createCommandRunner();
+  const path = process.env.PATH ?? "";
+  const entries = pathEntries(path);
+  const nodePath = await findInPath(entries, "node");
+  const missingBins: string[] = [];
+  for (const bin of RUNNER_BINS.filter((bin) => bin !== "node" && bin !== "agent-runner")) {
+    if (!(await findInPath(entries, bin))) missingBins.push(bin);
+  }
+  const problems = repathPreflight({
+    nodeVersion: process.versions.node,
+    execNode: await realpath(process.execPath),
+    pathNode: nodePath ? { path: nodePath, real: await realpath(nodePath) } : undefined,
+    pathCli: await findInPath(entries, "agent-runner"),
+    missingBins,
+    version: VERSION,
+    path,
+  });
+  if (problems.length > 0) return { text: [m.refused, ...problems.map((problem) => `  - ${problem}`)].join("\n"), ok: false };
+
+  const home = process.env.AGENT_HOME ?? join(homedir(), ".agent-runner");
+  const dir = (name: string) => join(home, name, "runner");
+  const token = (await withGhCliToken(process.env, ghAuthToken)).GH_TOKEN;
+  const octokit = new Octokit({ auth: token });
+  const results = await repathRunners(
+    {
+      repos: async () => (repo ? [repo] : activeRepos(home)),
+      readPath: (name) => readFile(join(dir(name), ".path"), "utf8").catch(() => undefined),
+      async writePath(name, text) {
+        // La versión anterior queda en .path.previous por si hay que volver atrás.
+        const previous = await readFile(join(dir(name), ".path"), "utf8");
+        await writeFile(join(dir(name), ".path.previous"), previous);
+        await writeFile(join(dir(name), ".path"), text);
+      },
+      async busy(name) {
+        const [owner, repoName] = name.split("/") as [string, string];
+        const { data } = await octokit.rest.actions.listSelfHostedRunnersForRepo({ owner, repo: repoName });
+        return data.runners.some((item) => item.busy);
+      },
+      async restart(name) {
+        await runChecked(runner, "./svc.sh", ["stop"], { cwd: dir(name), timeoutMs: 60_000 });
+        await runChecked(runner, "./svc.sh", ["start"], { cwd: dir(name), timeoutMs: 60_000 });
+      },
+      sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+      now: () => Date.now(),
+    },
+    { path, wait, waitMs: 60 * 60_000, pollMs: 15_000 },
+  );
+  return { text: formatRepath(results), ok: results.every((r) => r.status === "updated" || r.status === "current") };
 }
 
 /** Entradas de la carpeta de skills de sbx (se monta en todos los sandboxes); undefined si no existe. */
