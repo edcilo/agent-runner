@@ -82,6 +82,10 @@ const es = {
     oneUser: "debe tener al menos un usuario",
     oneBranch: "debe tener al menos una rama",
     language: "debe ser en o es",
+    networkPattern: (value: string) =>
+      `"${value}" no es un patrón de red válido (host, *.dominio o host:puerto; sin esquema, ruta ni CIDR)`,
+    networkTooBroad: (value: string) =>
+      `"${value}" es demasiado amplio: con comodines indica al menos dos niveles fijos (p. ej. *.example.com)`,
     positiveInt: "debe ser un entero positivo",
     positiveNumber: "debe ser un número positivo",
     required: "es obligatorio",
@@ -233,6 +237,10 @@ const en: typeof es = {
     oneUser: "must have at least one user",
     oneBranch: "must have at least one branch",
     language: "must be en or es",
+    networkPattern: (value) =>
+      `"${value}" is not a valid network pattern (host, *.domain or host:port; no scheme, path or CIDR)`,
+    networkTooBroad: (value) =>
+      `"${value}" is too broad: with wildcards, give at least two fixed levels (e.g. *.example.com)`,
     positiveInt: "must be a positive integer",
     positiveNumber: "must be a positive number",
     required: "is required",

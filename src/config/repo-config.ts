@@ -3,6 +3,7 @@ import { z } from "zod";
 import { LANGUAGES, type Lang } from "../i18n/index.js";
 import { DEFAULT_WORKFLOWS_REPO } from "../version.js";
 import { ConfigError } from "./config.js";
+import { parseNetworkPattern } from "./network.js";
 import { cliMessages } from "../messages.js";
 
 const c = () => cliMessages().config;
@@ -19,6 +20,8 @@ export interface SandboxSettings {
   image?: string | undefined;
   /** Plantilla propia de `sbx`; opcional, solo como optimización. */
   template?: string | undefined;
+  /** Hosts que el sandbox puede alcanzar además de la política global de `sbx` (sin repetidos). */
+  network?: string[] | undefined;
 }
 
 export interface RepoConfig {
@@ -47,6 +50,16 @@ const login = z.string().regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/, { error: (
 const branch = z.string().regex(/^(?!\/)(?!.*\.\.)[^\s~^:?*[\\]+(?<![/.])$/, { error: () => c().branchName });
 const command = z.string().trim().min(1, { error: () => c().empty });
 const repoName = z.string().regex(/^[\w.-]+\/[\w.-]+$/, { error: () => c().ownerName });
+const networkPattern = z.string().transform((raw, ctx) => {
+  const parsed = parseNetworkPattern(raw);
+  if ("pattern" in parsed) return parsed.pattern;
+  ctx.issues.push({
+    code: "custom",
+    input: raw,
+    message: parsed.error === "tooBroad" ? c().networkTooBroad(raw) : c().networkPattern(raw),
+  });
+  return z.NEVER;
+});
 
 const schema = z
   .strictObject({
@@ -62,7 +75,14 @@ const schema = z
       })
       .default({ model: "claude-opus-5-5", timeoutMinutes: 45, protectedPaths: [".github/"] }),
     sandbox: z
-      .strictObject({ setup: command, verify: command, image: command, template: command }).partial()
+      .strictObject({
+        setup: command,
+        verify: command,
+        image: command,
+        template: command,
+        network: z.array(networkPattern).transform((patterns) => [...new Set(patterns)]),
+      })
+      .partial()
       .default({}),
     workflows: z
       .strictObject({ repo: repoName.default(DEFAULT_WORKFLOWS_REPO) })
