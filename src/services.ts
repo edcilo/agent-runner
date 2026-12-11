@@ -616,6 +616,15 @@ const DOCTOR_POLL_MS = 10_000;
 /** Herramientas que el runner debe encontrar con el PATH de `.path`. */
 const RUNNER_BINS = ["node", "agent-runner", "gh", "git", "docker", "sbx"];
 
+/** Entradas de la carpeta de skills de sbx (se monta en todos los sandboxes); undefined si no existe. */
+async function sbxSkillsEntries(): Promise<string[] | undefined> {
+  const dir = join(homedir(), "Library", "Application Support", "com.docker.sandboxes", "sandboxes", "agent-skills");
+  return readdir(dir).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return undefined;
+    throw error;
+  });
+}
+
 /** `doctor` sin repo: la Mac (sistema, gh, Docker, sbx, credencial de Claude, config.env y repos activos). */
 async function macDoctorCommand() {
   const runner = createCommandRunner();
@@ -650,6 +659,7 @@ async function macDoctorCommand() {
       const text = readMacConfigFile(path);
       return { path, values: text === undefined ? undefined : parseMacConfigFile(text), runnerDir: home, runnerEnv: undefined };
     },
+    sbxSkills: sbxSkillsEntries,
     async repos() {
       const repos: string[] = [];
       for (const owner of await subdirs(home)) {
@@ -830,6 +840,24 @@ export async function doctorCommand({ repo, sandboxTest }: { repo: string | unde
       return { exists: true, applied: await sbx.networkRules(name) };
     },
     mcpRegistry: () => createSbxClient(runner).mcpRegistry(),
+    sbxSkills: sbxSkillsEntries,
+    async repoSkills() {
+      const branch = await defaultBranch();
+      if (!branch) return undefined;
+      const entries = await octokit.rest.repos
+        .getContent({ ...ref, path: ".claude/skills", ref: branch })
+        .then(({ data }) => (Array.isArray(data) ? data : []))
+        .catch((error: { status?: number }) => {
+          if (error.status === 404) return undefined;
+          throw error;
+        });
+      if (!entries) return undefined;
+      const skills = [];
+      for (const entry of entries.filter((item) => item.type === "dir")) {
+        skills.push({ dir: entry.name, skillMd: await files.read(`.claude/skills/${entry.name}/SKILL.md`, branch) });
+      }
+      return skills;
+    },
     async sandboxMcp() {
       const sbx = createSbxClient(runner);
       const name = repoSandboxName(ref.owner, ref.repo);

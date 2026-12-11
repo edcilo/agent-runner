@@ -17,6 +17,8 @@ import {
   formatDoctor,
   githubChecks,
   macConfigChecks,
+  repoSkillsCheck,
+  sbxSkillsCheck,
   mcpChecks,
   networkCheck,
   requiredCliVersion,
@@ -496,6 +498,64 @@ describe("mcpChecks", () => {
       status: "ok",
       detail: expect.stringMatching(/cargados: notion.*próxima tarea: context7/),
     });
+  });
+});
+
+describe("repoSkillsCheck", () => {
+  const skill = (name: string, description = "Use when…") => `---\nname: ${name}\ndescription: ${description}\n---\n\n# ${name}\n`;
+
+  it("sin .claude/skills no hay nada que mostrar", () => {
+    expect(repoSkillsCheck(undefined)).toBeUndefined();
+    expect(repoSkillsCheck([])).toBeUndefined();
+  });
+
+  it("lista las skills bien formadas", () => {
+    const check = repoSkillsCheck([
+      { dir: "release-codename", skillMd: skill("release-codename") },
+      { dir: "api-style", skillMd: skill("api-style") },
+    ])!;
+
+    expect(check).toMatchObject({ section: "Archivos", name: "Skills del repo", status: "ok" });
+    expect(check.detail).toContain("release-codename, api-style");
+  });
+
+  it("avisa de una carpeta sin SKILL.md y de un frontmatter sin name o description", () => {
+    const check = repoSkillsCheck([
+      { dir: "ok", skillMd: skill("ok") },
+      { dir: "vacia", skillMd: undefined },
+      { dir: "sin-desc", skillMd: "---\nname: sin-desc\n---\n" },
+      { dir: "sin-frontmatter", skillMd: "# Hola\n" },
+      { dir: "yaml-roto", skillMd: "---\nname: [x\n---\n" },
+    ])!;
+
+    expect(check.status).toBe("warn");
+    expect(check.detail).toMatch(/vacia: sin SKILL\.md/);
+    expect(check.detail).toMatch(/sin-desc: .*description/);
+    expect(check.detail).toMatch(/sin-frontmatter: .*name.*description/);
+    expect(check.detail).toMatch(/yaml-roto: /);
+    expect(check.detail).not.toMatch(/(^|; )ok:/);
+    expect(check.fix).toMatch(/SKILL\.md/);
+  });
+});
+
+describe("sbxSkillsCheck", () => {
+  it("la carpeta de skills de sbx vacía o inexistente está bien", () => {
+    expect(sbxSkillsCheck([])).toMatchObject({ section: "Sandbox", name: "Skills de sbx", status: "ok" });
+    expect(sbxSkillsCheck(undefined)).toMatchObject({ status: "ok" });
+  });
+
+  it("con contenido avisa: se montaría en todos los sandboxes", () => {
+    const check = sbxSkillsCheck(["mi-skill", ".DS_Store"]);
+
+    expect(check).toMatchObject({ status: "warn" });
+    expect(check.detail).toContain("mi-skill");
+    expect(check.detail).not.toContain(".DS_Store");
+    expect(check.detail).toMatch(/todos los sandboxes/);
+    expect(check.fix).toMatch(/\.claude\/skills/);
+  });
+
+  it("ignora los archivos ocultos del sistema", () => {
+    expect(sbxSkillsCheck([".DS_Store"]).status).toBe("ok");
   });
 });
 

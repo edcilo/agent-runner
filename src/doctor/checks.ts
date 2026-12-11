@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { parse as parseYaml } from "yaml";
 import { MAC_CONFIG_KEYS } from "../config/config.js";
 import type { InitGithubResult } from "../init/github.js";
 import type { PlannedFile } from "../init/files.js";
@@ -556,6 +557,55 @@ export function sbxCheck(diagnose: string): Check {
     detail: failed.join("; "),
     fix: failed.some((line) => line.startsWith("Authentication")) ? m.sbx.login : m.sbx.reviewDiagnose,
   };
+}
+
+// --- Skills ---
+
+/** Carpeta de skills de sbx: se monta en `~/.claude/skills` de todos los sandboxes, en solo lectura. */
+export const SBX_SKILLS_DIR = "~/Library/Application Support/com.docker.sandboxes/sandboxes/agent-skills";
+
+/** Una carpeta de `.claude/skills/` del repo y su SKILL.md (undefined si no tiene). */
+export interface RepoSkill {
+  dir: string;
+  skillMd: string | undefined;
+}
+
+/** Problema del SKILL.md, o undefined si tiene frontmatter con `name` y `description`. */
+function skillProblem(skillMd: string | undefined): string | undefined {
+  const m = msg().sbx;
+  if (skillMd === undefined) return m.skillNoFile;
+  const frontmatter = /^---\r?\n([\s\S]*?)\r?\n---/.exec(skillMd)?.[1];
+  let data: unknown;
+  try {
+    data = frontmatter === undefined ? {} : parseYaml(frontmatter);
+  } catch {
+    return m.skillBadYaml;
+  }
+  const record = (data ?? {}) as Record<string, unknown>;
+  const missing = ["name", "description"].filter((key) => typeof record[key] !== "string" || !(record[key] as string).trim());
+  return missing.length > 0 ? m.skillMissing(missing.join(", ")) : undefined;
+}
+
+/** Skills de `.claude/skills/` del repo (rama por defecto). Sin la carpeta, no se muestra. */
+export function repoSkillsCheck(skills: readonly RepoSkill[] | undefined): Check | undefined {
+  if (!skills?.length) return undefined;
+  const m = msg();
+  const base = { section: m.sections.files, name: m.sbx.repoSkills };
+  const problems = skills.flatMap(({ dir, skillMd }) => {
+    const problem = skillProblem(skillMd);
+    return problem ? [`${dir}: ${problem}`] : [];
+  });
+  if (problems.length > 0) return { ...base, status: "warn", detail: problems.join("; "), fix: m.sbx.repoSkillsFix };
+  return { ...base, status: "ok", detail: m.sbx.repoSkillsOk(skills.map(({ dir }) => dir).join(", ")) };
+}
+
+/** Carpeta de skills de sbx: por D4 (Fase 12) no hay skills globales, así que debe estar vacía. */
+export function sbxSkillsCheck(entries: readonly string[] | undefined): Check {
+  const m = msg();
+  const base = { section: m.sections.sandbox, name: m.sbx.sbxSkills };
+  const visible = (entries ?? []).filter((entry) => !entry.startsWith("."));
+  if (visible.length === 0) return { ...base, status: "ok", detail: m.sbx.sbxSkillsEmpty };
+  return { ...base, status: "warn", detail: m.sbx.sbxSkillsFound(visible.join(", "), SBX_SKILLS_DIR), fix: m.sbx.sbxSkillsFix };
 }
 
 // --- MCP (`sandbox.mcp`) ---

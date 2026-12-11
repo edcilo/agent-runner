@@ -12,6 +12,7 @@ function fakeDeps(over: Partial<MacDoctorDeps> = {}): MacDoctorDeps {
     sbxSecrets: async () => "(global) service anthropic (oauth configured)",
     macConfig: async () => ({ path: "/Users/x/.agent-runner/config.env", values: undefined, runnerDir: "", runnerEnv: undefined }),
     repos: async () => ["octocat/web"],
+    sbxSkills: async () => [],
     ...over,
   };
 }
@@ -28,6 +29,7 @@ describe("runMacDoctor", () => {
       "Sandbox/Docker/ok",
       "Sandbox/sbx/ok",
       "Sandbox/Credencial de Claude/ok",
+      "Sandbox/Skills de sbx/ok",
       "Configuración/Configuración global/ok",
       "Repos/Repos activos/ok",
     ]);

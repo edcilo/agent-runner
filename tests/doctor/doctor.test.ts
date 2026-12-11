@@ -53,6 +53,8 @@ function fakeDeps(overrides: Partial<DoctorDeps> = {}) {
     templates: async () => [],
     sandboxNetwork: async () => ({ exists: true, applied: [] }),
     mcpRegistry: async () => [],
+    repoSkills: async () => undefined,
+    sbxSkills: async () => [],
     sandboxMcp: async () => ({ exists: true, mode: "static", servers: [] }),
     sbxDiagnose: async () => "  ✓ Daemon — healthy\n  ✓ Authentication — authenticated",
     dispatchDiagnose: async () => {
@@ -119,6 +121,27 @@ describe("runDoctor: red del sandbox", () => {
     const checks = await runDoctor(deps, { ...options, sandboxTest: false });
 
     expect(checks).toContainEqual(expect.objectContaining({ section: "Sandbox", status: "fail", detail: "sbx no responde" }));
+  });
+});
+
+describe("runDoctor: skills", () => {
+  it("revisa las skills del repo y la carpeta de skills de sbx", async () => {
+    const { deps } = fakeDeps({
+      repoSkills: async () => [{ dir: "vacia", skillMd: undefined }],
+      sbxSkills: async () => ["global"],
+    });
+
+    const checks = await runDoctor(deps, { ...options, sandboxTest: false });
+
+    expect(checks.find((check) => check.name === "Skills del repo")).toMatchObject({ status: "warn" });
+    expect(checks.find((check) => check.name === "Skills de sbx")).toMatchObject({ status: "warn" });
+  });
+
+  it("sin skills en el repo no agrega ese chequeo", async () => {
+    const checks = await runDoctor(fakeDeps().deps, { ...options, sandboxTest: false });
+
+    expect(checks.some((check) => check.name === "Skills del repo")).toBe(false);
+    expect(checks.find((check) => check.name === "Skills de sbx")).toMatchObject({ status: "ok" });
   });
 });
 

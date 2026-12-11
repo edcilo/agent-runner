@@ -142,6 +142,7 @@ describe("doctor en inglés", () => {
       sbxSecrets: async () => "",
       macConfig: async () => ({ path: "/c.env", values: {}, runnerDir: "", runnerEnv: undefined }),
       repos: async () => [],
+      sbxSkills: async () => ["global-skill"],
     });
     expect([...new Set(checks.map((check) => check.section))]).toEqual(["Mac", "GitHub", "Sandbox", "Configuration", "Repos"]);
     expect(text(checks)).not.toMatch(SPANISH);
