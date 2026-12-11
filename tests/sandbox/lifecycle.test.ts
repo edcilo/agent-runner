@@ -14,7 +14,7 @@ const DAY = 24 * 60 * 60 * 1000;
 const NOW = Date.parse("2026-10-15T12:00:00Z");
 
 describe("recreateReason", () => {
-  const fresh = { createdAt: new Date(NOW - 2 * DAY).toISOString() };
+  const fresh = { createdAt: new Date(NOW - 2 * DAY).toISOString(), mcp: "static" as const };
 
   it("un sandbox reciente con la misma plantilla se reutiliza", () => {
     expect(recreateReason(fresh, { now: NOW, maxAgeDays: 7 })).toBeUndefined();
@@ -25,7 +25,7 @@ describe("recreateReason", () => {
   });
 
   it("se recrea si pasa de la antigüedad máxima", () => {
-    const old = { createdAt: new Date(NOW - 8 * DAY).toISOString() };
+    const old = { createdAt: new Date(NOW - 8 * DAY).toISOString(), mcp: "static" as const };
 
     expect(recreateReason(old, { now: NOW, maxAgeDays: 7 })).toMatch(/8 días/);
   });
@@ -40,6 +40,10 @@ describe("recreateReason", () => {
 
   it("una fecha inválida cuenta como sin metadatos", () => {
     expect(recreateReason({ createdAt: "ayer" }, { now: NOW, maxAgeDays: 7 })).toMatch(/metadatos/);
+  });
+
+  it("se recrea una vez si se creó con MCP dinámico (antes de --static-mcp none)", () => {
+    expect(recreateReason({ createdAt: fresh.createdAt }, { now: NOW, maxAgeDays: 7 })).toMatch(/MCP dinámico/);
   });
 });
 

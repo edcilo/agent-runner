@@ -22,6 +22,8 @@ export interface SandboxSettings {
   template?: string | undefined;
   /** Hosts que el sandbox puede alcanzar además de la política global de `sbx` (sin repetidos). */
   network?: string[] | undefined;
+  /** Servidores MCP registrados en la Mac (`sbx mcp add`) que se cargan en el sandbox (sin repetidos). */
+  mcp?: string[] | undefined;
 }
 
 export interface RepoConfig {
@@ -50,6 +52,7 @@ const login = z.string().regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/, { error: (
 const branch = z.string().regex(/^(?!\/)(?!.*\.\.)[^\s~^:?*[\\]+(?<![/.])$/, { error: () => c().branchName });
 const command = z.string().trim().min(1, { error: () => c().empty });
 const repoName = z.string().regex(/^[\w.-]+\/[\w.-]+$/, { error: () => c().ownerName });
+const mcpName = z.string().regex(/^[A-Za-z0-9][\w.-]*$/, { error: () => c().mcpName });
 const networkPattern = z.string().transform((raw, ctx) => {
   const parsed = parseNetworkPattern(raw);
   if ("pattern" in parsed) return parsed.pattern;
@@ -81,6 +84,7 @@ const schema = z
         image: command,
         template: command,
         network: z.array(networkPattern).transform((patterns) => [...new Set(patterns)]),
+        mcp: z.array(mcpName).transform((names) => [...new Set(names)]),
       })
       .partial()
       .default({}),

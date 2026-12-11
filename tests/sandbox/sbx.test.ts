@@ -51,6 +51,42 @@ describe("createSbxClient", () => {
     });
   });
 
+  describe("servidores MCP del sandbox", () => {
+    it("mcpServers lee los servidores cargados con sbx inspect", async () => {
+      const runner = fakeRunner(
+        when(["inspect"], { stdout: JSON.stringify({ name: "agent-x", mcp_mode: "static", mcp_servers: ["context7", "Notion"] }) }),
+      );
+
+      await expect(createSbxClient(runner).mcpServers("agent-x")).resolves.toEqual({ mode: "static", servers: ["context7", "notion"] });
+      expect(runner.calls.map(commandLine)).toEqual(["sbx inspect agent-x --json"]);
+    });
+
+    it("mcpServers sin servidores devuelve una lista vacía", async () => {
+      const runner = fakeRunner(when(["inspect"], { stdout: JSON.stringify({ name: "agent-x", mcp_mode: "dynamic" }) }));
+
+      await expect(createSbxClient(runner).mcpServers("agent-x")).resolves.toEqual({ mode: "dynamic", servers: [] });
+    });
+
+    it("mcpServers falla con un mensaje claro si la salida no es JSON", async () => {
+      const runner = fakeRunner(when(["inspect"], { stdout: "nope" }));
+
+      await expect(createSbxClient(runner).mcpServers("agent-x")).rejects.toThrow(/sbx inspect/);
+    });
+
+    it("loadMcp y unloadMcp conectan y desconectan un servidor del gateway del sandbox", async () => {
+      const runner = fakeRunner();
+      const client = createSbxClient(runner);
+
+      await client.loadMcp("agent-x", "context7");
+      await client.unloadMcp("agent-x", "notion");
+
+      expect(runner.calls.map(commandLine)).toEqual([
+        "sbx mcp load context7 --sandbox agent-x",
+        "sbx mcp unload notion --sandbox agent-x",
+      ]);
+    });
+  });
+
   describe("reglas de red del sandbox", () => {
     const rule = (over: Record<string, unknown>) => ({
       id: "r",
@@ -127,7 +163,7 @@ describe("createSbxClient", () => {
     await createSbxClient(runner).create("agent-issue-7", "/repos/docker-sandbox-test");
 
     expect(runner.calls.map(commandLine)).toEqual([
-      "sbx create --clone --name agent-issue-7 --pull missing claude /repos/docker-sandbox-test",
+      "sbx create --clone --name agent-issue-7 --pull missing --static-mcp none claude /repos/docker-sandbox-test",
     ]);
     expect(runner.calls[0]?.options?.timeoutMs).toBeGreaterThan(0);
   });
@@ -138,7 +174,7 @@ describe("createSbxClient", () => {
     await createSbxClient(runner).create("agent-x", "/repos/x", "agent-node");
 
     expect(runner.calls.map(commandLine)).toEqual([
-      "sbx create --clone --name agent-x -t agent-node --pull never claude /repos/x",
+      "sbx create --clone --name agent-x -t agent-node --pull never --static-mcp none claude /repos/x",
     ]);
   });
 

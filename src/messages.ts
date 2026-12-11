@@ -82,6 +82,7 @@ const es = {
     oneUser: "debe tener al menos un usuario",
     oneBranch: "debe tener al menos una rama",
     language: "debe ser en o es",
+    mcpName: "debe ser el nombre de un servidor registrado con sbx mcp add (letras, dígitos, ., _ y -)",
     networkPattern: (value: string) =>
       `"${value}" no es un patrón de red válido (host, *.dominio o host:puerto; sin esquema, ruta ni CIDR)`,
     networkTooBroad: (value: string) =>
@@ -119,6 +120,9 @@ const es = {
     columns: ["SANDBOX", "ESTADO", "REPOSITORIO", "CREADO", "ANTIGÜEDAD"],
     invalidName: (name: string) => `El nombre de sandbox "${name}" no es válido`,
     policyNotJson: (name: string) => `\`sbx policy ls ${name} --json\` no devolvió JSON válido`,
+    inspectNotJson: (name: string) => `\`sbx inspect ${name} --json\` no devolvió JSON válido`,
+    mcpDynamic: (name: string) =>
+      `el sandbox ${name} tiene MCP dinámico (cualquier agente podría agregar servidores registrados en la Mac); \`agent-runner sandbox reset\` lo recrea con --static-mcp none`,
     noClaudeCredential:
       "sbx no encuentra la credencial de Claude (secret 'anthropic'). Si el runner corre como servicio, " +
       "verifica SessionCreate=false en su plist de LaunchAgent: agent-runner doctor <owner/repo> lo comprueba.",
@@ -238,6 +242,7 @@ const en: typeof es = {
     oneUser: "must have at least one user",
     oneBranch: "must have at least one branch",
     language: "must be en or es",
+    mcpName: "must be the name of a server registered with sbx mcp add (letters, digits, ., _ and -)",
     networkPattern: (value) =>
       `"${value}" is not a valid network pattern (host, *.domain or host:port; no scheme, path or CIDR)`,
     networkTooBroad: (value) =>
@@ -275,6 +280,9 @@ const en: typeof es = {
     columns: ["SANDBOX", "STATUS", "REPOSITORY", "CREATED", "AGE"],
     invalidName: (name) => `Invalid sandbox name "${name}"`,
     policyNotJson: (name) => `\`sbx policy ls ${name} --json\` didn't return valid JSON`,
+    inspectNotJson: (name) => `\`sbx inspect ${name} --json\` didn't return valid JSON`,
+    mcpDynamic: (name) =>
+      `sandbox ${name} has dynamic MCP (any agent could add servers registered on the Mac); \`agent-runner sandbox reset\` recreates it with --static-mcp none`,
     noClaudeCredential:
       "sbx can't find the Claude credential (secret 'anthropic'). If the runner runs as a service, check " +
       "SessionCreate=false in its LaunchAgent plist: agent-runner doctor <owner/repo> checks it.",

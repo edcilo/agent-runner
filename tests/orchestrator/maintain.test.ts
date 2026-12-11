@@ -17,7 +17,7 @@ function setup({
   sandboxes = [OWN, "edcilo-notes", "agent-otro-repo", "agent-issue-7"],
   logs = [] as { name: string; ageDays: number }[],
   work = [] as { name: string; ageDays: number; dir?: boolean }[],
-  meta = undefined as { createdAt: string } | undefined,
+  meta = undefined as { createdAt: string; mcp?: "static" } | undefined,
 } = {}) {
   const removedPaths: string[] = [];
   const entries: Record<string, { name: string; path: string; mtimeMs: number; isDirectory: boolean }[]> = {
@@ -100,7 +100,7 @@ describe("maintain: limpieza", () => {
   });
 
   it("un sandbox reciente se conserva: solo se detiene y se le quita el token", async () => {
-    const { deps } = setup({ meta: { createdAt: new Date(NOW - 2 * DAY).toISOString() } });
+    const { deps } = setup({ meta: { createdAt: new Date(NOW - 2 * DAY).toISOString(), mcp: "static" } });
 
     const report = await maintain(deps, { dryRun: false });
 
@@ -109,6 +109,15 @@ describe("maintain: limpieza", () => {
     expect(deps.sbx.remove).not.toHaveBeenCalled();
     expect(deps.sbx.removeSecret).toHaveBeenCalledWith(OWN);
     expect(deps.sbx.stop).toHaveBeenCalledWith(OWN);
+  });
+
+  it("un sandbox reciente creado con MCP dinámico se elimina: el agente podría agregar servidores", async () => {
+    const { deps } = setup({ meta: { createdAt: new Date(NOW - 2 * DAY).toISOString() } });
+
+    const report = await maintain(deps, { dryRun: false });
+
+    expect(report.sandboxes).toEqual([OWN]);
+    expect(deps.sbx.remove).toHaveBeenCalledWith(OWN);
   });
 
   it("sin sandbox del repositorio no hace nada con sandboxes", async () => {

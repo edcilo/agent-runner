@@ -142,6 +142,31 @@ workflows:
     });
   });
 
+  describe("sandbox.mcp", () => {
+    const withMcp = (list: string) => `${minimal}sandbox:\n  mcp: ${list}\n`;
+
+    it("sin la clave no hay servidores MCP", () => {
+      expect(parseRepoConfig(minimal).sandbox.mcp).toBeUndefined();
+    });
+
+    it("acepta nombres de servidores registrados con sbx mcp add, sin repetidos", () => {
+      expect(parseRepoConfig(withMcp("[context7, notion, my_docs.v2, context7]")).sandbox.mcp).toEqual([
+        "context7",
+        "notion",
+        "my_docs.v2",
+      ]);
+    });
+
+    it.each([
+      ["una URL", '["https://mcp.context7.com/mcp"]'],
+      ["espacios", '["mi server"]'],
+      ["un guion al inicio", '["-x"]'],
+      ["un valor vacío", '[""]'],
+    ])("rechaza un nombre con %s", (_caso, list) => {
+      expect(() => parseRepoConfig(withMcp(list))).toThrow(/sandbox\.mcp\.0: .*sbx mcp add/);
+    });
+  });
+
   it("rechaza claves desconocidas para detectar errores de escritura", () => {
     expect(() => parseRepoConfig(`${minimal}alowlist: [x]`)).toThrow(/alowlist/);
     expect(() => parseRepoConfig(`${minimal}agent:\n  modelo: x`)).toThrow(/modelo/);

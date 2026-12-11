@@ -7,6 +7,8 @@ export interface SandboxMeta {
   createdAt: string;
   /** Plantilla propia con la que se creó; sin ella, la imagen estándar. */
   template?: string;
+  /** `static`: creado con `--static-mcp none`. Sin la marca, es anterior y tiene MCP dinámico. */
+  mcp?: "static";
 }
 
 export interface SandboxState {
@@ -31,6 +33,8 @@ export function recreateReason(
   if (!meta || Number.isNaN(createdAt)) return m.noMeta;
   const ageDays = Math.floor((now - createdAt) / DAY_MS);
   if (ageDays >= maxAgeDays) return m.tooOld(ageDays, maxAgeDays);
+  // En modo dinámico el agente puede agregar con `mcp-add` cualquier servidor registrado en la Mac.
+  if (meta.mcp !== "static") return m.mcpDynamic;
   if ((meta.template ?? "") !== (template ?? "")) {
     return m.templateChanged(meta.template ?? m.standard, template ?? m.standard);
   }

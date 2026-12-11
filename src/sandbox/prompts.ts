@@ -12,7 +12,7 @@ export interface PromptContext {
   /** Rutas que el agente no debe modificar salvo petición explícita (`agent.protectedPaths`). */
   protectedPaths: string[];
   /** Entorno del repositorio: dependencias y cómo ejecutar/verificar (`sandbox.*`). */
-  sandbox: Pick<SandboxSettings, "setup" | "verify" | "image">;
+  sandbox: Pick<SandboxSettings, "setup" | "verify" | "image" | "mcp">;
   /** Ruta del clon dentro del sandbox (igual a la de la copia espejo en el host). */
   workspace: string;
   /** Ruta de TASK.md dentro del sandbox. */
@@ -107,5 +107,10 @@ export function buildClaudeCommand(
     "--dangerously-skip-permissions",
     "--max-turns",
     String(maxTurns),
+    // El gateway expone `<servidor>-revoke-auth`, que borra el OAuth guardado en la Mac. No es un
+    // límite (el agente puede llamar al gateway con curl), pero evita usarlo por error.
+    ...(ctx.sandbox.mcp?.length
+      ? ["--disallowedTools", ...ctx.sandbox.mcp.map((server) => `mcp__mcp-gateway__${server}-revoke-auth`)]
+      : []),
   ];
 }
