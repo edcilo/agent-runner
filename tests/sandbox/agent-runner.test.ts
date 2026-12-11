@@ -64,6 +64,10 @@ function setup(
     setup?: Partial<CommandResult>;
     /** Sin lugar libre tras la espera. */
     busy?: boolean;
+    /** Reglas de red propias que ya tiene el sandbox. */
+    network?: string[];
+    /** Error de sbx al agregar reglas de red. */
+    networkError?: string;
   } = {},
 ) {
   const calls: string[] = [];
@@ -90,6 +94,12 @@ function setup(
     stop: vi.fn(async (name: string) => void calls.push(`stop ${name}`)),
     removeSecret: vi.fn(async (name: string) => void calls.push(`secret-rm ${name}`)),
     listDetailed: vi.fn(async () => []),
+    networkRules: vi.fn(async () => (calls.push("network-ls"), overrides.network ?? [])),
+    allowNetwork: vi.fn(async (_name: string, patterns: string[]) => {
+      calls.push(`network-allow ${patterns.join(",")}`);
+      if (overrides.networkError) throw new Error(overrides.networkError);
+    }),
+    removeNetwork: vi.fn(async (_name: string, pattern: string) => void calls.push(`network-rm ${pattern}`)),
   };
   const deps: SandboxAgentDeps = {
     sbx,
@@ -198,6 +208,57 @@ describe("createSandboxAgent: identidad de git", () => {
     await expect(createSandboxAgent(deps, options).run(input)).rejects.toThrow("Bad credentials");
     expect(deps.acquireSlot).not.toHaveBeenCalled();
     expect(sbx.create).not.toHaveBeenCalled();
+  });
+});
+
+describe("createSandboxAgent: sandbox.network", () => {
+  const input = { task, taskFile: "/work/issue-12/TASK.md" };
+  const withNetwork = { ...options, sandbox: { setup: "npm install", network: ["jestjs.io", "www.i18next.com"] } };
+
+  it("sincroniza las reglas después de preparar el sandbox y antes del setup", async () => {
+    const { deps, calls } = setup({ network: ["www.i18next.com", "viejo.example.com"] });
+
+    await expect(createSandboxAgent(deps, withNetwork).run(input)).resolves.toMatchObject({ status: "success" });
+
+    const order = [
+      "git config --global user.email 1234+edcilo@users.noreply.github.com",
+      "network-ls",
+      "network-allow jestjs.io",
+      "network-rm viejo.example.com",
+      "setup npm install",
+      "claude",
+    ];
+    expect(order.map((step) => calls.indexOf(step)).every((index) => index >= 0)).toBe(true);
+    expect(order.map((step) => calls.indexOf(step))).toEqual([...order.map((step) => calls.indexOf(step))].sort((a, b) => a - b));
+  });
+
+  it("también al reutilizar el sandbox, después del reinicio", async () => {
+    const { deps, calls } = setup({ existing: [NAME], meta: { createdAt: new Date(NOW - DAY).toISOString() } });
+
+    await createSandboxAgent(deps, withNetwork).run(input);
+
+    expect(calls.indexOf("reset")).toBeLessThan(calls.indexOf("network-ls"));
+  });
+
+  it("sin sandbox.network no lee ni cambia reglas", async () => {
+    const { deps, calls } = setup();
+
+    await createSandboxAgent(deps, options).run(input);
+
+    expect(calls.some((call) => call.startsWith("network"))).toBe(false);
+  });
+
+  it("si sbx rechaza una regla, falla con setup_failed sin setup ni Claude y libera el sandbox", async () => {
+    const { deps, calls } = setup({ networkError: "invalid network pattern" });
+
+    const outcome = await createSandboxAgent(deps, withNetwork).run(input);
+
+    expect(outcome).toMatchObject({ status: "failure", kind: "setup_failed" });
+    expect(outcome.status === "failure" && outcome.reason).toMatch(/sandbox\.network.*invalid network pattern/s);
+    expect(outcome.status === "failure" && outcome.hint).toMatch(/sandbox\.network/);
+    expect(calls).not.toContain("setup npm install");
+    expect(calls).not.toContain("claude");
+    expect(calls.slice(-3)).toEqual(["release", `secret-rm ${NAME}`, `stop ${NAME}`]);
   });
 });
 

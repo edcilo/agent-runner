@@ -131,6 +131,10 @@ const es = {
     setupTimeout: (minutes: number) => `superó el tiempo límite (${minutes} min)`,
     setupExit: (code: number | null) => `terminó con código ${code}`,
     setupFailed: (setup: string, why: string) => `La preparación del entorno (\`${setup}\`) ${why}; el agente no se ejecutó.`,
+    networkFailed: (detail: string) =>
+      `No se pudieron aplicar las reglas de \`sandbox.network\` al sandbox (${detail}); el agente no se ejecutó.`,
+    networkHint:
+      "Revisa los patrones de `sandbox.network` en `.github/agent-runner.yml` y que `sbx` funcione en la Mac (`agent-runner doctor`); luego vuelve a poner `agent:ready`.",
     timeout: (minutes: number) => `El agente superó el tiempo límite (${minutes} min)`,
     invalidOutput: (code: number | null) => `La salida de Claude no es válida (código ${code})`,
     noPr: (branch: string) => `El agente terminó sin abrir un PR para \`${branch}\``,
@@ -243,6 +247,8 @@ const es = {
     recreate: (issue: number, name: string, code: number | null, stderr: string) =>
       `#${issue}: se recrea ${name}: el reinicio falló (${code}): ${stderr}`,
     setupFailed: (issue: number, why: string) => `#${issue}: setup ${why}`,
+    network: (issue: number, added: string, removed: string) => `#${issue}: red del sandbox: +[${added}] -[${removed}]`,
+    networkFailed: (issue: number, detail: string) => `#${issue}: no se aplicaron las reglas de red: ${detail}`,
     stopFailed: (name: string, message: string) => `no se pudo detener ${name}: ${message}`,
     fullLog: (issue: number, path: string) => `#${issue}: log completo en ${path}`,
     fullLogFailed: (issue: number, message: string) => `#${issue}: no se pudo escribir el log completo: ${message}`,
@@ -425,6 +431,9 @@ const en: typeof es = {
     setupTimeout: (minutes) => `timed out (${minutes} min)`,
     setupExit: (code) => `exited with code ${code}`,
     setupFailed: (setup, why) => `Environment setup (\`${setup}\`) ${why}; the agent didn't run.`,
+    networkFailed: (detail) => `Couldn't apply the \`sandbox.network\` rules to the sandbox (${detail}); the agent didn't run.`,
+    networkHint:
+      "Check the `sandbox.network` patterns in `.github/agent-runner.yml` and that `sbx` works on the Mac (`agent-runner doctor`); then add `agent:ready` again.",
     timeout: (minutes) => `The agent timed out (${minutes} min)`,
     invalidOutput: (code) => `Claude's output is not valid (code ${code})`,
     noPr: (branch) => `The agent finished without opening a PR for \`${branch}\``,
@@ -518,6 +527,8 @@ const en: typeof es = {
     releaseSlot: (issue, message) => `#${issue}: couldn't release the slot: ${message}`,
     recreate: (issue, name, code, stderr) => `#${issue}: recreating ${name}: the reset failed (${code}): ${stderr}`,
     setupFailed: (issue, why) => `#${issue}: setup ${why}`,
+    network: (issue, added, removed) => `#${issue}: sandbox network: +[${added}] -[${removed}]`,
+    networkFailed: (issue, detail) => `#${issue}: network rules not applied: ${detail}`,
     stopFailed: (name, message) => `couldn't stop ${name}: ${message}`,
     fullLog: (issue, path) => `#${issue}: full log at ${path}`,
     fullLogFailed: (issue, message) => `#${issue}: couldn't write the full log: ${message}`,

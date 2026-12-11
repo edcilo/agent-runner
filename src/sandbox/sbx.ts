@@ -23,6 +23,20 @@ export interface SbxClient {
   removeSecret(name: string): Promise<void>;
   list(): Promise<string[]>;
   listDetailed(): Promise<{ name: string; status: string }[]>;
+  /** Hosts de las reglas `allow` agregadas a este sandbox (sin las del kit de sbx ni las globales). */
+  networkRules(name: string): Promise<string[]>;
+  /** Permite estos hosts solo en este sandbox (idempotente en sbx). */
+  allowNetwork(name: string, patterns: string[]): Promise<void>;
+  /** Quita la regla de este host del sandbox. */
+  removeNetwork(name: string, pattern: string): Promise<void>;
+}
+
+interface PolicyRule {
+  scope?: string;
+  decision?: string;
+  editable?: boolean;
+  resources?: string[];
+  provenance?: { created_via?: string };
 }
 
 const TIMEOUTS = { create: 300_000, short: 60_000, remove: 120_000 };
@@ -98,5 +112,33 @@ export function createSbxClient(runner: CommandRunner): SbxClient {
     },
 
     listDetailed,
+
+    async networkRules(name) {
+      const { stdout } = await sbx(["policy", "ls", name, "--json"]);
+      let rules: PolicyRule[];
+      try {
+        rules = (JSON.parse(stdout) as { rules?: PolicyRule[] }).rules ?? [];
+      } catch {
+        throw new Error(cliMessages().sandbox.policyNotJson(name));
+      }
+      return rules
+        .filter(
+          (rule) =>
+            rule.scope === `sandbox:${name}` &&
+            rule.decision === "allow" &&
+            rule.editable === true &&
+            rule.provenance?.created_via === "added",
+        )
+        .flatMap((rule) => rule.resources ?? [])
+        .map((resource) => resource.toLowerCase());
+    },
+
+    async allowNetwork(name, patterns) {
+      await sbx(["policy", "allow", "network", patterns.join(","), "--sandbox", name]);
+    },
+
+    async removeNetwork(name, pattern) {
+      await sbx(["policy", "rm", "network", "--sandbox", name, "--resource", pattern, "-f"]);
+    },
   };
 }

@@ -51,6 +51,76 @@ describe("createSbxClient", () => {
     });
   });
 
+  describe("reglas de red del sandbox", () => {
+    const rule = (over: Record<string, unknown>) => ({
+      id: "r",
+      scope: "sandbox:agent-x",
+      decision: "allow",
+      resources: ["jestjs.io"],
+      editable: true,
+      provenance: { created_via: "added" },
+      ...over,
+    });
+    const policy = JSON.stringify({
+      rules: [
+        rule({ id: "global", scope: "global", resources: ["registry.npmjs.org:443"] }),
+        rule({ id: "kit", resources: ["api.anthropic.com:443"], editable: false, provenance: { created_via: "provisioned" } }),
+        rule({ id: "a", resources: ["www.i18next.com"] }),
+        rule({ id: "b", resources: ["React.i18next.com:443"] }),
+        rule({ id: "deny", decision: "deny", resources: ["evil.example.com"] }),
+        rule({ id: "otro", scope: "sandbox:agent-y", resources: ["otro.example.com"] }),
+      ],
+    });
+
+    it("networkRules lee solo las reglas allow agregadas al sandbox, en minúsculas", async () => {
+      const runner = fakeRunner(when(["policy", "ls"], { stdout: policy }));
+
+      await expect(createSbxClient(runner).networkRules("agent-x")).resolves.toEqual([
+        "www.i18next.com",
+        "react.i18next.com:443",
+      ]);
+      expect(runner.calls.map(commandLine)).toEqual(["sbx policy ls agent-x --json"]);
+    });
+
+    it("networkRules sin reglas devuelve una lista vacía", async () => {
+      const runner = fakeRunner(when(["policy", "ls"], { stdout: '{"rules":[]}' }));
+
+      await expect(createSbxClient(runner).networkRules("agent-x")).resolves.toEqual([]);
+    });
+
+    it("networkRules falla con un mensaje claro si la salida no es JSON", async () => {
+      const runner = fakeRunner(when(["policy", "ls"], { stdout: "no json" }));
+
+      await expect(createSbxClient(runner).networkRules("agent-x")).rejects.toThrow(/sbx policy ls/);
+    });
+
+    it("allowNetwork agrega todas las reglas en una sola llamada, limitada al sandbox", async () => {
+      const runner = fakeRunner();
+
+      await createSbxClient(runner).allowNetwork("agent-x", ["jestjs.io", "*.callstack.com"]);
+
+      expect(runner.calls.map(commandLine)).toEqual([
+        "sbx policy allow network jestjs.io,*.callstack.com --sandbox agent-x",
+      ]);
+    });
+
+    it("removeNetwork quita una regla del sandbox sin pedir confirmación", async () => {
+      const runner = fakeRunner();
+
+      await createSbxClient(runner).removeNetwork("agent-x", "jestjs.io");
+
+      expect(runner.calls.map(commandLine)).toEqual([
+        "sbx policy rm network --sandbox agent-x --resource jestjs.io -f",
+      ]);
+    });
+
+    it("allowNetwork propaga el error de sbx", async () => {
+      const runner = fakeRunner(when(["policy", "allow"], { exitCode: 1, stderr: "invalid network pattern" }));
+
+      await expect(createSbxClient(runner).allowNetwork("agent-x", ["x"])).rejects.toThrow(/invalid network pattern/);
+    });
+  });
+
   it("create usa clone mode, pull missing y el agente claude", async () => {
     const runner = fakeRunner();
 

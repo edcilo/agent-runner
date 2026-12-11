@@ -118,6 +118,7 @@ const es = {
     none: "No hay sandboxes del agente.",
     columns: ["SANDBOX", "ESTADO", "REPOSITORIO", "CREADO", "ANTIGÜEDAD"],
     invalidName: (name: string) => `El nombre de sandbox "${name}" no es válido`,
+    policyNotJson: (name: string) => `\`sbx policy ls ${name} --json\` no devolvió JSON válido`,
     noClaudeCredential:
       "sbx no encuentra la credencial de Claude (secret 'anthropic'). Si el runner corre como servicio, " +
       "verifica SessionCreate=false en su plist de LaunchAgent: agent-runner doctor <owner/repo> lo comprueba.",
@@ -273,6 +274,7 @@ const en: typeof es = {
     none: "The agent has no sandboxes.",
     columns: ["SANDBOX", "STATUS", "REPOSITORY", "CREATED", "AGE"],
     invalidName: (name) => `Invalid sandbox name "${name}"`,
+    policyNotJson: (name) => `\`sbx policy ls ${name} --json\` didn't return valid JSON`,
     noClaudeCredential:
       "sbx can't find the Claude credential (secret 'anthropic'). If the runner runs as a service, check " +
       "SessionCreate=false in its LaunchAgent plist: agent-runner doctor <owner/repo> checks it.",
