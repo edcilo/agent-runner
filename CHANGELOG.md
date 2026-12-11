@@ -6,6 +6,26 @@ Versions before 1.0.0 were installed from the repository's tags and were never p
 
 ## [Unreleased]
 
+### Added
+
+- `sandbox.network` in `.github/agent-runner.yml`: hosts the repo's sandbox can reach besides the `sbx` global policy. They're applied on every task, so they survive the sandbox being recreated, and patterns that open too much (`*`, `**`, `*.com`) are rejected. `network: []` removes them.
+- `sandbox.mcp`: remote MCP servers registered on the Mac with `sbx mcp add` that the agent can use. They're loaded into the sandbox on every task, and the agent's rules tell it to treat what they return as data and not to write or act outside the repo through them unless the task asks.
+- `agent-runner runner repath`: after changing Node versions, writes the terminal's `PATH` to every runner's `.path` and restarts its service. It skips runners with a job in progress (or waits with `--wait`) and refuses when the `PATH` comes from `npx`.
+- `doctor owner/repo` checks `sandbox.network` against the sandbox's rules (and warns about rules added by hand), each `sandbox.mcp` server, the repo's skills in `.claude/skills/`, `.claude/` in `agent.protectedPaths`, and the `node` and `agent-runner` the runner runs. `doctor` without a repo checks the Node of every runner and that the `sbx` skills folder is empty.
+- Documentation: the configuration guide covers `sandbox.network`, `sandbox.mcp` and the repo's skills; the README has a "Change the Node version" section; the security model and troubleshooting cover the network, MCP servers, skills and Node changes.
+
+### Changed
+
+- `agent.protectedPaths` defaults to `[".github/", ".claude/"]`, and `init` writes both, so the agent leaves its own skills and settings alone unless the task asks. Existing configs keep their value; `doctor` warns and prints the line to paste.
+- `MANUAL.md` explains `sandbox.network` and `sandbox.mcp` to task authors. `doctor` reports it as outdated: running `init` again opens a PR with the new version, which is optional.
+- `sandbox.network` and `sandbox.mcp` need this version on the Mac: older CLIs reject the unknown keys.
+
+### Security
+
+- Sandboxes are created with a static MCP gateway. Before, the agent could add any MCP server registered on the Mac to its sandbox. Existing sandboxes are recreated on their next task or by maintenance.
+- Local MCP servers, which would run on the Mac outside the sandbox, are refused.
+- The agent no longer gets the claude.ai connectors of the Claude account (mail, drive, calendar…), and can't revoke the authorization of an MCP server.
+
 ## [1.0.2] - 2026-12-07
 
 ### Changed

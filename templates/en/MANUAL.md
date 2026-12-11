@@ -54,7 +54,8 @@ The agent **only knows what you write here** and what's in the repository's code
 - **Criteria with concrete input and output examples:** "`slugify("Hello World")` returns `hello-world`" is better than "converts the text correctly".
 - **Ask for tests in the criteria:** for example, "There are tests for the cases in the criteria and they pass".
 - **One task, one PR.** If the task is large, split it into several issues: the agent has a limit of {{timeoutMinutes}} min per run.
-- **Don't ask for changes in `.github/workflows/`:** the agent's token can't modify them and the push would fail. The paths in `agent.protectedPaths` (by default, `.github/`) are only changed if the task explicitly asks for it, and you'd have to review those changes with special care.
+- **Don't ask for changes in `.github/workflows/`:** the agent's token can't modify them and the push would fail. The paths in `agent.protectedPaths` (by default, `.github/` and `.claude/`) are only changed if the task explicitly asks for it, and you'd have to review those changes with special care.
+- **Websites and MCP servers:** the agent only reaches the sites `sbx` allows and those in `sandbox.network`, and only uses the MCP servers in `sandbox.mcp` (in `.github/agent-runner.yml`). If the task needs another one, add it there before launching it. It treats what an MCP server returns as data, and doesn't use it to write outside the repository unless the task explicitly asks for it.
 - **If "How to verify" doesn't pass,** the agent opens the PR **as a draft** and the task is marked as failed (*Blocked*).
 
 ### Full example
@@ -158,7 +159,7 @@ The failure comment always includes the **reason** and **what to do**. The most 
 | Reason | What to do |
 |---|---|
 | **Missing sections** | Complete the listed sections and add `agent:ready` again. |
-| **Environment setup failed** (`setup_failed`) | Check the output in the comment and `sandbox.setup` in `.github/agent-runner.yml`. If the sandbox is in a bad state, run `agent-runner sandbox reset`. Add `agent:ready` again. |
+| **Environment setup failed** (`setup_failed`) | Check the output in the comment and `sandbox.setup`, `sandbox.network` or `sandbox.mcp` in `.github/agent-runner.yml` (the comment says which one failed). If the sandbox is in a bad state, run `agent-runner sandbox reset`. Add `agent:ready` again. |
 | **The repository is public** | The agent only works on private repositories. Make the repo private and add `agent:ready` again. |
 | **Target branch missing or invalid** | Fix the **Target branch** field (or leave it empty) and add `agent:ready` again. |
 | **The PR targets another branch** (`wrong_base`) | Change the PR's base (`gh pr edit <n> --base <branch>`) or add `agent:ready` again so the agent fixes it. |
