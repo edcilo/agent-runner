@@ -104,6 +104,7 @@ function setup(
       if (overrides.networkError) throw new Error(overrides.networkError);
     }),
     removeNetwork: vi.fn(async (_name: string, pattern: string) => void calls.push(`network-rm ${pattern}`)),
+    mcpRegistry: vi.fn(async () => [{ name: "context7", type: "remote", status: "ready" }]),
     mcpServers: vi.fn(async () => (calls.push("mcp-ls"), { mode: "static", servers: overrides.mcp ?? [] })),
     loadMcp: vi.fn(async (_name: string, server: string) => {
       calls.push(`mcp-load ${server}`);

@@ -52,6 +52,8 @@ function fakeDeps(overrides: Partial<DoctorDeps> = {}) {
     runners: async () => [{ name: "mac-agent", status: "online", busy: false, labels: ["agent"] }],
     templates: async () => [],
     sandboxNetwork: async () => ({ exists: true, applied: [] }),
+    mcpRegistry: async () => [],
+    sandboxMcp: async () => ({ exists: true, mode: "static", servers: [] }),
     sbxDiagnose: async () => "  ✓ Daemon — healthy\n  ✓ Authentication — authenticated",
     dispatchDiagnose: async () => {
       calls.push("dispatch");
@@ -117,6 +119,38 @@ describe("runDoctor: red del sandbox", () => {
     const checks = await runDoctor(deps, { ...options, sandboxTest: false });
 
     expect(checks).toContainEqual(expect.objectContaining({ section: "Sandbox", status: "fail", detail: "sbx no responde" }));
+  });
+});
+
+describe("runDoctor: MCP", () => {
+  it("revisa cada servidor de sandbox.mcp contra el registro de la Mac", async () => {
+    const { deps } = fakeDeps({
+      files: async () => ({
+        input: {
+          repo: REPO,
+          defaultBranch: "main",
+          config: { found: true, base: "main", baseExists: true },
+          planned: [{ path: ".github/workflows/agent-diagnose.yml", content: "", action: "keep" }],
+          initPr: undefined,
+        },
+        template: undefined,
+        mcp: ["notion", "linear"],
+      }),
+      mcpRegistry: async () => [{ name: "notion", type: "remote", status: "ready" }],
+    });
+
+    const checks = await runDoctor(deps, { ...options, sandboxTest: false });
+
+    expect(checks.find((check) => check.name === "MCP notion")).toMatchObject({ status: "ok" });
+    expect(checks.find((check) => check.name === "MCP linear")).toMatchObject({ status: "fail" });
+  });
+
+  it("avisa de un sandbox con MCP dinámico aunque el repo no declare servidores", async () => {
+    const { deps } = fakeDeps({ sandboxMcp: async () => ({ exists: true, mode: "dynamic", servers: [] }) });
+
+    const checks = await runDoctor(deps, { ...options, sandboxTest: false });
+
+    expect(checks.find((check) => check.name === "MCP del sandbox")).toMatchObject({ status: "warn" });
   });
 });
 

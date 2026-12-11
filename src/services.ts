@@ -726,6 +726,7 @@ export async function doctorCommand({ repo, sandboxTest }: { repo: string | unde
         template: config.sandbox.template,
         workflowsRepo: config.workflows.repo,
         network: config.sandbox.network,
+        mcp: config.sandbox.mcp,
       };
     },
     async secretNames() {
@@ -827,6 +828,13 @@ export async function doctorCommand({ repo, sandboxTest }: { repo: string | unde
       const name = repoSandboxName(ref.owner, ref.repo);
       if (!(await sbx.list()).includes(name)) return { exists: false, applied: [] };
       return { exists: true, applied: await sbx.networkRules(name) };
+    },
+    mcpRegistry: () => createSbxClient(runner).mcpRegistry(),
+    async sandboxMcp() {
+      const sbx = createSbxClient(runner);
+      const name = repoSandboxName(ref.owner, ref.repo);
+      if (!(await sbx.list()).includes(name)) return { exists: false, mode: "", servers: [] };
+      return { exists: true, ...(await sbx.mcpServers(name)) };
     },
     async sbxDiagnose() {
       // sbx diagnose sale con error si algo falla; lo que importa es su salida.

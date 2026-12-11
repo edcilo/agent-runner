@@ -9,6 +9,7 @@ import {
   fileChecks,
   githubChecks,
   macConfigChecks,
+  mcpChecks,
   networkCheck,
   runnerLocalChecks,
   runnerRemoteCheck,
@@ -24,6 +25,8 @@ import {
   type RemoteRunner,
   type RunnerLocalInput,
   type SandboxNetworkState,
+  type McpRegistryEntry,
+  type SandboxMcpState,
   type TemplateImage,
   type TokenTest,
 } from "./checks.js";
@@ -52,6 +55,8 @@ export interface DoctorDeps {
     workflowsRepo?: string;
     /** `sandbox.network` del config; undefined sin la clave o si no se pudo leer. */
     network?: string[] | undefined;
+    /** `sandbox.mcp` del config; undefined sin la clave o si no se pudo leer. */
+    mcp?: string[] | undefined;
   }>;
   secretNames(): Promise<string[]>;
   /** Issue "Rotar tokens del agente" abierto, si lo hay. */
@@ -69,6 +74,10 @@ export interface DoctorDeps {
   templates(): Promise<TemplateImage[]>;
   /** Reglas de red propias del sandbox del repo (`agent-<repo>`). */
   sandboxNetwork(): Promise<SandboxNetworkState>;
+  /** Servidores MCP registrados en la Mac (`sbx mcp ls`). */
+  mcpRegistry(): Promise<McpRegistryEntry[]>;
+  /** Modo de MCP del sandbox del repo y servidores cargados. */
+  sandboxMcp(): Promise<SandboxMcpState>;
   /** Salida de `sbx diagnose` (stdout y stderr). */
   sbxDiagnose(): Promise<string>;
   /** Lanza `agent-diagnose.yml` con la prueba del token. */
@@ -125,6 +134,11 @@ export async function runDoctor(deps: DoctorDeps, options: DoctorOptions): Promi
     const check = networkCheck(files?.network, state);
     return check ? [check] : [];
   });
+  await section(
+    m.sections.sandbox,
+    async () => ({ registry: files?.mcp?.length ? await deps.mcpRegistry() : [], sandbox: await deps.sandboxMcp() }),
+    ({ registry, sandbox }) => mcpChecks(files?.mcp, registry, sandbox),
+  );
   if (files?.template !== undefined) {
     await section(m.sections.sandbox, deps.templates, (images) => [templateCheck(files.template, images)!]);
   }

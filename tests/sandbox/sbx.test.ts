@@ -73,6 +73,29 @@ describe("createSbxClient", () => {
       await expect(createSbxClient(runner).mcpServers("agent-x")).rejects.toThrow(/sbx inspect/);
     });
 
+    it("mcpRegistry lee los servidores registrados en la Mac con su tipo y estado", async () => {
+      const runner = fakeRunner(
+        when(["mcp", "ls"], {
+          stdout: JSON.stringify([
+            { name: "local-x", transport: "local stdio", status: "ready", type: "local" },
+            { name: "Context7", transport: "remote http", status: "needs-auth", type: "remote", next_step: "sbx mcp auth context7" },
+          ]),
+        }),
+      );
+
+      await expect(createSbxClient(runner).mcpRegistry()).resolves.toEqual([
+        { name: "local-x", type: "local", status: "ready" },
+        { name: "context7", type: "remote", status: "needs-auth" },
+      ]);
+      expect(runner.calls.map(commandLine)).toEqual(["sbx mcp ls --json"]);
+    });
+
+    it("mcpRegistry sin servidores registrados devuelve una lista vacía", async () => {
+      const runner = fakeRunner(when(["mcp", "ls"], { stdout: "No MCP servers registered\n" }));
+
+      await expect(createSbxClient(runner).mcpRegistry()).resolves.toEqual([]);
+    });
+
     it("loadMcp y unloadMcp conectan y desconectan un servidor del gateway del sandbox", async () => {
       const runner = fakeRunner();
       const client = createSbxClient(runner);

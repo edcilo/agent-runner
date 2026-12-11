@@ -29,11 +29,19 @@ export interface SbxClient {
   allowNetwork(name: string, patterns: string[]): Promise<void>;
   /** Quita la regla de este host del sandbox. */
   removeNetwork(name: string, pattern: string): Promise<void>;
+  /** Servidores MCP registrados en la Mac (`sbx mcp ls`): `type` local o remote, `status` ready o needs-auth. */
+  mcpRegistry(): Promise<McpServerInfo[]>;
   /** Modo de MCP del sandbox (`static` o `dynamic`) y servidores cargados en su gateway. */
   mcpServers(name: string): Promise<{ mode: string; servers: string[] }>;
   /** Conecta un servidor registrado en la Mac (`sbx mcp add`) al gateway del sandbox. */
   loadMcp(name: string, server: string): Promise<void>;
   unloadMcp(name: string, server: string): Promise<void>;
+}
+
+export interface McpServerInfo {
+  name: string;
+  type: string;
+  status: string;
 }
 
 interface PolicyRule {
@@ -148,6 +156,17 @@ export function createSbxClient(runner: CommandRunner): SbxClient {
 
     async removeNetwork(name, pattern) {
       await sbx(["policy", "rm", "network", "--sandbox", name, "--resource", pattern, "-f"]);
+    },
+
+    async mcpRegistry() {
+      const { stdout } = await sbx(["mcp", "ls", "--json"]);
+      // Sin servidores, sbx responde con texto ("No MCP servers registered") en lugar de JSON.
+      if (!stdout.trim().startsWith("[")) return [];
+      return (JSON.parse(stdout) as McpServerInfo[]).map(({ name, type, status }) => ({
+        name: name.toLowerCase(),
+        type,
+        status,
+      }));
     },
 
     async mcpServers(name) {

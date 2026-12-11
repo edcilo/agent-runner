@@ -558,6 +558,54 @@ export function sbxCheck(diagnose: string): Check {
   };
 }
 
+// --- MCP (`sandbox.mcp`) ---
+
+export interface McpRegistryEntry {
+  name: string;
+  type: string;
+  status: string;
+}
+
+/** Modo de MCP del sandbox del repo y servidores cargados; `exists: false` si todavía no se creó. */
+export interface SandboxMcpState {
+  exists: boolean;
+  mode: string;
+  servers: string[];
+}
+
+/**
+ * Un chequeo por servidor de `sandbox.mcp` contra el registro de la Mac (`sbx mcp ls`) y uno del
+ * sandbox: avisa de MCP dinámico aunque el repo no declare servidores (el agente podría agregarlos).
+ */
+export function mcpChecks(
+  declared: string[] | undefined,
+  registry: readonly McpRegistryEntry[],
+  sandbox: SandboxMcpState,
+): Check[] {
+  const m = msg();
+  const section = m.sections.sandbox;
+  const checks: Check[] = (declared ?? []).map((server): Check => {
+    const base = { section, name: m.sbx.mcp(server) };
+    const info = registry.find((entry) => entry.name === server);
+    if (!info) return { ...base, status: "fail", detail: m.sbx.mcpMissing, fix: m.sbx.mcpAdd(server) };
+    if (info.type === "local") return { ...base, status: "fail", detail: m.sbx.mcpLocal, fix: m.sbx.mcpUseRemote };
+    if (info.status === "needs-auth") {
+      return { ...base, status: "warn", detail: m.sbx.mcpNeedsAuth, fix: m.sbx.mcpAuth(server) };
+    }
+    return { ...base, status: "ok", detail: m.sbx.mcpReady };
+  });
+
+  const base = { section, name: m.sbx.mcpSandbox };
+  if (sandbox.exists && sandbox.mode !== "static") {
+    checks.push({ ...base, status: "warn", detail: m.sbx.mcpDynamic, fix: m.sbx.mcpReset });
+  } else if (declared?.length) {
+    const loaded = declared.filter((server) => sandbox.servers.includes(server));
+    const pending = declared.filter((server) => !sandbox.servers.includes(server));
+    checks.push({ ...base, status: "ok", detail: m.sbx.mcpLoaded(loaded.join(", "), pending.join(", ")) });
+  }
+  return checks;
+}
+
 // --- Red del sandbox (`sandbox.network`) ---
 
 /** Reglas de red propias del sandbox del repo; `exists: false` si todavía no se creó. */

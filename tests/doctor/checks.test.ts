@@ -17,6 +17,7 @@ import {
   formatDoctor,
   githubChecks,
   macConfigChecks,
+  mcpChecks,
   networkCheck,
   requiredCliVersion,
   runnerLocalChecks,
@@ -441,6 +442,60 @@ describe("networkCheck", () => {
 
   it("una lista vacía sin reglas aplicadas no tiene reglas propias", () => {
     expect(networkCheck([], { exists: true, applied: [] })).toMatchObject({ status: "ok", detail: expect.stringMatching(/sin reglas propias/) });
+  });
+});
+
+describe("mcpChecks", () => {
+  const registry = [
+    { name: "context7", type: "remote", status: "needs-auth" },
+    { name: "notion", type: "remote", status: "ready" },
+    { name: "local-x", type: "local", status: "ready" },
+  ];
+  const staticSandbox = { exists: true, mode: "static", servers: ["notion"] };
+
+  it("sin sandbox.mcp y con el sandbox estático no hay nada que mostrar", () => {
+    expect(mcpChecks(undefined, registry, staticSandbox)).toEqual([]);
+    expect(mcpChecks(undefined, registry, { exists: false, mode: "", servers: [] })).toEqual([]);
+  });
+
+  it("avisa si el sandbox sigue con MCP dinámico, aunque el repo no declare servidores", () => {
+    const [check] = mcpChecks(undefined, registry, { exists: true, mode: "dynamic", servers: [] });
+
+    expect(check).toMatchObject({ section: "Sandbox", name: "MCP del sandbox", status: "warn" });
+    expect(check!.detail).toMatch(/dinámico/);
+    expect(check!.fix).toMatch(/agent-runner sandbox reset/);
+  });
+
+  it("un servidor listo está bien; uno sin autorizar avisa con sbx mcp auth", () => {
+    const checks = mcpChecks(["notion", "context7"], registry, staticSandbox);
+
+    expect(checks.find((c) => c.name === "MCP notion")).toMatchObject({ status: "ok" });
+    expect(checks.find((c) => c.name === "MCP context7")).toMatchObject({
+      status: "warn",
+      fix: expect.stringMatching(/sbx mcp auth context7/),
+    });
+  });
+
+  it("un servidor que no está registrado falla con sbx mcp add", () => {
+    const [check] = mcpChecks(["linear"], registry, staticSandbox);
+
+    expect(check).toMatchObject({ name: "MCP linear", status: "fail", fix: expect.stringMatching(/sbx mcp add linear/) });
+  });
+
+  it("un servidor local falla: correría en la Mac con todos tus permisos", () => {
+    const [check] = mcpChecks(["local-x"], registry, staticSandbox);
+
+    expect(check).toMatchObject({ name: "MCP local-x", status: "fail" });
+    expect(check!.detail).toMatch(/Mac/);
+  });
+
+  it("con servidores declarados y el sandbox estático, dice cuáles están cargados", () => {
+    const checks = mcpChecks(["notion", "context7"], registry, staticSandbox);
+
+    expect(checks.find((c) => c.name === "MCP del sandbox")).toMatchObject({
+      status: "ok",
+      detail: expect.stringMatching(/cargados: notion.*próxima tarea: context7/),
+    });
   });
 });
 

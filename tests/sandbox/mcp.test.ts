@@ -3,6 +3,11 @@ import { syncMcp } from "../../src/sandbox/mcp.js";
 
 function fakeSbx(servers: string[], mode = "static") {
   return {
+    mcpRegistry: vi.fn(async () => [
+      { name: "context7", type: "remote", status: "needs-auth" },
+      { name: "notion", type: "remote", status: "ready" },
+      { name: "local-x", type: "local", status: "ready" },
+    ]),
     mcpServers: vi.fn(async () => ({ mode, servers })),
     loadMcp: vi.fn(async () => {}),
     unloadMcp: vi.fn(async () => {}),
@@ -40,10 +45,24 @@ describe("syncMcp", () => {
     expect(sbx.loadMcp).not.toHaveBeenCalled();
   });
 
+  it("se niega a cargar un servidor local: correría en la Mac con todos los permisos", async () => {
+    const sbx = fakeSbx([]);
+
+    await expect(syncMcp(sbx, "agent-x", ["context7", "local-x"])).rejects.toThrow(/local-x.*local/);
+    expect(sbx.loadMcp).not.toHaveBeenCalled();
+  });
+
+  it("se niega a cargar un servidor que no está registrado en la Mac", async () => {
+    const sbx = fakeSbx([]);
+
+    await expect(syncMcp(sbx, "agent-x", ["linear"])).rejects.toThrow(/linear.*sbx mcp add/);
+    expect(sbx.loadMcp).not.toHaveBeenCalled();
+  });
+
   it("propaga el error de sbx", async () => {
     const sbx = fakeSbx([]);
-    sbx.loadMcp.mockRejectedValueOnce(new Error("mcp server not found"));
+    sbx.loadMcp.mockRejectedValueOnce(new Error("sbx falló"));
 
-    await expect(syncMcp(sbx, "agent-x", ["notion"])).rejects.toThrow("mcp server not found");
+    await expect(syncMcp(sbx, "agent-x", ["notion"])).rejects.toThrow("sbx falló");
   });
 });
