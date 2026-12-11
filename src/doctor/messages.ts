@@ -160,6 +160,15 @@ const es = {
       `la base claude-code-docker (${base}) es más nueva que la plantilla (${template})`,
     templateRebuild: "Reconstruye la plantilla sobre la base actual y vuelve a cargarla",
     templateLoaded: (date: string) => `cargada (${date})`,
+    network: "Red del sandbox",
+    networkManual: (rules: string) =>
+      `reglas agregadas a mano (${rules}): se pierden cuando el sandbox se recrea (tras un fallo o cada 7 días)`,
+    networkDeclare: "Decláralas en sandbox.network de .github/agent-runner.yml para que se apliquen en cada tarea",
+    networkNone: "sandbox.network vacío: sin reglas propias (solo la política global de sbx)",
+    networkApplied: (rules: string) => `aplicadas: ${rules}`,
+    networkPending: (rules: string) => `${rules}: se aplican cuando se cree el sandbox`,
+    networkDrift: (missing: string, extra: string) =>
+      `se sincronizan al empezar la próxima tarea (${[missing && `faltan: ${missing}`, extra && `sobran: ${extra}`].filter(Boolean).join("; ")})`,
   },
   tokenTest: {
     name: "Token del agente",
@@ -348,6 +357,14 @@ const en: typeof es = {
     templateStale: (base, template) => `the claude-code-docker base (${base}) is newer than the template (${template})`,
     templateRebuild: "Rebuild the template on the current base and load it again",
     templateLoaded: (date) => `loaded (${date})`,
+    network: "Sandbox network",
+    networkManual: (rules) => `rules added by hand (${rules}): they're lost when the sandbox is recreated (after a failure or every 7 days)`,
+    networkDeclare: "Declare them in sandbox.network in .github/agent-runner.yml so they're applied on every task",
+    networkNone: "sandbox.network is empty: no rules of its own (only the sbx global policy)",
+    networkApplied: (rules) => `applied: ${rules}`,
+    networkPending: (rules) => `${rules}: applied when the sandbox is created`,
+    networkDrift: (missing, extra) =>
+      `synced when the next task starts (${[missing && `missing: ${missing}`, extra && `extra: ${extra}`].filter(Boolean).join("; ")})`,
   },
   tokenTest: {
     name: "Agent token",

@@ -17,6 +17,7 @@ import {
   formatDoctor,
   githubChecks,
   macConfigChecks,
+  networkCheck,
   requiredCliVersion,
   runnerLocalChecks,
   runnerRemoteCheck,
@@ -397,6 +398,49 @@ describe("sbxCheck", () => {
 
   it("una salida sin resultados reconocibles avisa", () => {
     expect(sbxCheck("command not found").status).toBe("warn");
+  });
+});
+
+describe("networkCheck", () => {
+  it("sin la clave ni reglas propias no hay nada que mostrar", () => {
+    expect(networkCheck(undefined, { exists: true, applied: [] })).toBeUndefined();
+    expect(networkCheck(undefined, { exists: false, applied: [] })).toBeUndefined();
+  });
+
+  it("sin la clave, avisa de las reglas agregadas a mano: se pierden al recrear el sandbox", () => {
+    const check = networkCheck(undefined, { exists: true, applied: ["www.i18next.com", "jestjs.io"] })!;
+
+    expect(check).toMatchObject({ section: "Sandbox", name: "Red del sandbox", status: "warn" });
+    expect(check.detail).toContain("www.i18next.com, jestjs.io");
+    expect(check.detail).toMatch(/se pierden/);
+    expect(check.fix).toMatch(/sandbox\.network/);
+  });
+
+  it("con las reglas aplicadas, las lista", () => {
+    const check = networkCheck(["jestjs.io", "www.i18next.com"], { exists: true, applied: ["www.i18next.com", "jestjs.io"] })!;
+
+    expect(check).toMatchObject({ status: "ok" });
+    expect(check.detail).toMatch(/aplicadas: jestjs\.io, www\.i18next\.com/);
+  });
+
+  it("sin sandbox todavía, dice que se aplican al crearlo", () => {
+    const check = networkCheck(["jestjs.io"], { exists: false, applied: [] })!;
+
+    expect(check).toMatchObject({ status: "ok" });
+    expect(check.detail).toMatch(/jestjs\.io.*se aplican/);
+  });
+
+  it("si difieren, dice qué falta y qué sobra, y que se sincroniza sola en la próxima tarea", () => {
+    const check = networkCheck(["jestjs.io", "reactnative.dev"], { exists: true, applied: ["jestjs.io", "viejo.example.com"] })!;
+
+    expect(check).toMatchObject({ status: "ok" });
+    expect(check.detail).toMatch(/faltan: reactnative\.dev/);
+    expect(check.detail).toMatch(/sobran: viejo\.example\.com/);
+    expect(check.detail).toMatch(/próxima tarea/);
+  });
+
+  it("una lista vacía sin reglas aplicadas no tiene reglas propias", () => {
+    expect(networkCheck([], { exists: true, applied: [] })).toMatchObject({ status: "ok", detail: expect.stringMatching(/sin reglas propias/) });
   });
 });
 

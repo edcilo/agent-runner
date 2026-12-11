@@ -725,6 +725,7 @@ export async function doctorCommand({ repo, sandboxTest }: { repo: string | unde
         input: { ...base, planned, config: { found: true as const, base: target, baseExists } },
         template: config.sandbox.template,
         workflowsRepo: config.workflows.repo,
+        network: config.sandbox.network,
       };
     },
     async secretNames() {
@@ -820,6 +821,12 @@ export async function doctorCommand({ repo, sandboxTest }: { repo: string | unde
     async templates() {
       const { stdout } = await runChecked(runner, "sbx", ["template", "ls", "--json"], { timeoutMs: 30_000 });
       return (JSON.parse(stdout) as { images?: TemplateImage[] }).images ?? [];
+    },
+    async sandboxNetwork() {
+      const sbx = createSbxClient(runner);
+      const name = repoSandboxName(ref.owner, ref.repo);
+      if (!(await sbx.list()).includes(name)) return { exists: false, applied: [] };
+      return { exists: true, applied: await sbx.networkRules(name) };
     },
     async sbxDiagnose() {
       // sbx diagnose sale con error si algo falla; lo que importa es su salida.

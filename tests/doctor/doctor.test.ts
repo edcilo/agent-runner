@@ -51,6 +51,7 @@ function fakeDeps(overrides: Partial<DoctorDeps> = {}) {
     macConfig: async () => ({ path: "/h/config.env", values: { AGENT_MAX_CONCURRENT: "1" }, runnerDir: "/r", runnerEnv: undefined }),
     runners: async () => [{ name: "mac-agent", status: "online", busy: false, labels: ["agent"] }],
     templates: async () => [],
+    sandboxNetwork: async () => ({ exists: true, applied: [] }),
     sbxDiagnose: async () => "  ✓ Daemon — healthy\n  ✓ Authentication — authenticated",
     dispatchDiagnose: async () => {
       calls.push("dispatch");
@@ -70,6 +71,54 @@ function fakeDeps(overrides: Partial<DoctorDeps> = {}) {
 }
 
 const options = { sandboxTest: true, timeoutMs: 60_000, pollMs: 1000 };
+
+describe("runDoctor: red del sandbox", () => {
+  const withNetwork = (network: string[] | undefined) =>
+    fakeDeps({
+      files: async () => ({
+        input: {
+          repo: REPO,
+          defaultBranch: "main",
+          config: { found: true, base: "main", baseExists: true },
+          planned: [{ path: ".github/workflows/agent-diagnose.yml", content: "", action: "keep" }],
+          initPr: undefined,
+        },
+        template: undefined,
+        network,
+      }),
+      sandboxNetwork: async () => ({ exists: true, applied: ["jestjs.io"] }),
+    });
+
+  it("compara sandbox.network con las reglas del sandbox", async () => {
+    const checks = await runDoctor(withNetwork(["jestjs.io"]).deps, { ...options, sandboxTest: false });
+
+    expect(checks.find((check) => check.name === "Red del sandbox")).toMatchObject({ status: "ok" });
+  });
+
+  it("sin la clave, también avisa de las reglas agregadas a mano", async () => {
+    const checks = await runDoctor(withNetwork(undefined).deps, { ...options, sandboxTest: false });
+
+    expect(checks.find((check) => check.name === "Red del sandbox")).toMatchObject({ status: "warn" });
+  });
+
+  it("sin reglas que mostrar no agrega el chequeo", async () => {
+    let read = false;
+    const { deps } = fakeDeps({ sandboxNetwork: async () => ((read = true), { exists: true, applied: [] }) });
+
+    const checks = await runDoctor(deps, { ...options, sandboxTest: false });
+
+    expect(read).toBe(true);
+    expect(checks.some((check) => check.name === "Red del sandbox")).toBe(false);
+  });
+
+  it("si no puede leer las reglas, lo informa sin detener a doctor", async () => {
+    const { deps } = fakeDeps({ sandboxNetwork: async () => Promise.reject(new Error("sbx no responde")) });
+
+    const checks = await runDoctor(deps, { ...options, sandboxTest: false });
+
+    expect(checks).toContainEqual(expect.objectContaining({ section: "Sandbox", status: "fail", detail: "sbx no responde" }));
+  });
+});
 
 describe("runDoctor", () => {
   it("muestra la configuración global de la Mac junto al runner", async () => {

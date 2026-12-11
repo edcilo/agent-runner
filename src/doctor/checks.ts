@@ -558,6 +558,37 @@ export function sbxCheck(diagnose: string): Check {
   };
 }
 
+// --- Red del sandbox (`sandbox.network`) ---
+
+/** Reglas de red propias del sandbox del repo; `exists: false` si todavía no se creó. */
+export interface SandboxNetworkState {
+  exists: boolean;
+  applied: string[];
+}
+
+/**
+ * Compara `sandbox.network` con las reglas del sandbox. Las diferencias no fallan: el orquestador
+ * las sincroniza al empezar cada tarea. Sin la clave, solo avisa de las reglas agregadas a mano.
+ */
+export function networkCheck(declared: string[] | undefined, state: SandboxNetworkState): Check | undefined {
+  const m = msg();
+  const base = { section: m.sections.sandbox, name: m.sbx.network };
+  const list = (rules: readonly string[]) => rules.join(", ");
+  if (declared === undefined) {
+    if (state.applied.length === 0) return undefined;
+    return { ...base, status: "warn", detail: m.sbx.networkManual(list(state.applied)), fix: m.sbx.networkDeclare };
+  }
+  if (!state.exists) {
+    return { ...base, status: "ok", detail: declared.length ? m.sbx.networkPending(list(declared)) : m.sbx.networkNone };
+  }
+  const missing = declared.filter((rule) => !state.applied.includes(rule));
+  const extra = state.applied.filter((rule) => !declared.includes(rule));
+  if (missing.length + extra.length > 0) {
+    return { ...base, status: "ok", detail: m.sbx.networkDrift(list(missing), list(extra)) };
+  }
+  return { ...base, status: "ok", detail: declared.length ? m.sbx.networkApplied(list(declared)) : m.sbx.networkNone };
+}
+
 // --- Plantilla propia de sbx ---
 
 export interface TemplateImage {
