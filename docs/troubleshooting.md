@@ -82,7 +82,35 @@ plutil -extract SessionCreate raw "$(cat .service)"   # false
 
 ## `agent-runner: command not found` in a job
 
-The runner finds tools through the `.path` file in its directory, copied from the terminal where it was registered. After switching Node versions with nvm, install agent-runner again and add the new bin directory to `.path`, then restart the runner (`./svc.sh stop && ./svc.sh start`). `doctor owner/repo` shows which tools the runner can't find.
+The runner finds tools through the `.path` file in its directory, copied from the terminal where it was installed. It usually happens after switching Node versions with nvm, or after removing the old one: the runner still points to its bin directory. From a terminal with the Node you want:
+
+```bash
+npm i -g @edcilo/agent-runner@X.Y.Z    # the CLI, installed in this Node
+agent-runner runner repath             # writes this terminal's PATH to every runner and restarts it
+agent-runner doctor                    # "Runners' Node": same as this terminal
+```
+
+Run it as `agent-runner`, not with `npx`. See [Change the Node version](../README.md#change-the-node-version). `doctor owner/repo` shows which tools the runner can't find and which `node` and `agent-runner` it runs.
+
+## `doctor` says a runner uses another Node
+
+- **A fail, "agent-runner needs 24 or later":** the runner runs agent-runner with an old Node. Move it with `agent-runner runner repath`, as above.
+- **A warning, another Node or another agent-runner version than this terminal:** the runner works, but it doesn't run what you just installed. Run `agent-runner runner repath` when you want it to; it skips runners with a job in progress (or waits for them with `--wait`).
+
+## The agent can't reach a website
+
+The `sbx` proxy blocks hosts outside its global policy, so the agent says it couldn't open a page or a download fails. Add the host to `sandbox.network` in `.github/agent-runner.yml` (see [`sandbox.network`](configuration.md#sandboxnetwork)) and merge it: the next task applies it. Rules added by hand with `sbx policy allow network --sandbox` are lost when the sandbox is recreated; `doctor owner/repo` warns about them.
+
+## Every task fails with `Unrecognized key` in `.github/agent-runner.yml`
+
+The config uses a key that the CLI on the Mac doesn't know yet, for example `sandbox.network` or `sandbox.mcp` with a version before 1.1.0. Update agent-runner on the Mac (`npm i -g @edcilo/agent-runner@X.Y.Z`); if it's a typo, fix the key.
+
+## A task fails with `setup_failed` because of `sandbox.network` or `sandbox.mcp`
+
+The comment says which one. The agent didn't run.
+
+- **Network rules:** a pattern `sbx` rejected, or `sbx` itself failed. Check the pattern and run `agent-runner doctor owner/repo`.
+- **MCP servers:** a server isn't registered on the Mac (`sbx mcp add <name> --url <url>`), is local (register it with `--url`, or remove it), or couldn't be loaded. `doctor owner/repo` checks each server. If a server needs an account and isn't authorized, it loads but the agent can't use it: `sbx mcp auth <name>`.
 
 ## The job fails with exit code 2 and "requires agent-runner X.Y.Z or later"
 

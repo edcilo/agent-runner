@@ -15,7 +15,7 @@ describe("parseRepoConfig", () => {
       project: 1,
       pullRequest: { base: "main" },
       protectedBranches: ["main"],
-      agent: { model: "claude-opus-5-5", timeoutMinutes: 45, protectedPaths: [".github/"] },
+      agent: { model: "claude-opus-5-5", timeoutMinutes: 45, protectedPaths: [".github/", ".claude/"] },
       sandbox: {},
       workflows: { repo: DEFAULT_WORKFLOWS_REPO },
       language: "es",
@@ -83,6 +83,88 @@ workflows:
   ])("rechaza %s", (_caso, yaml, campo) => {
     expect(() => parseRepoConfig(yaml)).toThrow(ConfigError);
     expect(() => parseRepoConfig(yaml)).toThrow(campo);
+  });
+
+  describe("sandbox.network", () => {
+    const withNetwork = (list: string) => `${minimal}sandbox:\n  network: ${list}\n`;
+
+    it("sin la clave no hay reglas de red", () => {
+      expect(parseRepoConfig(minimal).sandbox.network).toBeUndefined();
+    });
+
+    it("acepta dominios, comodines, puertos e IPv4, en minúsculas y sin repetidos", () => {
+      const config = parseRepoConfig(
+        withNetwork('[www.i18next.com, "*.callstack.com", "**.expo.dev", "api?.example.com", "api[12].example.com", react.i18next.com:443, 10.0.0.5, Docs.Expo.dev, docs.expo.dev]'),
+      );
+
+      expect(config.sandbox.network).toEqual([
+        "www.i18next.com",
+        "*.callstack.com",
+        "**.expo.dev",
+        "api?.example.com",
+        "api[12].example.com",
+        "react.i18next.com:443",
+        "10.0.0.5",
+        "docs.expo.dev",
+      ]);
+    });
+
+    it("una lista vacía equivale a no tener reglas", () => {
+      expect(parseRepoConfig(withNetwork("[]")).sandbox.network).toEqual([]);
+    });
+
+    it.each([
+      ["toda la red", '["**"]'],
+      ["un comodín solo", '["*"]'],
+      ["un dominio de primer nivel con comodín", '["*.com"]'],
+      ["un dominio de primer nivel con doble comodín", '["**.io"]'],
+      ["solo comodines con un nivel fijo", '["a*.b*.com"]'],
+    ])("rechaza %s por demasiado amplio", (_caso, list) => {
+      expect(() => parseRepoConfig(withNetwork(list))).toThrow(/sandbox\.network\.0: .*(amplio)/);
+    });
+
+    it.each([
+      ["espacios", '["bad host"]'],
+      ["un esquema", '["https://jestjs.io"]'],
+      ["una ruta", '["jestjs.io/docs"]'],
+      ["un punto al inicio", '[".jestjs.io"]'],
+      ["puntos seguidos", '["jestjs..io"]'],
+      ["un puerto fuera de rango", '["jestjs.io:70000"]'],
+      ["un puerto vacío", '["jestjs.io:"]'],
+      ["un valor vacío", '[""]'],
+      ["CIDR", '["10.0.0.0/8"]'],
+    ])("rechaza un patrón con %s", (_caso, list) => {
+      expect(() => parseRepoConfig(withNetwork(list))).toThrow(/sandbox\.network\.0: .*patrón/);
+    });
+
+    it("rechaza un valor que no es lista", () => {
+      expect(() => parseRepoConfig(withNetwork("jestjs.io"))).toThrow(/sandbox\.network/);
+    });
+  });
+
+  describe("sandbox.mcp", () => {
+    const withMcp = (list: string) => `${minimal}sandbox:\n  mcp: ${list}\n`;
+
+    it("sin la clave no hay servidores MCP", () => {
+      expect(parseRepoConfig(minimal).sandbox.mcp).toBeUndefined();
+    });
+
+    it("acepta nombres de servidores registrados con sbx mcp add, sin repetidos", () => {
+      expect(parseRepoConfig(withMcp("[context7, notion, my_docs.v2, context7]")).sandbox.mcp).toEqual([
+        "context7",
+        "notion",
+        "my_docs.v2",
+      ]);
+    });
+
+    it.each([
+      ["una URL", '["https://mcp.context7.com/mcp"]'],
+      ["espacios", '["mi server"]'],
+      ["un guion al inicio", '["-x"]'],
+      ["un valor vacío", '[""]'],
+    ])("rechaza un nombre con %s", (_caso, list) => {
+      expect(() => parseRepoConfig(withMcp(list))).toThrow(/sandbox\.mcp\.0: .*sbx mcp add/);
+    });
   });
 
   it("rechaza claves desconocidas para detectar errores de escritura", () => {

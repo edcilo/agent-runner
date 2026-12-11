@@ -1,4 +1,5 @@
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { parse as parseYaml } from "yaml";
 import { MAC_CONFIG_KEYS } from "../config/config.js";
 import type { InitGithubResult } from "../init/github.js";
 import type { PlannedFile } from "../init/files.js";
@@ -393,6 +394,66 @@ export interface RunnerLocalInput {
   loaded: boolean;
   /** Herramientas del flujo que no se encuentran con el PATH de `.path`. */
   missingBins: string[];
+  /** `node` y `agent-runner` que encuentra el PATH de `.path`; undefined si no encuentra node. */
+  runtime?: RunnerRuntime | undefined;
+  /** El `node` y el CLI de esta terminal. */
+  current?: CurrentRuntime;
+}
+
+/** Lo que el runner ejecuta: el primer `node` y el primer `agent-runner` de su `.path`. */
+export interface RunnerRuntime {
+  /** Ruta donde lo encontró el PATH, y su ruta real (sin enlaces). */
+  node: string;
+  nodeReal: string;
+  nodeVersion: string;
+  /** El `agent-runner` del PATH y su `--version` ejecutado con ese node; undefined si no lo encuentra. */
+  cli: { path: string; version: string } | undefined;
+}
+
+/** El `node` (ruta real) y el CLI de la terminal que ejecuta `doctor`. */
+export interface CurrentRuntime {
+  node: string;
+  nodeVersion: string;
+  version: string;
+}
+
+/** Node del runner contra el de la terminal (D6, Fase 12). */
+export function runnerNodeCheck(runtime: RunnerRuntime, current: CurrentRuntime, name = msg().runner.node): Check {
+  const m = msg();
+  const base = { section: m.sections.runnerMac, name, fix: m.runner.nodeFix(installCommand(current.version)) };
+  if (Number(runtime.nodeVersion.split(".")[0]) < MIN_NODE_MAJOR) {
+    return { ...base, status: "fail", detail: m.runner.nodeTooOld(runtime.nodeVersion, runtime.node, MIN_NODE_MAJOR) };
+  }
+  const { cli } = runtime;
+  if (cli && dirname(cli.path) !== dirname(runtime.node)) {
+    return { ...base, status: "warn", detail: m.runner.nodeCliElsewhere(cli.path, runtime.node) };
+  }
+  if (cli && cli.version !== current.version) {
+    return { ...base, status: "warn", detail: m.runner.nodeCliVersion(cli.version, current.version) };
+  }
+  if (runtime.nodeReal !== current.node) {
+    return { ...base, status: "warn", detail: m.runner.nodeOther(runtime.nodeVersion, runtime.node, current.nodeVersion, current.node) };
+  }
+  return { section: base.section, name, status: "ok", detail: m.runner.nodeOk(runtime.nodeVersion, cli?.version ?? "?") };
+}
+
+/** `doctor` de la Mac: Node de todos los runners. Un solo ok si todos están bien; si no, uno por runner con problemas. */
+export function runnersNodeChecks(
+  runners: readonly { repo: string; runtime: RunnerRuntime | undefined }[],
+  current: CurrentRuntime,
+): Check[] {
+  const m = msg();
+  const section = m.sections.repos;
+  const problems = runners.flatMap(({ repo, runtime }): Check[] => {
+    const name = m.runner.nodeOf(repo);
+    if (!runtime) {
+      return [{ section, name, status: "fail", detail: m.runner.nodeMissing, fix: m.runner.nodeFix(installCommand(current.version)) }];
+    }
+    const check = runnerNodeCheck(runtime, current, name);
+    return check.status === "ok" ? [] : [{ ...check, section }];
+  });
+  if (problems.length > 0 || runners.length === 0) return problems;
+  return [{ section, name: m.runner.nodes, status: "ok", detail: m.runner.nodesOk(runners.length, current.nodeVersion) }];
 }
 
 export function runnerLocalChecks(input: RunnerLocalInput): Check[] {
@@ -469,6 +530,7 @@ export function runnerLocalChecks(input: RunnerLocalInput): Check[] {
           fix: m.runner.pathFix(dir),
         },
   );
+  if (input.runtime && input.current) checks.push(runnerNodeCheck(input.runtime, input.current));
   return checks;
 }
 
@@ -556,6 +618,146 @@ export function sbxCheck(diagnose: string): Check {
     detail: failed.join("; "),
     fix: failed.some((line) => line.startsWith("Authentication")) ? m.sbx.login : m.sbx.reviewDiagnose,
   };
+}
+
+// --- Rutas protegidas ---
+
+/** `agent.protectedPaths` debe incluir `.claude/`: skills y configuración del agente en el repo (D5, Fase 12). */
+export function protectedPathsCheck(paths: readonly string[]): Check {
+  const m = msg();
+  const base = { section: m.sections.files, name: m.sbx.protectedPaths };
+  const covered = paths.some((path) => path.replace(/^\.\//, "").replace(/\/+$/, "") === ".claude");
+  if (covered) return { ...base, status: "ok", detail: paths.join(", ") };
+  const line = `protectedPaths: [${[...paths, ".claude/"].map((path) => JSON.stringify(path)).join(", ")}]`;
+  return { ...base, status: "warn", detail: m.sbx.protectedPathsNoClaude(paths.join(", ")), fix: m.sbx.protectedPathsFix(line) };
+}
+
+// --- Skills ---
+
+/** Carpeta de skills de sbx: se monta en `~/.claude/skills` de todos los sandboxes, en solo lectura. */
+export const SBX_SKILLS_DIR = "~/Library/Application Support/com.docker.sandboxes/sandboxes/agent-skills";
+
+/** Una carpeta de `.claude/skills/` del repo y su SKILL.md (undefined si no tiene). */
+export interface RepoSkill {
+  dir: string;
+  skillMd: string | undefined;
+}
+
+/** Problema del SKILL.md, o undefined si tiene frontmatter con `name` y `description`. */
+function skillProblem(skillMd: string | undefined): string | undefined {
+  const m = msg().sbx;
+  if (skillMd === undefined) return m.skillNoFile;
+  const frontmatter = /^---\r?\n([\s\S]*?)\r?\n---/.exec(skillMd)?.[1];
+  let data: unknown;
+  try {
+    data = frontmatter === undefined ? {} : parseYaml(frontmatter);
+  } catch {
+    return m.skillBadYaml;
+  }
+  const record = (data ?? {}) as Record<string, unknown>;
+  const missing = ["name", "description"].filter((key) => typeof record[key] !== "string" || !(record[key] as string).trim());
+  return missing.length > 0 ? m.skillMissing(missing.join(", ")) : undefined;
+}
+
+/** Skills de `.claude/skills/` del repo (rama por defecto). Sin la carpeta, no se muestra. */
+export function repoSkillsCheck(skills: readonly RepoSkill[] | undefined): Check | undefined {
+  if (!skills?.length) return undefined;
+  const m = msg();
+  const base = { section: m.sections.files, name: m.sbx.repoSkills };
+  const problems = skills.flatMap(({ dir, skillMd }) => {
+    const problem = skillProblem(skillMd);
+    return problem ? [`${dir}: ${problem}`] : [];
+  });
+  if (problems.length > 0) return { ...base, status: "warn", detail: problems.join("; "), fix: m.sbx.repoSkillsFix };
+  return { ...base, status: "ok", detail: m.sbx.repoSkillsOk(skills.map(({ dir }) => dir).join(", ")) };
+}
+
+/** Carpeta de skills de sbx: por D4 (Fase 12) no hay skills globales, así que debe estar vacía. */
+export function sbxSkillsCheck(entries: readonly string[] | undefined): Check {
+  const m = msg();
+  const base = { section: m.sections.sandbox, name: m.sbx.sbxSkills };
+  const visible = (entries ?? []).filter((entry) => !entry.startsWith("."));
+  if (visible.length === 0) return { ...base, status: "ok", detail: m.sbx.sbxSkillsEmpty };
+  return { ...base, status: "warn", detail: m.sbx.sbxSkillsFound(visible.join(", "), SBX_SKILLS_DIR), fix: m.sbx.sbxSkillsFix };
+}
+
+// --- MCP (`sandbox.mcp`) ---
+
+export interface McpRegistryEntry {
+  name: string;
+  type: string;
+  status: string;
+}
+
+/** Modo de MCP del sandbox del repo y servidores cargados; `exists: false` si todavía no se creó. */
+export interface SandboxMcpState {
+  exists: boolean;
+  mode: string;
+  servers: string[];
+}
+
+/**
+ * Un chequeo por servidor de `sandbox.mcp` contra el registro de la Mac (`sbx mcp ls`) y uno del
+ * sandbox: avisa de MCP dinámico aunque el repo no declare servidores (el agente podría agregarlos).
+ */
+export function mcpChecks(
+  declared: string[] | undefined,
+  registry: readonly McpRegistryEntry[],
+  sandbox: SandboxMcpState,
+): Check[] {
+  const m = msg();
+  const section = m.sections.sandbox;
+  const checks: Check[] = (declared ?? []).map((server): Check => {
+    const base = { section, name: m.sbx.mcp(server) };
+    const info = registry.find((entry) => entry.name === server);
+    if (!info) return { ...base, status: "fail", detail: m.sbx.mcpMissing, fix: m.sbx.mcpAdd(server) };
+    if (info.type === "local") return { ...base, status: "fail", detail: m.sbx.mcpLocal, fix: m.sbx.mcpUseRemote };
+    if (info.status === "needs-auth") {
+      return { ...base, status: "warn", detail: m.sbx.mcpNeedsAuth, fix: m.sbx.mcpAuth(server) };
+    }
+    return { ...base, status: "ok", detail: m.sbx.mcpReady };
+  });
+
+  const base = { section, name: m.sbx.mcpSandbox };
+  if (sandbox.exists && sandbox.mode !== "static") {
+    checks.push({ ...base, status: "warn", detail: m.sbx.mcpDynamic, fix: m.sbx.mcpReset });
+  } else if (declared?.length) {
+    const loaded = declared.filter((server) => sandbox.servers.includes(server));
+    const pending = declared.filter((server) => !sandbox.servers.includes(server));
+    checks.push({ ...base, status: "ok", detail: m.sbx.mcpLoaded(loaded.join(", "), pending.join(", ")) });
+  }
+  return checks;
+}
+
+// --- Red del sandbox (`sandbox.network`) ---
+
+/** Reglas de red propias del sandbox del repo; `exists: false` si todavía no se creó. */
+export interface SandboxNetworkState {
+  exists: boolean;
+  applied: string[];
+}
+
+/**
+ * Compara `sandbox.network` con las reglas del sandbox. Las diferencias no fallan: el orquestador
+ * las sincroniza al empezar cada tarea. Sin la clave, solo avisa de las reglas agregadas a mano.
+ */
+export function networkCheck(declared: string[] | undefined, state: SandboxNetworkState): Check | undefined {
+  const m = msg();
+  const base = { section: m.sections.sandbox, name: m.sbx.network };
+  const list = (rules: readonly string[]) => rules.join(", ");
+  if (declared === undefined) {
+    if (state.applied.length === 0) return undefined;
+    return { ...base, status: "warn", detail: m.sbx.networkManual(list(state.applied)), fix: m.sbx.networkDeclare };
+  }
+  if (!state.exists) {
+    return { ...base, status: "ok", detail: declared.length ? m.sbx.networkPending(list(declared)) : m.sbx.networkNone };
+  }
+  const missing = declared.filter((rule) => !state.applied.includes(rule));
+  const extra = state.applied.filter((rule) => !declared.includes(rule));
+  if (missing.length + extra.length > 0) {
+    return { ...base, status: "ok", detail: m.sbx.networkDrift(list(missing), list(extra)) };
+  }
+  return { ...base, status: "ok", detail: declared.length ? m.sbx.networkApplied(list(declared)) : m.sbx.networkNone };
 }
 
 // --- Plantilla propia de sbx ---

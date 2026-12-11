@@ -6,6 +6,10 @@ import {
   nodeCheck,
   reposCheck,
   sbxCheck,
+  sbxSkillsCheck,
+  runnersNodeChecks,
+  type CurrentRuntime,
+  type RunnerRuntime,
   systemCheck,
   tokenScopesCheck,
   type Check,
@@ -29,6 +33,12 @@ export interface MacDoctorDeps {
   macConfig(): Promise<MacConfigInput>;
   /** Repos con runner en `~/.agent-runner`. */
   repos(): Promise<string[]>;
+  /** Entradas de la carpeta de skills de sbx; undefined si no existe. */
+  sbxSkills(): Promise<string[] | undefined>;
+  /** El node (ruta real) y el CLI de esta terminal. */
+  current: CurrentRuntime;
+  /** Node y agent-runner que encuentra el `.path` de cada runner. */
+  runnersNode(): Promise<{ repo: string; runtime: RunnerRuntime | undefined }[]>;
 }
 
 export async function runMacDoctor(deps: MacDoctorDeps): Promise<Check[]> {
@@ -54,9 +64,11 @@ export async function runMacDoctor(deps: MacDoctorDeps): Promise<Check[]> {
   await section(m.sections.sandbox, deps.docker, (result) => [dockerCheck(result)]);
   await section(m.sections.sandbox, deps.sbxDiagnose, (output) => [sbxCheck(output)]);
   await section(m.sections.sandbox, deps.sbxSecrets, (output) => [claudeCheck(output)]);
+  await section(m.sections.sandbox, deps.sbxSkills, (entries) => [sbxSkillsCheck(entries)]);
   await section(m.sections.config, deps.macConfig, (input) =>
     macConfigChecks(input).map((check) => ({ ...check, section: m.sections.config })),
   );
   await section(m.sections.repos, deps.repos, (repos) => [reposCheck(repos)]);
+  await section(m.sections.repos, deps.runnersNode, (runners) => runnersNodeChecks(runners, deps.current));
   return checks;
 }

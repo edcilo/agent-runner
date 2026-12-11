@@ -28,6 +28,7 @@ import {
   runCommand,
   progressCommand,
   sandboxLsCommand,
+  runnerRepathCommand,
   sandboxResetCommand,
   showCommand,
   statusCommand,
@@ -51,6 +52,8 @@ export interface CliHandlers {
   doctor(options: { repo: string | undefined; sandboxTest: boolean }): Promise<{ text: string; exitCode: number }>;
   checkToken(): Promise<{ text: string; ok: boolean }>;
   progress(options: { issue: number; repo?: string }): Promise<{ repo: string; run?: RunProgress }>;
+  /** `ok`: todos los runners quedaron con el PATH de esta terminal. */
+  runnerRepath(options: { repo?: string; wait: boolean }): Promise<{ text: string; ok: boolean }>;
 }
 
 interface ProgramOptions {
@@ -100,6 +103,7 @@ export function createProgram({
     sandboxLs: () => sandboxLsCommand(),
     init: initCommandWithPrompts,
     doctor: doctorCommand,
+    runnerRepath: runnerRepathCommand,
     checkToken: checkTokenCommand,
     progress: (options) => progressCommand(options),
   },
@@ -394,6 +398,21 @@ export function createProgram({
       guarded(async () => {
         print(await handlers.sandboxLs());
         return 0;
+      }),
+    );
+
+  const runnerCommand = program.command("runner").description(h.runner);
+
+  runnerCommand
+    .command("repath")
+    .description(h.repath)
+    .option("--repo <owner/name>", h.repathRepo, parseRepo)
+    .option("--wait", h.wait)
+    .action(
+      guarded(async ({ repo, wait }: { repo?: string; wait?: boolean }) => {
+        const result = await handlers.runnerRepath({ ...(repo === undefined ? {} : { repo }), wait: wait === true });
+        print(result.text);
+        return result.ok ? 0 : 1;
       }),
     );
 

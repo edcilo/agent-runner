@@ -1,6 +1,6 @@
 import { Octokit } from "octokit";
 import { readFileSync } from "node:fs";
-import { access, constants, readdir } from "node:fs/promises";
+import { access, constants, readdir, realpath } from "node:fs/promises";
 import { createInterface } from "node:readline/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -75,8 +75,10 @@ import { createRunLog } from "./sandbox/run-log.js";
 import { createSbxClient } from "./sandbox/sbx.js";
 import { createLockfLocker, createSlots, slotOwners, waitForSlot } from "./sandbox/slots.js";
 import { readRunProgress, type RunProgress } from "./sandbox/run-progress.js";
-import { createCommandRunner, runChecked } from "./system/command.js";
-import { doctorExitCode, formatDoctor, type TemplateImage } from "./doctor/checks.js";
+import { createCommandRunner, runChecked, type CommandRunner } from "./system/command.js";
+import { formatRepath, repathPreflight, repathRunners } from "./runner/repath.js";
+import { runnerMessages } from "./runner/messages.js";
+import { doctorExitCode, formatDoctor, type CurrentRuntime, type RunnerRuntime, type TemplateImage } from "./doctor/checks.js";
 import { runDoctor, type DoctorDeps } from "./doctor/doctor.js";
 import { runMacDoctor } from "./doctor/mac.js";
 import { doctorMessages } from "./doctor/messages.js";
@@ -616,6 +618,117 @@ const DOCTOR_POLL_MS = 10_000;
 /** Herramientas que el runner debe encontrar con el PATH de `.path`. */
 const RUNNER_BINS = ["node", "agent-runner", "gh", "git", "docker", "sbx"];
 
+/** Primer `<dir>/<bin>` ejecutable de `entries`, como lo resuelve el PATH; undefined si no está. */
+async function findInPath(entries: readonly string[], bin: string): Promise<string | undefined> {
+  for (const dir of entries) {
+    const path = join(dir, bin);
+    if (await access(path, constants.X_OK).then(() => true, () => false)) return path;
+  }
+  return undefined;
+}
+
+const pathEntries = (text: string | undefined) => (text ?? "").trim().split(":").filter(Boolean);
+
+/** `node` y `agent-runner` que ejecuta un runner con el PATH de su `.path` (el CLI, con ese node). */
+async function runnerRuntime(runner: CommandRunner, entries: readonly string[]): Promise<RunnerRuntime | undefined> {
+  const node = await findInPath(entries, "node");
+  if (!node) return undefined;
+  const version = async (args: string[]) => {
+    const result = await runner.run(node, args, { timeoutMs: 30_000 }).catch(() => undefined);
+    return result?.exitCode === 0 ? result.stdout.trim().replace(/^v/, "") : undefined;
+  };
+  const cliPath = await findInPath(entries, "agent-runner");
+  const cliVersion = cliPath ? await version([cliPath, "--version"]) : undefined;
+  return {
+    node,
+    nodeReal: await realpath(node),
+    nodeVersion: (await version(["--version"])) ?? "?",
+    cli: cliPath ? { path: cliPath, version: cliVersion ?? "?" } : undefined,
+  };
+}
+
+/** Repos con runner registrado en `home` (`<owner>/<repo>/runner/.runner`). */
+async function activeRepos(home: string): Promise<string[]> {
+  const repos: string[] = [];
+  for (const owner of await subdirs(home)) {
+    for (const name of await subdirs(join(home, owner))) {
+      const registered = await access(join(home, owner, name, "runner", ".runner")).then(
+        () => true,
+        () => false,
+      );
+      if (registered) repos.push(`${owner}/${name}`);
+    }
+  }
+  return repos;
+}
+
+/** El node (ruta real) y el CLI de esta terminal. */
+async function currentRuntime(): Promise<CurrentRuntime> {
+  return { node: await realpath(process.execPath), nodeVersion: process.versions.node, version: VERSION };
+}
+
+/** `agent-runner runner repath`: el PATH de esta terminal en el `.path` de cada runner (D6, Fase 12). */
+export async function runnerRepathCommand({ repo, wait }: { repo?: string; wait: boolean }) {
+  const m = runnerMessages();
+  const runner = createCommandRunner();
+  const path = process.env.PATH ?? "";
+  const entries = pathEntries(path);
+  const nodePath = await findInPath(entries, "node");
+  const missingBins: string[] = [];
+  for (const bin of RUNNER_BINS.filter((bin) => bin !== "node" && bin !== "agent-runner")) {
+    if (!(await findInPath(entries, bin))) missingBins.push(bin);
+  }
+  const problems = repathPreflight({
+    nodeVersion: process.versions.node,
+    execNode: await realpath(process.execPath),
+    pathNode: nodePath ? { path: nodePath, real: await realpath(nodePath) } : undefined,
+    pathCli: await findInPath(entries, "agent-runner"),
+    missingBins,
+    version: VERSION,
+    path,
+  });
+  if (problems.length > 0) return { text: [m.refused, ...problems.map((problem) => `  - ${problem}`)].join("\n"), ok: false };
+
+  const home = process.env.AGENT_HOME ?? join(homedir(), ".agent-runner");
+  const dir = (name: string) => join(home, name, "runner");
+  const token = (await withGhCliToken(process.env, ghAuthToken)).GH_TOKEN;
+  const octokit = new Octokit({ auth: token });
+  const results = await repathRunners(
+    {
+      repos: async () => (repo ? [repo] : activeRepos(home)),
+      readPath: (name) => readFile(join(dir(name), ".path"), "utf8").catch(() => undefined),
+      async writePath(name, text) {
+        // La versión anterior queda en .path.previous por si hay que volver atrás.
+        const previous = await readFile(join(dir(name), ".path"), "utf8");
+        await writeFile(join(dir(name), ".path.previous"), previous);
+        await writeFile(join(dir(name), ".path"), text);
+      },
+      async busy(name) {
+        const [owner, repoName] = name.split("/") as [string, string];
+        const { data } = await octokit.rest.actions.listSelfHostedRunnersForRepo({ owner, repo: repoName });
+        return data.runners.some((item) => item.busy);
+      },
+      async restart(name) {
+        await runChecked(runner, "./svc.sh", ["stop"], { cwd: dir(name), timeoutMs: 60_000 });
+        await runChecked(runner, "./svc.sh", ["start"], { cwd: dir(name), timeoutMs: 60_000 });
+      },
+      sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+      now: () => Date.now(),
+    },
+    { path, wait, waitMs: 60 * 60_000, pollMs: 15_000 },
+  );
+  return { text: formatRepath(results), ok: results.every((r) => r.status === "updated" || r.status === "current") };
+}
+
+/** Entradas de la carpeta de skills de sbx (se monta en todos los sandboxes); undefined si no existe. */
+async function sbxSkillsEntries(): Promise<string[] | undefined> {
+  const dir = join(homedir(), "Library", "Application Support", "com.docker.sandboxes", "sandboxes", "agent-skills");
+  return readdir(dir).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return undefined;
+    throw error;
+  });
+}
+
 /** `doctor` sin repo: la Mac (sistema, gh, Docker, sbx, credencial de Claude, config.env y repos activos). */
 async function macDoctorCommand() {
   const runner = createCommandRunner();
@@ -650,18 +763,17 @@ async function macDoctorCommand() {
       const text = readMacConfigFile(path);
       return { path, values: text === undefined ? undefined : parseMacConfigFile(text), runnerDir: home, runnerEnv: undefined };
     },
-    async repos() {
-      const repos: string[] = [];
-      for (const owner of await subdirs(home)) {
-        for (const name of await subdirs(join(home, owner))) {
-          const registered = await access(join(home, owner, name, "runner", ".runner")).then(
-            () => true,
-            () => false,
-          );
-          if (registered) repos.push(`${owner}/${name}`);
-        }
+    sbxSkills: sbxSkillsEntries,
+    repos: () => activeRepos(home),
+    current: await currentRuntime(),
+    async runnersNode() {
+      const result = [];
+      for (const repo of await activeRepos(home)) {
+        const [owner, name] = repo.split("/") as [string, string];
+        const text = await readFile(join(home, owner, name, "runner", ".path"), "utf8").catch(() => undefined);
+        result.push({ repo, runtime: await runnerRuntime(runner, pathEntries(text)) });
       }
-      return repos;
+      return result;
     },
   });
   return { text: formatDoctor(doctorMessages().summary.mac, checks), exitCode: doctorExitCode(checks) };
@@ -725,6 +837,9 @@ export async function doctorCommand({ repo, sandboxTest }: { repo: string | unde
         input: { ...base, planned, config: { found: true as const, base: target, baseExists } },
         template: config.sandbox.template,
         workflowsRepo: config.workflows.repo,
+        network: config.sandbox.network,
+        mcp: config.sandbox.mcp,
+        protectedPaths: config.agent.protectedPaths,
       };
     },
     async secretNames() {
@@ -783,15 +898,9 @@ export async function doctorCommand({ repo, sandboxTest }: { repo: string | unde
       const loaded = servicePath
         ? (await runner.run("launchctl", ["list", basename(servicePath, ".plist")], { timeoutMs: 10_000 })).exitCode === 0
         : false;
-      const pathEntries = ((await readText(join(runnerDir, ".path"))) ?? "").trim().split(":").filter(Boolean);
+      const entries = pathEntries(await readText(join(runnerDir, ".path")));
       const missingBins: string[] = [];
-      for (const bin of RUNNER_BINS) {
-        const found = await Promise.any(pathEntries.map((dir) => access(join(dir, bin), constants.X_OK))).then(
-          () => true,
-          () => false,
-        );
-        if (!found) missingBins.push(bin);
-      }
+      for (const bin of RUNNER_BINS) if (!(await findInPath(entries, bin))) missingBins.push(bin);
       return {
         repo,
         dir: runnerDir,
@@ -801,6 +910,8 @@ export async function doctorCommand({ repo, sandboxTest }: { repo: string | unde
         plist,
         loaded,
         missingBins,
+        runtime: await runnerRuntime(runner, entries),
+        current: await currentRuntime(),
       };
     },
     async macConfig() {
@@ -820,6 +931,37 @@ export async function doctorCommand({ repo, sandboxTest }: { repo: string | unde
     async templates() {
       const { stdout } = await runChecked(runner, "sbx", ["template", "ls", "--json"], { timeoutMs: 30_000 });
       return (JSON.parse(stdout) as { images?: TemplateImage[] }).images ?? [];
+    },
+    async sandboxNetwork() {
+      const sbx = createSbxClient(runner);
+      const name = repoSandboxName(ref.owner, ref.repo);
+      if (!(await sbx.list()).includes(name)) return { exists: false, applied: [] };
+      return { exists: true, applied: await sbx.networkRules(name) };
+    },
+    mcpRegistry: () => createSbxClient(runner).mcpRegistry(),
+    sbxSkills: sbxSkillsEntries,
+    async repoSkills() {
+      const branch = await defaultBranch();
+      if (!branch) return undefined;
+      const entries = await octokit.rest.repos
+        .getContent({ ...ref, path: ".claude/skills", ref: branch })
+        .then(({ data }) => (Array.isArray(data) ? data : []))
+        .catch((error: { status?: number }) => {
+          if (error.status === 404) return undefined;
+          throw error;
+        });
+      if (!entries) return undefined;
+      const skills = [];
+      for (const entry of entries.filter((item) => item.type === "dir")) {
+        skills.push({ dir: entry.name, skillMd: await files.read(`.claude/skills/${entry.name}/SKILL.md`, branch) });
+      }
+      return skills;
+    },
+    async sandboxMcp() {
+      const sbx = createSbxClient(runner);
+      const name = repoSandboxName(ref.owner, ref.repo);
+      if (!(await sbx.list()).includes(name)) return { exists: false, mode: "", servers: [] };
+      return { exists: true, ...(await sbx.mcpServers(name)) };
     },
     async sbxDiagnose() {
       // sbx diagnose sale con error si algo falla; lo que importa es su salida.

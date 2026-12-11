@@ -12,6 +12,11 @@ function fakeDeps(over: Partial<MacDoctorDeps> = {}): MacDoctorDeps {
     sbxSecrets: async () => "(global) service anthropic (oauth configured)",
     macConfig: async () => ({ path: "/Users/x/.agent-runner/config.env", values: undefined, runnerDir: "", runnerEnv: undefined }),
     repos: async () => ["octocat/web"],
+    sbxSkills: async () => [],
+    current: { node: "/n/node", nodeVersion: "24.21.0", version: "0.4.1" },
+    runnersNode: async () => [
+      { repo: "octocat/web", runtime: { node: "/n/node", nodeReal: "/n/node", nodeVersion: "24.21.0", cli: { path: "/n/agent-runner", version: "0.4.1" } } },
+    ],
     ...over,
   };
 }
@@ -28,8 +33,10 @@ describe("runMacDoctor", () => {
       "Sandbox/Docker/ok",
       "Sandbox/sbx/ok",
       "Sandbox/Credencial de Claude/ok",
+      "Sandbox/Skills de sbx/ok",
       "Configuración/Configuración global/ok",
       "Repos/Repos activos/ok",
+      "Repos/Node de los runners/ok",
     ]);
   });
 
@@ -45,6 +52,6 @@ describe("runMacDoctor", () => {
       status: "fail",
       detail: expect.stringContaining("command not found"),
     });
-    expect(checks.at(-1)?.name).toBe("Repos activos");
+    expect(checks.at(-1)?.name).toBe("Node de los runners");
   });
 });

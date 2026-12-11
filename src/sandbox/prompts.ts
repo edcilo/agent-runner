@@ -12,7 +12,7 @@ export interface PromptContext {
   /** Rutas que el agente no debe modificar salvo petición explícita (`agent.protectedPaths`). */
   protectedPaths: string[];
   /** Entorno del repositorio: dependencias y cómo ejecutar/verificar (`sandbox.*`). */
-  sandbox: Pick<SandboxSettings, "setup" | "verify" | "image">;
+  sandbox: Pick<SandboxSettings, "setup" | "verify" | "image" | "mcp">;
   /** Ruta del clon dentro del sandbox (igual a la de la copia espejo en el host). */
   workspace: string;
   /** Ruta de TASK.md dentro del sandbox. */
@@ -44,7 +44,7 @@ export function buildSystemPrompt(ctx: PromptContext): string {
   const forbidden = [...new Set([base, ...protectedBranches])].map((name) => `\`${name}\``).join(", ");
   const m = taskMessages().prompt;
   const paths = protectedPaths.length > 0 ? m.paths(protectedPaths.map((path) => `\`${path}\``).join(", ")) : "";
-  return m.rules({
+  const rules = m.rules({
     owner,
     repo,
     n,
@@ -55,6 +55,8 @@ export function buildSystemPrompt(ctx: PromptContext): string {
     environment: environment(ctx.sandbox),
     verifyHeading: taskMessages().headings.verification,
   });
+  const mcp = ctx.sandbox.mcp ?? [];
+  return mcp.length > 0 ? `${rules}\n${m.mcp(mcp.map((server) => `\`${server}\``).join(", "))}` : rules;
 }
 
 /** Cómo ejecutar y verificar según `sandbox.*`: Docker del repo, imagen declarada o una imagen oficial que elige el agente. */
@@ -92,6 +94,10 @@ export function buildClaudeCommand(
     'cd "$1" && shift && exec "$@" </dev/null',
     "sh",
     ctx.workspace,
+    // Sin los conectores de la cuenta de claude.ai con la que se inició sesión en sbx (Gmail, Drive,
+    // Calendar, Docs…): llegarían al agente con herramientas de lectura y escritura que nadie pidió.
+    "env",
+    "ENABLE_CLAUDEAI_MCP_SERVERS=false",
     "claude",
     "-p",
     buildTaskPrompt(ctx),
@@ -107,5 +113,10 @@ export function buildClaudeCommand(
     "--dangerously-skip-permissions",
     "--max-turns",
     String(maxTurns),
+    // El gateway expone `<servidor>-revoke-auth`, que borra el OAuth guardado en la Mac. No es un
+    // límite (el agente puede llamar al gateway con curl), pero evita usarlo por error.
+    ...(ctx.sandbox.mcp?.length
+      ? ["--disallowedTools", ...ctx.sandbox.mcp.map((server) => `mcp__mcp-gateway__${server}-revoke-auth`)]
+      : []),
   ];
 }

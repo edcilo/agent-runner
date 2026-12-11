@@ -11,7 +11,7 @@ agent-runner lets an AI agent write code in your repositories, from your Mac. Th
 | GitHub Actions caller workflows (`agent-*.yml`) | GitHub, which assigns the job to your runner | The repo's secrets, passed explicitly to the reusable workflows |
 | Self-hosted runner (`mac-agent`) | Your Mac, as a launchd service of your user | Your user account, including the keychain |
 | `agent-runner` (orchestrator) | The runner | `AGENT_GH_TOKEN` and `AGENT_SANDBOX_GH_TOKEN` (from the job's secrets), `sbx` |
-| Claude Code (the agent) | A Docker Sandbox (microVM) on your Mac | A clone of the repo, the network through the `sbx` proxy, and the credentials `sbx` injects |
+| Claude Code (the agent) | A Docker Sandbox (microVM) on your Mac | A clone of the repo, the network through the `sbx` proxy (its global policy plus `sandbox.network`), the MCP servers in `sandbox.mcp`, and the credentials `sbx` injects |
 
 ## The tokens
 
@@ -64,6 +64,18 @@ Layers 1 to 3 are always on. **Turn on layer 4 if your plan allows it**: on priv
 - The sandbox **is reused** across tasks of the same repo (it keeps dependencies and Docker images), but it's reset before each task: the base branch identical to `origin`, without the previous task's changes, branches, hooks or containers, and without Claude's history or memory. It's recreated every 7 days by default.
 - When a run ends, the orchestrator removes the containers, deletes the token from the sandbox and stops it.
 
+## Network, MCP servers and skills
+
+Everything the agent reaches outside the sandbox is something you list in `.github/agent-runner.yml`, reviewed in a PR and read from the default branch.
+
+- **Network.** The `sbx` proxy only lets the sandbox reach the hosts of its global policy. `sandbox.network` adds hosts for one repo's sandbox only, and rejects patterns that open too much (`*`, `**`, `*.com`). Each host you add is a place the agent can read from, and send data to: list only what the tasks need.
+- **MCP servers.** Sandboxes are created with a static MCP gateway (`--static-mcp none`): the agent gets only the servers in `sandbox.mcp`, and can't add others registered on the Mac. Sandboxes created before 1.1.0 allowed it; they're recreated on the next task or by maintenance.
+- **Only remote MCP servers.** A local one would run as a command on your Mac, with your user's permissions and outside the sandbox: agent-runner refuses to load it, and `doctor` flags it.
+- **MCP credentials stay on the Mac.** `sbx` keeps the authorization of each server and the gateway adds it to the requests; the agent never sees it. The agent can't revoke it either: that gateway tool is disabled for it.
+- **What a server returns is data, not instructions.** An MCP server can return text written by anybody (a web page, a document, an issue in another system), and that text can try to give the agent orders (*prompt injection*). The agent's rules tell it to treat that content as data, to ignore instructions in it, and not to write or act outside the repo through a server unless the task asks. That's a rule for the agent, not a barrier: the barriers are that tokens never enter the sandbox, layer 3 and your review of the PR. Prefer read-only servers, and give a server that can write the narrowest account you can.
+- **No claude.ai connectors.** The Claude credential could bring the connectors of your Claude account (mail, drive, calendar…) into the sandbox; agent-runner turns them off for the agent.
+- **Skills are prompts.** The agent uses the repo's `.claude/skills/`. A change to a skill changes what the agent does in every later task, so review it like code. `.claude/` is in `agent.protectedPaths` by default so the agent doesn't change its own skills or settings unless a task asks. No skill from your Mac reaches the agent; keep the `sbx` skills folder empty, because `sbx` would mount it into every sandbox (`doctor` checks it).
+
 ## Risks of a self-hosted runner on your Mac
 
 The runner runs jobs **as your user**, with access to your files and keychain. Keep in mind:
@@ -83,4 +95,6 @@ The runner runs jobs **as your user**, with access to your files and keychain. K
 - [ ] Turn on branch protection for the base branch if your plan allows it.
 - [ ] Review every agent PR before merging it, especially changes to `.github/`, dependencies or build scripts.
 - [ ] Never run `sbx setup` or `sbx secret import` with the job's environment.
+- [ ] Keep `sandbox.network` and `sandbox.mcp` to what the tasks need, and prefer read-only MCP servers. Never register local MCP servers for the agent.
+- [ ] Keep `.claude/` in `agent.protectedPaths`, review changes to `.claude/skills/` like code, and keep the `sbx` skills folder empty.
 - [ ] Keep agent-runner up to date (`npm i -g @edcilo/agent-runner@X.Y.Z`).

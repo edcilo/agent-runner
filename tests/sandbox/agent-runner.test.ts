@@ -64,6 +64,14 @@ function setup(
     setup?: Partial<CommandResult>;
     /** Sin lugar libre tras la espera. */
     busy?: boolean;
+    /** Reglas de red propias que ya tiene el sandbox. */
+    network?: string[];
+    /** Error de sbx al agregar reglas de red. */
+    networkError?: string;
+    /** Servidores MCP ya cargados en el sandbox. */
+    mcp?: string[];
+    /** Error de sbx al cargar un servidor MCP. */
+    mcpError?: string;
   } = {},
 ) {
   const calls: string[] = [];
@@ -90,6 +98,19 @@ function setup(
     stop: vi.fn(async (name: string) => void calls.push(`stop ${name}`)),
     removeSecret: vi.fn(async (name: string) => void calls.push(`secret-rm ${name}`)),
     listDetailed: vi.fn(async () => []),
+    networkRules: vi.fn(async () => (calls.push("network-ls"), overrides.network ?? [])),
+    allowNetwork: vi.fn(async (_name: string, patterns: string[]) => {
+      calls.push(`network-allow ${patterns.join(",")}`);
+      if (overrides.networkError) throw new Error(overrides.networkError);
+    }),
+    removeNetwork: vi.fn(async (_name: string, pattern: string) => void calls.push(`network-rm ${pattern}`)),
+    mcpRegistry: vi.fn(async () => [{ name: "context7", type: "remote", status: "ready" }]),
+    mcpServers: vi.fn(async () => (calls.push("mcp-ls"), { mode: "static", servers: overrides.mcp ?? [] })),
+    loadMcp: vi.fn(async (_name: string, server: string) => {
+      calls.push(`mcp-load ${server}`);
+      if (overrides.mcpError) throw new Error(overrides.mcpError);
+    }),
+    unloadMcp: vi.fn(async (_name: string, server: string) => void calls.push(`mcp-unload ${server}`)),
   };
   const deps: SandboxAgentDeps = {
     sbx,
@@ -201,6 +222,92 @@ describe("createSandboxAgent: identidad de git", () => {
   });
 });
 
+describe("createSandboxAgent: sandbox.network", () => {
+  const input = { task, taskFile: "/work/issue-12/TASK.md" };
+  const withNetwork = { ...options, sandbox: { setup: "npm install", network: ["jestjs.io", "www.i18next.com"] } };
+
+  it("sincroniza las reglas después de preparar el sandbox y antes del setup", async () => {
+    const { deps, calls } = setup({ network: ["www.i18next.com", "viejo.example.com"] });
+
+    await expect(createSandboxAgent(deps, withNetwork).run(input)).resolves.toMatchObject({ status: "success" });
+
+    const order = [
+      "git config --global user.email 1234+edcilo@users.noreply.github.com",
+      "network-ls",
+      "network-allow jestjs.io",
+      "network-rm viejo.example.com",
+      "setup npm install",
+      "claude",
+    ];
+    expect(order.map((step) => calls.indexOf(step)).every((index) => index >= 0)).toBe(true);
+    expect(order.map((step) => calls.indexOf(step))).toEqual([...order.map((step) => calls.indexOf(step))].sort((a, b) => a - b));
+  });
+
+  it("también al reutilizar el sandbox, después del reinicio", async () => {
+    const { deps, calls } = setup({ existing: [NAME], meta: { createdAt: new Date(NOW - DAY).toISOString(), mcp: "static" } });
+
+    await createSandboxAgent(deps, withNetwork).run(input);
+
+    expect(calls.indexOf("reset")).toBeLessThan(calls.indexOf("network-ls"));
+  });
+
+  it("sin sandbox.network no lee ni cambia reglas", async () => {
+    const { deps, calls } = setup();
+
+    await createSandboxAgent(deps, options).run(input);
+
+    expect(calls.some((call) => call.startsWith("network"))).toBe(false);
+  });
+
+  it("si sbx rechaza una regla, falla con setup_failed sin setup ni Claude y libera el sandbox", async () => {
+    const { deps, calls } = setup({ networkError: "invalid network pattern" });
+
+    const outcome = await createSandboxAgent(deps, withNetwork).run(input);
+
+    expect(outcome).toMatchObject({ status: "failure", kind: "setup_failed" });
+    expect(outcome.status === "failure" && outcome.reason).toMatch(/sandbox\.network.*invalid network pattern/s);
+    expect(outcome.status === "failure" && outcome.hint).toMatch(/sandbox\.network/);
+    expect(calls).not.toContain("setup npm install");
+    expect(calls).not.toContain("claude");
+    expect(calls.slice(-3)).toEqual(["release", `secret-rm ${NAME}`, `stop ${NAME}`]);
+  });
+});
+
+describe("createSandboxAgent: sandbox.mcp", () => {
+  const input = { task, taskFile: "/work/issue-12/TASK.md" };
+  const withMcp = { ...options, sandbox: { setup: "npm install", network: ["jestjs.io"], mcp: ["context7"] } };
+
+  it("sincroniza los servidores después de la red y antes del setup", async () => {
+    const { deps, calls } = setup({ mcp: ["viejo"] });
+
+    await expect(createSandboxAgent(deps, withMcp).run(input)).resolves.toMatchObject({ status: "success" });
+
+    const order = ["network-allow jestjs.io", "mcp-ls", "mcp-load context7", "mcp-unload viejo", "setup npm install", "claude"];
+    expect(order.map((step) => calls.indexOf(step)).every((index) => index >= 0)).toBe(true);
+    expect(order.map((step) => calls.indexOf(step))).toEqual([...order.map((step) => calls.indexOf(step))].sort((a, b) => a - b));
+  });
+
+  it("sin sandbox.mcp no lee ni cambia servidores", async () => {
+    const { deps, calls } = setup();
+
+    await createSandboxAgent(deps, options).run(input);
+
+    expect(calls.some((call) => call.startsWith("mcp"))).toBe(false);
+  });
+
+  it("si sbx no puede cargar un servidor, falla con setup_failed sin setup ni Claude", async () => {
+    const { deps, calls } = setup({ mcpError: "mcp server not found" });
+
+    const outcome = await createSandboxAgent(deps, withMcp).run(input);
+
+    expect(outcome).toMatchObject({ status: "failure", kind: "setup_failed" });
+    expect(outcome.status === "failure" && outcome.reason).toMatch(/sandbox\.mcp.*mcp server not found/s);
+    expect(outcome.status === "failure" && outcome.hint).toMatch(/sbx mcp add/);
+    expect(calls).not.toContain("setup npm install");
+    expect(calls).not.toContain("claude");
+  });
+});
+
 describe("createSandboxAgent: sandbox.setup", () => {
   const input = { task, taskFile: "/work/issue-12/TASK.md" };
   const withSetup = { ...options, sandbox: { setup: "npm install" } };
@@ -221,7 +328,7 @@ describe("createSandboxAgent: sandbox.setup", () => {
   });
 
   it("también lo ejecuta al reutilizar el sandbox, después del reinicio", async () => {
-    const { deps, calls } = setup({ existing: [NAME], meta: { createdAt: new Date(NOW - DAY).toISOString() } });
+    const { deps, calls } = setup({ existing: [NAME], meta: { createdAt: new Date(NOW - DAY).toISOString(), mcp: "static" } });
 
     await createSandboxAgent(deps, withSetup).run(input);
 
@@ -275,7 +382,7 @@ describe("createSandboxAgent: rama destino por tarea", () => {
   it("sincroniza, reinicia, vigila y le indica al agente la rama destino de la tarea", async () => {
     const { deps, sbx, calls } = setup({
       existing: [NAME],
-      meta: { createdAt: new Date(NOW - DAY).toISOString() },
+      meta: { createdAt: new Date(NOW - DAY).toISOString(), mcp: "static" },
       pr: { url: "u", draft: false, base: "develop" },
     });
     const resetDevelop = buildResetCommand(WORKSPACE, "develop");
@@ -342,7 +449,7 @@ describe("createSandboxAgent", () => {
       `stop ${NAME}`,
     ]);
     expect(sbx.create).toHaveBeenCalledWith(NAME, WORKSPACE, undefined);
-    expect(deps.sandboxState.write).toHaveBeenCalledWith({ createdAt: new Date(NOW).toISOString() });
+    expect(deps.sandboxState.write).toHaveBeenCalledWith({ createdAt: new Date(NOW).toISOString(), mcp: "static" });
     expect(sbx.remove).not.toHaveBeenCalled();
     expect(sbx.setGitHubToken).toHaveBeenCalledWith(NAME, "github_pat_agente");
     expect(sbx.copyIn).toHaveBeenCalledWith(NAME, "/work/issue-12/TASK.md", "/home/agent/task/TASK.md");
@@ -379,7 +486,7 @@ describe("createSandboxAgent", () => {
   });
 
   describe("reutilización del sandbox", () => {
-    const fresh = { createdAt: new Date(NOW - DAY).toISOString() };
+    const fresh = { createdAt: new Date(NOW - DAY).toISOString(), mcp: "static" as const };
 
     it("reutiliza un sandbox reciente: no lo crea y lo reinicia antes de copiar la tarea", async () => {
       const { deps, sbx, calls } = setup({ existing: [NAME], meta: fresh });
@@ -401,7 +508,7 @@ describe("createSandboxAgent", () => {
     });
 
     it("recrea un sandbox viejo", async () => {
-      const { deps, calls } = setup({ existing: [NAME], meta: { createdAt: new Date(NOW - 9 * DAY).toISOString() } });
+      const { deps, calls } = setup({ existing: [NAME], meta: { createdAt: new Date(NOW - 9 * DAY).toISOString(), mcp: "static" } });
 
       await createSandboxAgent(deps, options).run({ task, taskFile: "t" });
 
@@ -424,7 +531,7 @@ describe("createSandboxAgent", () => {
 
       expect(calls.slice(2, 5)).toEqual(["list", `remove ${NAME}`, `create ${NAME}`]);
       expect(sbx.create).toHaveBeenCalledWith(NAME, WORKSPACE, "agent-node");
-      expect(deps.sandboxState.write).toHaveBeenCalledWith({ createdAt: new Date(NOW).toISOString(), template: "agent-node" });
+      expect(deps.sandboxState.write).toHaveBeenCalledWith({ createdAt: new Date(NOW).toISOString(), mcp: "static", template: "agent-node" });
     });
 
     it.each([

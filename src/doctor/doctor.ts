@@ -9,6 +9,11 @@ import {
   fileChecks,
   githubChecks,
   macConfigChecks,
+  protectedPathsCheck,
+  repoSkillsCheck,
+  sbxSkillsCheck,
+  mcpChecks,
+  networkCheck,
   runnerLocalChecks,
   runnerRemoteCheck,
   sbxCheck,
@@ -22,6 +27,10 @@ import {
   type MacConfigInput,
   type RemoteRunner,
   type RunnerLocalInput,
+  type SandboxNetworkState,
+  type RepoSkill,
+  type McpRegistryEntry,
+  type SandboxMcpState,
   type TemplateImage,
   type TokenTest,
 } from "./checks.js";
@@ -44,7 +53,17 @@ export interface DoctorDeps {
   /** `init` en simulación. */
   github(): Promise<InitGithubResult>;
   /** `workflowsRepo`: `workflows.repo` del config, si se pudo leer. */
-  files(): Promise<{ input: FileChecksInput; template: string | undefined; workflowsRepo?: string }>;
+  files(): Promise<{
+    input: FileChecksInput;
+    template: string | undefined;
+    workflowsRepo?: string;
+    /** `sandbox.network` del config; undefined sin la clave o si no se pudo leer. */
+    network?: string[] | undefined;
+    /** `agent.protectedPaths` del config; undefined si no se pudo leer. */
+    protectedPaths?: string[] | undefined;
+    /** `sandbox.mcp` del config; undefined sin la clave o si no se pudo leer. */
+    mcp?: string[] | undefined;
+  }>;
   secretNames(): Promise<string[]>;
   /** Issue "Rotar tokens del agente" abierto, si lo hay. */
   tokenIssue(): Promise<{ number: number; url: string; body: string } | undefined>;
@@ -59,6 +78,16 @@ export interface DoctorDeps {
   macConfig(): Promise<MacConfigInput>;
   runners(): Promise<RemoteRunner[]>;
   templates(): Promise<TemplateImage[]>;
+  /** Reglas de red propias del sandbox del repo (`agent-<repo>`). */
+  sandboxNetwork(): Promise<SandboxNetworkState>;
+  /** Carpetas de `.claude/skills/` en la rama por defecto con su SKILL.md; undefined si no existe. */
+  repoSkills(): Promise<RepoSkill[] | undefined>;
+  /** Entradas de la carpeta de skills de sbx; undefined si no existe. */
+  sbxSkills(): Promise<string[] | undefined>;
+  /** Servidores MCP registrados en la Mac (`sbx mcp ls`). */
+  mcpRegistry(): Promise<McpRegistryEntry[]>;
+  /** Modo de MCP del sandbox del repo y servidores cargados. */
+  sandboxMcp(): Promise<SandboxMcpState>;
   /** Salida de `sbx diagnose` (stdout y stderr). */
   sbxDiagnose(): Promise<string>;
   /** Lanza `agent-diagnose.yml` con la prueba del token. */
@@ -95,6 +124,11 @@ export async function runDoctor(deps: DoctorDeps, options: DoctorOptions): Promi
   const github = await section(m.sections.github, deps.github, githubChecks);
   if (github?.outcome === "refused") return checks;
   const files = await section(m.sections.files, deps.files, ({ input }) => fileChecks(input));
+  if (files?.protectedPaths) checks.push(protectedPathsCheck(files.protectedPaths));
+  await section(m.sections.files, deps.repoSkills, (skills) => {
+    const check = repoSkillsCheck(skills);
+    return check ? [check] : [];
+  });
   await section(m.sections.secrets, deps.secretNames, (names) => secretChecks(deps.repo, names));
   await section(m.sections.secrets, deps.tokenIssue, (issue) => [tokenIssueCheck(issue)]);
   const workflowsRepo = files?.workflowsRepo ?? DEFAULT_WORKFLOWS_REPO;
@@ -111,6 +145,16 @@ export async function runDoctor(deps: DoctorDeps, options: DoctorOptions): Promi
   await section(m.sections.runnerMac, deps.macConfig, macConfigChecks);
   await section(m.sections.runnerGithub, deps.runners, (runners) => [runnerRemoteCheck(runners)]);
   await section(m.sections.sandbox, deps.sbxDiagnose, (output) => [sbxCheck(output)]);
+  await section(m.sections.sandbox, deps.sbxSkills, (entries) => [sbxSkillsCheck(entries)]);
+  await section(m.sections.sandbox, deps.sandboxNetwork, (state) => {
+    const check = networkCheck(files?.network, state);
+    return check ? [check] : [];
+  });
+  await section(
+    m.sections.sandbox,
+    async () => ({ registry: files?.mcp?.length ? await deps.mcpRegistry() : [], sandbox: await deps.sandboxMcp() }),
+    ({ registry, sandbox }) => mcpChecks(files?.mcp, registry, sandbox),
+  );
   if (files?.template !== undefined) {
     await section(m.sections.sandbox, deps.templates, (images) => [templateCheck(files.template, images)!]);
   }

@@ -51,6 +51,11 @@ function fakeDeps(overrides: Partial<DoctorDeps> = {}) {
     macConfig: async () => ({ path: "/h/config.env", values: { AGENT_MAX_CONCURRENT: "1" }, runnerDir: "/r", runnerEnv: undefined }),
     runners: async () => [{ name: "mac-agent", status: "online", busy: false, labels: ["agent"] }],
     templates: async () => [],
+    sandboxNetwork: async () => ({ exists: true, applied: [] }),
+    mcpRegistry: async () => [],
+    repoSkills: async () => undefined,
+    sbxSkills: async () => [],
+    sandboxMcp: async () => ({ exists: true, mode: "static", servers: [] }),
     sbxDiagnose: async () => "  ✓ Daemon — healthy\n  ✓ Authentication — authenticated",
     dispatchDiagnose: async () => {
       calls.push("dispatch");
@@ -70,6 +75,135 @@ function fakeDeps(overrides: Partial<DoctorDeps> = {}) {
 }
 
 const options = { sandboxTest: true, timeoutMs: 60_000, pollMs: 1000 };
+
+describe("runDoctor: red del sandbox", () => {
+  const withNetwork = (network: string[] | undefined) =>
+    fakeDeps({
+      files: async () => ({
+        input: {
+          repo: REPO,
+          defaultBranch: "main",
+          config: { found: true, base: "main", baseExists: true },
+          planned: [{ path: ".github/workflows/agent-diagnose.yml", content: "", action: "keep" }],
+          initPr: undefined,
+        },
+        template: undefined,
+        network,
+      }),
+      sandboxNetwork: async () => ({ exists: true, applied: ["jestjs.io"] }),
+    });
+
+  it("compara sandbox.network con las reglas del sandbox", async () => {
+    const checks = await runDoctor(withNetwork(["jestjs.io"]).deps, { ...options, sandboxTest: false });
+
+    expect(checks.find((check) => check.name === "Red del sandbox")).toMatchObject({ status: "ok" });
+  });
+
+  it("sin la clave, también avisa de las reglas agregadas a mano", async () => {
+    const checks = await runDoctor(withNetwork(undefined).deps, { ...options, sandboxTest: false });
+
+    expect(checks.find((check) => check.name === "Red del sandbox")).toMatchObject({ status: "warn" });
+  });
+
+  it("sin reglas que mostrar no agrega el chequeo", async () => {
+    let read = false;
+    const { deps } = fakeDeps({ sandboxNetwork: async () => ((read = true), { exists: true, applied: [] }) });
+
+    const checks = await runDoctor(deps, { ...options, sandboxTest: false });
+
+    expect(read).toBe(true);
+    expect(checks.some((check) => check.name === "Red del sandbox")).toBe(false);
+  });
+
+  it("si no puede leer las reglas, lo informa sin detener a doctor", async () => {
+    const { deps } = fakeDeps({ sandboxNetwork: async () => Promise.reject(new Error("sbx no responde")) });
+
+    const checks = await runDoctor(deps, { ...options, sandboxTest: false });
+
+    expect(checks).toContainEqual(expect.objectContaining({ section: "Sandbox", status: "fail", detail: "sbx no responde" }));
+  });
+});
+
+describe("runDoctor: rutas protegidas", () => {
+  it("avisa si agent.protectedPaths no incluye .claude/", async () => {
+    const { deps } = fakeDeps({
+      files: async () => ({
+        input: {
+          repo: REPO,
+          defaultBranch: "main",
+          config: { found: true, base: "main", baseExists: true },
+          planned: [{ path: ".github/workflows/agent-diagnose.yml", content: "", action: "keep" }],
+          initPr: undefined,
+        },
+        template: undefined,
+        protectedPaths: [".github/"],
+      }),
+    });
+
+    const checks = await runDoctor(deps, { ...options, sandboxTest: false });
+
+    expect(checks.find((check) => check.name === "Rutas protegidas")).toMatchObject({ status: "warn" });
+  });
+
+  it("sin config válido no lo revisa", async () => {
+    const checks = await runDoctor(fakeDeps().deps, { ...options, sandboxTest: false });
+
+    expect(checks.some((check) => check.name === "Rutas protegidas")).toBe(false);
+  });
+});
+
+describe("runDoctor: skills", () => {
+  it("revisa las skills del repo y la carpeta de skills de sbx", async () => {
+    const { deps } = fakeDeps({
+      repoSkills: async () => [{ dir: "vacia", skillMd: undefined }],
+      sbxSkills: async () => ["global"],
+    });
+
+    const checks = await runDoctor(deps, { ...options, sandboxTest: false });
+
+    expect(checks.find((check) => check.name === "Skills del repo")).toMatchObject({ status: "warn" });
+    expect(checks.find((check) => check.name === "Skills de sbx")).toMatchObject({ status: "warn" });
+  });
+
+  it("sin skills en el repo no agrega ese chequeo", async () => {
+    const checks = await runDoctor(fakeDeps().deps, { ...options, sandboxTest: false });
+
+    expect(checks.some((check) => check.name === "Skills del repo")).toBe(false);
+    expect(checks.find((check) => check.name === "Skills de sbx")).toMatchObject({ status: "ok" });
+  });
+});
+
+describe("runDoctor: MCP", () => {
+  it("revisa cada servidor de sandbox.mcp contra el registro de la Mac", async () => {
+    const { deps } = fakeDeps({
+      files: async () => ({
+        input: {
+          repo: REPO,
+          defaultBranch: "main",
+          config: { found: true, base: "main", baseExists: true },
+          planned: [{ path: ".github/workflows/agent-diagnose.yml", content: "", action: "keep" }],
+          initPr: undefined,
+        },
+        template: undefined,
+        mcp: ["notion", "linear"],
+      }),
+      mcpRegistry: async () => [{ name: "notion", type: "remote", status: "ready" }],
+    });
+
+    const checks = await runDoctor(deps, { ...options, sandboxTest: false });
+
+    expect(checks.find((check) => check.name === "MCP notion")).toMatchObject({ status: "ok" });
+    expect(checks.find((check) => check.name === "MCP linear")).toMatchObject({ status: "fail" });
+  });
+
+  it("avisa de un sandbox con MCP dinámico aunque el repo no declare servidores", async () => {
+    const { deps } = fakeDeps({ sandboxMcp: async () => ({ exists: true, mode: "dynamic", servers: [] }) });
+
+    const checks = await runDoctor(deps, { ...options, sandboxTest: false });
+
+    expect(checks.find((check) => check.name === "MCP del sandbox")).toMatchObject({ status: "warn" });
+  });
+});
 
 describe("runDoctor", () => {
   it("muestra la configuración global de la Mac junto al runner", async () => {

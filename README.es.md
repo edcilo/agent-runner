@@ -24,7 +24,7 @@ Más documentación (en inglés): [guía de configuración](docs/configuration.m
 ### Requisitos
 
 - macOS con la sesión iniciada: el runner corre como servicio de tu usuario.
-- [Node.js](https://nodejs.org) 24 o superior, instalado con [nvm](https://github.com/nvm-sh/nvm).
+- [Node.js](https://nodejs.org) 24 o superior, instalado con [nvm](https://github.com/nvm-sh/nvm). Fija la versión exacta por defecto (`nvm alias default 24.24.0`, por ejemplo): cada runner sigue usando el Node de la terminal desde la que se instaló (ver [Cambiar de versión de Node](#cambiar-de-versión-de-node)).
 - [GitHub CLI](https://cli.github.com) (`gh`) y `git`.
 - [Docker Desktop](https://www.docker.com/products/docker-desktop/) **abierto**, con [Docker Sandboxes](https://docs.docker.com/ai/sandboxes/) (`sbx` en el `PATH`). `install-runner.sh` exige `docker` y `sbx`.
 - Una suscripción de Claude (Max o Pro): el agente consume sus límites de uso.
@@ -268,6 +268,20 @@ Los workflows reutilizables (`@v1`) se actualizan solos al publicarse una versi�
 
 **Rotar un token:** crea el nuevo con los mismos permisos y vuelve a ejecutar el `gh secret set` correspondiente en cada repo que lo use. `doctor` y el mantenimiento muestran cuándo vence cada uno.
 
+### Cambiar de versión de Node
+
+Cada runner ejecuta el `node` y el `agent-runner` de la terminal desde la que se instaló (su archivo `.path`). Después de instalar otra versión de Node, pasa los runners a ella:
+
+```bash
+nvm install 24.24.0 && nvm alias default 24.24.0    # la versión exacta
+# abre una terminal nueva, para que el PATH tenga la versión nueva
+npm i -g @edcilo/agent-runner@X.Y.Z                  # el CLI, instalado en ese Node
+agent-runner runner repath                          # todos los runners: el PATH de esta terminal, servicio reiniciado
+agent-runner doctor                                 # "Node de los runners": igual que esta terminal
+```
+
+`runner repath` no toca los runners que ya están al día, guarda el archivo anterior en `.path.previous` y omite un runner con un job en curso (vuelve a ejecutarlo después, o usa `--wait`). Ejecútalo como `agent-runner`, no con `npx`: se niega si el `node` o el `agent-runner` del `PATH` no son los que lo ejecutan, o si el `PATH` tiene los directorios que agrega npm. Mientras tanto, `doctor` avisa de un runner con otro Node, y falla si su Node es menor que 24.
+
 ## Referencia
 
 ### Cómo trabaja el agente
@@ -276,8 +290,8 @@ Los workflows reutilizables (`@v1`) se actualizan solos al publicarse una versi�
 2. Toma un **lugar del límite global de agentes** (`AGENT_MAX_CONCURRENT`, 2 por defecto, compartido por todos los repos de la Mac; se cambia en `~/.agent-runner/config.env`). Si no hay, comenta "⏳ En espera de un lugar libre" y reintenta cada 15 s hasta `AGENT_SLOT_WAIT_MINUTES`; si se agota, la tarea falla con `busy` y el mantenimiento la reintenta sola. El lugar es un lock de `lockf` que retiene el kernel: se suelta al detener el sandbox y, si el proceso muere, se libera solo.
 3. Prepara el **Docker Sandbox** del repositorio, `agent-<repo>`, en *clone mode* (`sbx create --clone`): el agente trabaja en un clon privado; la copia espejo se monta solo lectura. El sandbox **se reutiliza** entre tareas, y conserva lo ignorado por git (`node_modules`) y las imágenes de su Docker:
    - si ya existe, se **reinicia**: rama base idéntica a `origin`, sin cambios, ramas, hooks ni contenedores de la tarea anterior, y sin el historial ni la memoria de Claude;
-   - se **recrea** si no tiene metadatos, pasa de `AGENT_SANDBOX_MAX_AGE_DAYS`, cambió `sandbox.template`, el reinicio falla o su disco pasa del 85 %.
-4. Registra el **token del agente** solo para ese sandbox (`sbx secret set github --sandbox …`); el proxy de `sbx` lo inyecta y el agente no puede leerlo. La credencial de Claude (suscripción) también la inyecta `sbx`.
+   - se **recrea** si no tiene metadatos, pasa de `AGENT_SANDBOX_MAX_AGE_DAYS`, cambió `sandbox.template`, se creó con MCP dinámico (antes de la 1.1.0), el reinicio falla o su disco pasa del 85 %.
+4. Registra el **token del agente** solo para ese sandbox (`sbx secret set github --sandbox …`); el proxy de `sbx` lo inyecta y el agente no puede leerlo. La credencial de Claude (suscripción) también la inyecta `sbx`. Aplica las reglas de red del repo (`sandbox.network`) y carga sus servidores MCP (`sandbox.mcp`) en el sandbox; si algo de eso falla, la tarea falla con `setup_failed` antes de ejecutar al agente.
 5. Ejecuta `sandbox.setup`, si está configurado (dependencias). Copia `TASK.md` a `/home/agent/task/` y ejecuta **Claude Code** sin interacción (`claude -p` con las reglas del agente, modelo, límite de turnos y timeout). La salida es `stream-json`: cada evento se guarda en el log **a medida que llega**.
 6. El agente trabaja en `agent/issue-<n>`, verifica, hace commits como `agent-runner`, hace push y abre o actualiza el PR hacia la rama destino. Actualiza un PR existente con `gh api` (en el sandbox, `gh pr edit` falla por un error de GitHub sobre Projects classic). En una reejecución en la que cambió la rama destino, rebasa su rama y cambia la base del PR. Si el PR tiene revisión, la atiende según la sección "Revisión del PR" de `TASK.md`.
 7. El orquestador busca el PR, comprueba que apunte a la rama destino, verifica que el agente **no haya escrito en la rama base ni en ninguna de `protectedBranches`** (capa 3: compara con el SHA que cada una tenía justo antes de ejecutar al agente), comenta el resultado, guarda el **log completo** y el **log de eventos** en `~/.agent-runner/<owner>/<repo>/logs/` y **libera el sandbox** siempre: elimina los contenedores, borra el token y lo detiene (`sbx stop`), conservando su disco.
@@ -327,14 +341,17 @@ agent-runner init <owner/name> [--dry-run] [--yes] [--allowlist a,b] [--base <ra
                   [--language <en|es>]
 
 # Sin repo: revisa la Mac (macOS, Node 24+, sesión de gh y sus scopes, Docker Desktop, sbx diagnose, credencial
-# de Claude en sbx, config.env y los repos con runner).
+# de Claude en sbx, que la carpeta de skills de sbx esté vacía, config.env, los repos con runner y el Node que
+# usa cada runner).
 agent-runner doctor
 
 # Comprueba que un repo esté listo y dice qué falta y cómo arreglarlo (código 1 si algo falla). Mismo token
 # que init (GH_TOKEN o la sesión de `gh`). Revisa: los scopes del token, lo de init (en simulación), el config, la rama destino y
-# que los archivos del flujo estén al día, los secrets, el acceso a los workflows de agent-runner y la versión que piden, el runner en la
-# Mac (instalación, servicio cargado, SessionCreate=false y herramientas en su .path), el runner en GitHub
-# (online, etiqueta agent) y la plantilla propia de sbx si se usa. Al final lanza agent-diagnose.yml con
+# que los archivos del flujo estén al día, .claude/ en agent.protectedPaths, las skills del repo, los secrets, el
+# acceso a los workflows de agent-runner y la versión que piden, el runner en la Mac (instalación, servicio
+# cargado, SessionCreate=false, herramientas en su .path, y su node y agent-runner comparados con esta
+# terminal), el runner en GitHub (online, etiqueta agent), la plantilla propia de sbx si se usa, las reglas de
+# red del sandbox contra sandbox.network, y los servidores de sandbox.mcp. Al final lanza agent-diagnose.yml con
 # check_token (prueba el token del agente en un sandbox temporal del runner) y espera el resultado; no se
 # lanza si hay problemas antes. --skip-sandbox la omite.
 agent-runner doctor [<owner/name>] [--skip-sandbox]
@@ -394,6 +411,11 @@ agent-runner sandbox reset [--repo owner/name] [--force]
 
 # Sandboxes del agente con su repositorio y antigüedad (no necesita token)
 agent-runner sandbox ls
+
+# Tras cambiar de versión de Node (ejecútalo con el Node nuevo, con agent-runner instalado en él): escribe
+# el PATH de esta terminal en el .path de cada runner y reinicia su servicio. Omite los runners con un job
+# en curso, salvo con --wait
+agent-runner runner repath [--repo owner/name] [--wait]
 ```
 
 Los mensajes de progreso van a stderr (`[agent-runner] …`) y el resultado (JSON) a stdout.
@@ -416,15 +438,19 @@ Versionada con el código. El orquestador la lee **siempre desde la rama por def
 | `protectedBranches` | No | `[pullRequest.base]` |
 | `agent.model` | No | `claude-opus-5-5` (una etiqueta `model:*` del issue tiene prioridad) |
 | `agent.timeoutMinutes` | No | `45` |
-| `agent.protectedPaths` | No | `[".github/"]` (rutas que el agente no modifica salvo que la tarea lo pida; `.github/workflows/` nunca) |
+| `agent.protectedPaths` | No | `[".github/", ".claude/"]` (rutas que el agente no modifica salvo que la tarea lo pida; `.github/workflows/` nunca) |
 | `sandbox.setup` | No | — (se ejecuta en el sandbox **antes de Claude**, sobre la rama base, tras crearlo o reiniciarlo, con 20 min de límite; si falla, la tarea falla con `setup_failed`. Usa un comando que reutilice lo instalado: `npm install`, no `npm ci`) |
 | `sandbox.verify` | No | — (cómo verificar con el Docker del repositorio, p. ej. `docker compose run --rm test`; tiene prioridad sobre `image`) |
 | `sandbox.image` | No | — (imagen oficial, p. ej. `node:22`, que el agente usa con `docker run --rm -v "$PWD":/work -w /work <imagen> <comando>` si el repo no tiene Docker) |
 | `sandbox.template` | No | — (plantilla propia de `sbx`, solo como optimización) |
+| `sandbox.network` | No | — (hosts a los que el sandbox puede llegar además de la política global de `sbx`, p. ej. `["docs.example.com", "*.example.org:8443"]`; se aplican en cada tarea, así que sobreviven a que el sandbox se recree. `[]` los quita) |
+| `sandbox.mcp` | No | — (servidores MCP remotos registrados en la Mac con `sbx mcp add`, p. ej. `["context7"]`, que el agente puede usar; los locales se rechazan) |
 | `workflows.repo` | No | `edcilo/agent-runner` (repo `owner/name` de los workflows reutilizables que llaman los `agent-*.yml`, p. ej. un fork; `init --workflows` lo escribe y `doctor` compara los archivos con él) |
 | `language` | No | `es` si falta la clave (configs anteriores a la i18n); `init` la escribe siempre y pregunta con `en` por defecto. Idioma de lo que ve el repo: Issue Form, comentarios, `MANUAL.md`, descripción del PR |
 
 Sin `verify` ni `image`, el agente ejecuta el código con la imagen oficial del lenguaje del proyecto (`docker run`) y dice en el PR cuál usó, para que la fijes en `sandbox.image`. En ningún caso instala lenguajes dentro del sandbox: si no puede verificar, abre el PR en borrador.
+
+`sandbox.network` y `sandbox.mcp` necesitan agent-runner 1.1.0 o posterior en la Mac: las versiones anteriores rechazan las claves desconocidas, y todas las tareas fallan con un error de configuración. El agente también usa las **skills** propias del repo (`.claude/skills/<nombre>/SKILL.md`), sin configurar nada. Cómo elegir todo esto: [guía de configuración](docs/configuration.md) (en inglés).
 
 ### Configuración de la Mac (variables de entorno y `config.env`)
 
@@ -474,7 +500,7 @@ Cada repo tiene su runner `mac-agent` (etiqueta `agent`) en `~/.agent-runner/<ow
   GITHUB_ACTIONS_RUNNER_SERVICE_TEMPLATE="$PWD/.agent-runner.plist.template" ./svc.sh install
   plutil -extract SessionCreate raw "$(cat .service)"   # false
   ```
-- Si cambias de versión de Node con nvm, repite la instalación (`npm i -g @edcilo/agent-runner@X.Y.Z`) y actualiza la ruta del bin en `.path` del runner.
+- Si cambias de versión de Node con nvm, ver [Cambiar de versión de Node](#cambiar-de-versión-de-node).
 - El runner ejecuta el paquete instalado en el npm global, no una copia de trabajo: el código de una rama del agente nunca llega al runner sin una versión publicada.
 
 ### Workflows

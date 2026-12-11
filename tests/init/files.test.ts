@@ -125,7 +125,7 @@ describe("renderRepoConfig", () => {
       project: 7,
       pullRequest: { base: "develop" },
       protectedBranches: ["main", "develop"],
-      agent: { model: "claude-opus-5-5", timeoutMinutes: 45, protectedPaths: [".github/"] },
+      agent: { model: "claude-opus-5-5", timeoutMinutes: 45, protectedPaths: [".github/", ".claude/"] },
       sandbox: { setup: answers.setup, image: "node:24-alpine" },
       workflows: { repo: DEFAULT_WORKFLOWS_REPO },
       language: "es",

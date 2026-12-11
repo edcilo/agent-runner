@@ -9,6 +9,8 @@ import { extractProgress, parseClaudeOutput, type AgentUsage } from "./claude-ou
 import { classifyClaudeFailure, failureHints } from "./failures.js";
 import { buildReleaseCommand, buildResetCommand, recreateReason, type SandboxState } from "./lifecycle.js";
 import type { Mirror } from "./mirror.js";
+import { syncMcp } from "./mcp.js";
+import { syncNetwork } from "./network.js";
 import { agentBranch, buildClaudeCommand, buildSetupCommand, type GitIdentity, type PromptContext } from "./prompts.js";
 import type { RunLog, RunRecord } from "./run-log.js";
 import type { SbxClient } from "./sbx.js";
@@ -32,8 +34,8 @@ export interface SandboxAgentOptions {
   protectedBranches: string[];
   /** Rutas que el agente no debe modificar salvo petición explícita (`agent.protectedPaths`). */
   protectedPaths: string[];
-  /** Entorno del repositorio (`sandbox.setup`, `verify`, `image`). */
-  sandbox: Pick<SandboxSettings, "setup" | "verify" | "image">;
+  /** Entorno del repositorio (`sandbox.setup`, `verify`, `image`, `network`). */
+  sandbox: Pick<SandboxSettings, "setup" | "verify" | "image" | "network" | "mcp">;
   /** Límite global de agentes, solo para el mensaje del fallo `busy`. */
   maxConcurrent: number;
   slotWaitMinutes: number;
@@ -112,6 +114,10 @@ export function createSandboxAgent(deps: SandboxAgentDeps, options: SandboxAgent
 
       try {
         await prepareSandbox(deps, options, { name, workspace: mirror.path, issue: task.number, base, identity });
+        const networkFailure = await applyNetwork(deps, name, options.sandbox.network, task.number);
+        if (networkFailure) return networkFailure;
+        const mcpFailure = await applyMcp(deps, name, options.sandbox.mcp, task.number);
+        if (mcpFailure) return mcpFailure;
         const setupFailure = await runSetup(deps, name, mirror.path, options.sandbox.setup, task.number);
         if (setupFailure) return setupFailure;
         await sbx.copyIn(name, taskFile, REMOTE_TASK_FILE);
@@ -204,6 +210,7 @@ async function prepareSandbox(
     await sbx.create(name, workspace, options.template);
     await sandboxState.write({
       createdAt: new Date(deps.now()).toISOString(),
+      mcp: "static",
       ...(options.template ? { template: options.template } : {}),
     });
     await sbx.setGitHubToken(name, options.sandboxToken);
@@ -237,6 +244,48 @@ async function prepareSandbox(
     return;
   }
   log(repoMessages().log.reusing(issue, name));
+}
+
+/** Reglas de `sandbox.network`, antes del setup (que también puede necesitarlas). Devuelve el fallo, si lo hubo. */
+async function applyNetwork(
+  deps: SandboxAgentDeps,
+  name: string,
+  network: string[] | undefined,
+  issue: number,
+): Promise<AgentResult | undefined> {
+  const m = repoMessages();
+  try {
+    const changes = await syncNetwork(deps.sbx, name, network);
+    if (changes && changes.added.length + changes.removed.length > 0) {
+      deps.log(m.log.network(issue, changes.added.join(", "), changes.removed.join(", ")));
+    }
+    return undefined;
+  } catch (error) {
+    const detail = (error as Error).message;
+    deps.log(m.log.networkFailed(issue, detail));
+    return failure({ kind: "setup_failed", reason: m.reasons.networkFailed(detail), hint: m.reasons.networkHint });
+  }
+}
+
+/** Servidores de `sandbox.mcp`, después de la red y antes del setup. Devuelve el fallo, si lo hubo. */
+async function applyMcp(
+  deps: SandboxAgentDeps,
+  name: string,
+  mcp: string[] | undefined,
+  issue: number,
+): Promise<AgentResult | undefined> {
+  const m = repoMessages();
+  try {
+    const changes = await syncMcp(deps.sbx, name, mcp);
+    if (changes && changes.loaded.length + changes.unloaded.length > 0) {
+      deps.log(m.log.mcp(issue, changes.loaded.join(", "), changes.unloaded.join(", ")));
+    }
+    return undefined;
+  } catch (error) {
+    const detail = (error as Error).message;
+    deps.log(m.log.mcpFailed(issue, detail));
+    return failure({ kind: "setup_failed", reason: m.reasons.mcpFailed(detail), hint: m.reasons.mcpHint });
+  }
 }
 
 /** `sandbox.setup` en el workspace, tras crear o reiniciar el sandbox. Devuelve el fallo, si lo hubo. */

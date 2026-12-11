@@ -42,7 +42,7 @@ describe.each(["README.md", "README.es.md"])("%s", (name) => {
   });
 
   it("documenta todos los comandos del CLI", () => {
-    for (const command of commands) expect(text, command).toMatch(new RegExp(`agent-runner (sandbox )?${command}\\b`));
+    for (const command of commands) expect(text, command).toMatch(new RegExp(`agent-runner ((sandbox|runner) )?${command}\\b`));
   });
 
   it("enlaza a la versión en el otro idioma", () => {

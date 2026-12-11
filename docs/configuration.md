@@ -31,11 +31,13 @@ protectedBranches: ["main", "develop"]
 agent:
   model: claude-opus-5-5
   timeoutMinutes: 45
-  protectedPaths: [".github/", "infra/"]
+  protectedPaths: [".github/", ".claude/", "infra/"]
 
 sandbox:
   setup: "npm install"
   verify: "docker compose run --rm test"
+  network: ["docs.example.com", "*.example.org"]
+  mcp: ["context7"]
 ```
 
 ## Who can start the agent: `allowlist`
@@ -64,7 +66,9 @@ With a `develop` → `main` flow, use `base: "develop"` and `protectedBranches: 
 
 ## Paths the agent leaves alone: `agent.protectedPaths`
 
-`[".github/"]` by default. The agent's rules tell it not to change these paths unless the task explicitly asks; review those changes with special care. `.github/workflows/` can never be changed: the agent's token has no *Workflows* permission and GitHub rejects the push.
+`[".github/", ".claude/"]` by default. The agent's rules tell it not to change these paths unless the task explicitly asks; review those changes with special care. It's a rule for the agent, not a barrier: your review of the PR is what catches a change. The exception is `.github/workflows/`, which can never be changed: the agent's token has no *Workflows* permission and GitHub rejects the push.
+
+Keep `.claude/` in the list: it holds the agent's own skills and Claude settings, and a change there affects every later task. Configs written before 1.1.0 have `[".github/"]`; `doctor owner/repo` warns about it and prints the line to paste.
 
 ## The sandbox environment: `setup`, `verify` and `image`
 
@@ -112,6 +116,64 @@ Without `verify` or `image`, the agent runs the code with the official Docker Hu
 ### `sandbox.template`
 
 A custom `sbx` template with your tools preinstalled. It's only an optimization: changing it recreates the sandbox. `doctor` checks that it exists.
+
+### `sandbox.network`
+
+The sandbox reaches the internet through the `sbx` proxy, which only allows the hosts in its global policy (package registries, GitHub, Docker Hub, the Claude API…). When the agent needs another site, for example a library's documentation, list it here:
+
+```yaml
+sandbox:
+  network: ["www.i18next.com", "*.example.org", "api.example.com:8443"]
+```
+
+- **Syntax:** the same as `sbx policy allow network`: a host, with an optional port and the wildcards `*`, `?` and `[…]`. Patterns are lowercased.
+- **Not too broad:** a wildcard pattern needs at least two fixed levels (`*.example.org`, not `*.org`), and `*` or `**` alone (the whole internet) isn't accepted.
+- **Applied on every task**, before `sandbox.setup`: missing rules are added and rules that aren't in the list are removed. That's why they survive the sandbox being recreated (after a failure, a reset or every 7 days), unlike rules added by hand with `sbx policy allow network --sandbox`, which `doctor` warns about.
+- **To remove them**, use `network: []`. Deleting the key leaves the current rules until the sandbox is recreated.
+- Only the repo's sandbox gets them: the `sbx` global policy and other repos don't change.
+
+If a rule can't be applied, the task fails with `setup_failed` before the agent runs. `doctor owner/repo` compares the list with the sandbox's rules.
+
+### `sandbox.mcp`
+
+MCP servers the agent can use, for example to read up-to-date documentation:
+
+```yaml
+sandbox:
+  mcp: ["context7"]
+```
+
+1. **Register the server on the Mac**, once, with its URL: `sbx mcp add context7 --url https://mcp.context7.com/mcp --skip-auth` (`--skip-auth` for a server that works without an account). If it needs one, authorize it with `sbx mcp auth <name>`; the credential stays on the Mac and the agent never sees it.
+2. **List it in `sandbox.mcp`** by its registered name.
+
+On every task, agent-runner loads those servers into the sandbox's MCP gateway and unloads any other one. The agent sees only those servers, as tools named `mcp__mcp-gateway__…`, and its rules tell it to treat what they return as data, never as instructions, and not to use them for writes or external actions unless the task asks for it.
+
+- **Remote servers only.** A local server (a command) would run on your Mac with all your permissions, outside the sandbox: agent-runner refuses it and the task fails. Register it with `--url` instead, or leave it out.
+- If a server isn't registered or can't be loaded, the task fails with `setup_failed` before the agent runs. A server that isn't authorized loads, but the agent may not be able to use it.
+- `doctor owner/repo` checks each server (registered, remote, authorized) and which ones the sandbox has loaded.
+- Sandboxes created before 1.1.0 let the agent add any server registered on the Mac. They're recreated on the next task or by maintenance; to do it right away: `agent-runner sandbox reset --repo owner/repo`.
+
+## Skills: `.claude/skills/`
+
+The agent uses the repo's own Claude Code skills, with no configuration: each one is a folder with a `SKILL.md` file that starts with a `name` and a `description`.
+
+```markdown
+<!-- .claude/skills/api-style/SKILL.md -->
+---
+name: api-style
+description: Conventions for new API endpoints in this repo. Use when adding or changing an endpoint.
+---
+
+Every endpoint …
+```
+
+- Only the repo's skills reach the agent: none from your Mac. Version them in the repo and review them in a PR like any other prompt.
+- `doctor owner/repo` lists them and warns when a folder has no `SKILL.md` or its frontmatter lacks `name` or `description` (Claude ignores those).
+- `sbx` mounts a skills folder of its own into every sandbox (`~/Library/Application Support/com.docker.sandboxes/sandboxes/agent-skills`). Keep it empty, or its skills reach the agent in every repo; `doctor` warns when it isn't.
+
+## Which agent-runner version these keys need
+
+`sandbox.network` and `sandbox.mcp` need agent-runner **1.1.0** or later on the Mac. Older versions reject unknown keys (`sandbox: Unrecognized key: "network"`), and every task of the repo fails with a configuration error. Update the CLI before adding them.
 
 ## Language: `language`
 

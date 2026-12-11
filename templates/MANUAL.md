@@ -54,7 +54,8 @@ El agente **solo sabe lo que escribas aquí** y lo que haya en el código del re
 - **Criterios con ejemplos concretos de entrada y salida:** "`slugify("Hola Mundo")` devuelve `hola-mundo`" es mejor que "convierte bien el texto".
 - **Pide los tests en los criterios:** por ejemplo, "Hay tests para los casos de los criterios y pasan".
 - **Una tarea, un PR.** Si la tarea es grande, divídela en varios issues: el agente tiene un límite de {{timeoutMinutes}} min por ejecución.
-- **No pidas cambios en `.github/workflows/`:** el token del agente no puede modificarlos y el push fallaría. Las rutas de `agent.protectedPaths` (por defecto, `.github/`) solo las toca si la tarea lo pide explícitamente, y tendrías que revisar esos cambios con especial cuidado.
+- **No pidas cambios en `.github/workflows/`:** el token del agente no puede modificarlos y el push fallaría. Las rutas de `agent.protectedPaths` (por defecto, `.github/` y `.claude/`) solo las toca si la tarea lo pide explícitamente, y tendrías que revisar esos cambios con especial cuidado.
+- **Sitios y servidores MCP:** el agente solo llega a los sitios permitidos por `sbx` y a los de `sandbox.network`, y solo usa los servidores MCP de `sandbox.mcp` (en `.github/agent-runner.yml`). Si la tarea necesita otro, agrégalo ahí antes de lanzarla. Lo que devuelve un servidor MCP lo trata como datos, y no hace con él escrituras fuera del repositorio salvo que la tarea lo pida explícitamente.
 - **Si "Cómo verificar" no pasa,** el agente abre el PR **en borrador** y la tarea queda como fallida (*Blocked*).
 
 ### Ejemplo completo
@@ -158,7 +159,7 @@ El comentario de fallo siempre trae el **motivo** y **qué hacer**. Los casos m�
 | Motivo | Qué hacer |
 |---|---|
 | **Faltan secciones** | Completa las secciones indicadas y vuelve a poner `agent:ready`. |
-| **Falló la preparación del entorno** (`setup_failed`) | Revisa la salida en el comentario y `sandbox.setup` en `.github/agent-runner.yml`. Si el sandbox quedó en mal estado, `agent-runner sandbox reset`. Vuelve a poner `agent:ready`. |
+| **Falló la preparación del entorno** (`setup_failed`) | Revisa la salida en el comentario y `sandbox.setup`, `sandbox.network` o `sandbox.mcp` en `.github/agent-runner.yml` (el comentario dice cuál falló). Si el sandbox quedó en mal estado, `agent-runner sandbox reset`. Vuelve a poner `agent:ready`. |
 | **El repositorio es público** | El agente solo trabaja en repositorios privados. Haz privado el repo y vuelve a poner `agent:ready`. |
 | **Rama destino inexistente o inválida** | Corrige el campo **Rama destino** (o déjalo vacío) y vuelve a poner `agent:ready`. |
 | **El PR apunta a otra rama** (`wrong_base`) | Cambia la base del PR (`gh pr edit <n> --base <rama>`) o vuelve a poner `agent:ready` para que el agente lo corrija. |

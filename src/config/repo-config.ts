@@ -3,6 +3,7 @@ import { z } from "zod";
 import { LANGUAGES, type Lang } from "../i18n/index.js";
 import { DEFAULT_WORKFLOWS_REPO } from "../version.js";
 import { ConfigError } from "./config.js";
+import { parseNetworkPattern } from "./network.js";
 import { cliMessages } from "../messages.js";
 
 const c = () => cliMessages().config;
@@ -19,6 +20,10 @@ export interface SandboxSettings {
   image?: string | undefined;
   /** Plantilla propia de `sbx`; opcional, solo como optimización. */
   template?: string | undefined;
+  /** Hosts que el sandbox puede alcanzar además de la política global de `sbx` (sin repetidos). */
+  network?: string[] | undefined;
+  /** Servidores MCP registrados en la Mac (`sbx mcp add`) que se cargan en el sandbox (sin repetidos). */
+  mcp?: string[] | undefined;
 }
 
 export interface RepoConfig {
@@ -42,11 +47,25 @@ export interface RepoFiles {
   read(path: string, ref: string): Promise<string | undefined>;
 }
 
+/** Rutas que el agente no modifica salvo petición explícita: el flujo (.github/) y su propia configuración (.claude/). */
+export const DEFAULT_PROTECTED_PATHS = [".github/", ".claude/"];
+
 const login = z.string().regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/, { error: () => c().login });
 // Nombres de rama sin espacios ni caracteres que git rechaza.
 const branch = z.string().regex(/^(?!\/)(?!.*\.\.)[^\s~^:?*[\\]+(?<![/.])$/, { error: () => c().branchName });
 const command = z.string().trim().min(1, { error: () => c().empty });
 const repoName = z.string().regex(/^[\w.-]+\/[\w.-]+$/, { error: () => c().ownerName });
+const mcpName = z.string().regex(/^[A-Za-z0-9][\w.-]*$/, { error: () => c().mcpName });
+const networkPattern = z.string().transform((raw, ctx) => {
+  const parsed = parseNetworkPattern(raw);
+  if ("pattern" in parsed) return parsed.pattern;
+  ctx.issues.push({
+    code: "custom",
+    input: raw,
+    message: parsed.error === "tooBroad" ? c().networkTooBroad(raw) : c().networkPattern(raw),
+  });
+  return z.NEVER;
+});
 
 const schema = z
   .strictObject({
@@ -58,11 +77,19 @@ const schema = z
       .strictObject({
         model: z.string().trim().min(1).default("claude-opus-5-5"),
         timeoutMinutes: z.number().int().positive().default(45),
-        protectedPaths: z.array(z.string().trim().min(1)).default([".github/"]),
+        protectedPaths: z.array(z.string().trim().min(1)).default(DEFAULT_PROTECTED_PATHS),
       })
-      .default({ model: "claude-opus-5-5", timeoutMinutes: 45, protectedPaths: [".github/"] }),
+      .default({ model: "claude-opus-5-5", timeoutMinutes: 45, protectedPaths: DEFAULT_PROTECTED_PATHS }),
     sandbox: z
-      .strictObject({ setup: command, verify: command, image: command, template: command }).partial()
+      .strictObject({
+        setup: command,
+        verify: command,
+        image: command,
+        template: command,
+        network: z.array(networkPattern).transform((patterns) => [...new Set(patterns)]),
+        mcp: z.array(mcpName).transform((names) => [...new Set(names)]),
+      })
+      .partial()
       .default({}),
     workflows: z
       .strictObject({ repo: repoName.default(DEFAULT_WORKFLOWS_REPO) })

@@ -51,13 +51,142 @@ describe("createSbxClient", () => {
     });
   });
 
+  describe("servidores MCP del sandbox", () => {
+    it("mcpServers lee los servidores cargados con sbx inspect", async () => {
+      const runner = fakeRunner(
+        when(["inspect"], { stdout: JSON.stringify({ name: "agent-x", mcp_mode: "static", mcp_servers: ["context7", "Notion"] }) }),
+      );
+
+      await expect(createSbxClient(runner).mcpServers("agent-x")).resolves.toEqual({ mode: "static", servers: ["context7", "notion"] });
+      expect(runner.calls.map(commandLine)).toEqual(["sbx inspect agent-x --json"]);
+    });
+
+    it("mcpServers sin servidores devuelve una lista vacía", async () => {
+      const runner = fakeRunner(when(["inspect"], { stdout: JSON.stringify({ name: "agent-x", mcp_mode: "dynamic" }) }));
+
+      await expect(createSbxClient(runner).mcpServers("agent-x")).resolves.toEqual({ mode: "dynamic", servers: [] });
+    });
+
+    it("mcpServers falla con un mensaje claro si la salida no es JSON", async () => {
+      const runner = fakeRunner(when(["inspect"], { stdout: "nope" }));
+
+      await expect(createSbxClient(runner).mcpServers("agent-x")).rejects.toThrow(/sbx inspect/);
+    });
+
+    it("mcpRegistry lee los servidores registrados en la Mac con su tipo y estado", async () => {
+      const runner = fakeRunner(
+        when(["mcp", "ls"], {
+          stdout: JSON.stringify([
+            { name: "local-x", transport: "local stdio", status: "ready", type: "local" },
+            { name: "Context7", transport: "remote http", status: "needs-auth", type: "remote", next_step: "sbx mcp auth context7" },
+          ]),
+        }),
+      );
+
+      await expect(createSbxClient(runner).mcpRegistry()).resolves.toEqual([
+        { name: "local-x", type: "local", status: "ready" },
+        { name: "context7", type: "remote", status: "needs-auth" },
+      ]);
+      expect(runner.calls.map(commandLine)).toEqual(["sbx mcp ls --json"]);
+    });
+
+    it("mcpRegistry sin servidores registrados devuelve una lista vacía", async () => {
+      const runner = fakeRunner(when(["mcp", "ls"], { stdout: "No MCP servers registered\n" }));
+
+      await expect(createSbxClient(runner).mcpRegistry()).resolves.toEqual([]);
+    });
+
+    it("loadMcp y unloadMcp conectan y desconectan un servidor del gateway del sandbox", async () => {
+      const runner = fakeRunner();
+      const client = createSbxClient(runner);
+
+      await client.loadMcp("agent-x", "context7");
+      await client.unloadMcp("agent-x", "notion");
+
+      expect(runner.calls.map(commandLine)).toEqual([
+        "sbx mcp load context7 --sandbox agent-x",
+        "sbx mcp unload notion --sandbox agent-x",
+      ]);
+    });
+  });
+
+  describe("reglas de red del sandbox", () => {
+    const rule = (over: Record<string, unknown>) => ({
+      id: "r",
+      scope: "sandbox:agent-x",
+      decision: "allow",
+      resources: ["jestjs.io"],
+      editable: true,
+      provenance: { created_via: "added" },
+      ...over,
+    });
+    const policy = JSON.stringify({
+      rules: [
+        rule({ id: "global", scope: "global", resources: ["registry.npmjs.org:443"] }),
+        rule({ id: "kit", resources: ["api.anthropic.com:443"], editable: false, provenance: { created_via: "provisioned" } }),
+        rule({ id: "a", resources: ["www.i18next.com"] }),
+        rule({ id: "b", resources: ["React.i18next.com:443"] }),
+        rule({ id: "deny", decision: "deny", resources: ["evil.example.com"] }),
+        rule({ id: "otro", scope: "sandbox:agent-y", resources: ["otro.example.com"] }),
+      ],
+    });
+
+    it("networkRules lee solo las reglas allow agregadas al sandbox, en minúsculas", async () => {
+      const runner = fakeRunner(when(["policy", "ls"], { stdout: policy }));
+
+      await expect(createSbxClient(runner).networkRules("agent-x")).resolves.toEqual([
+        "www.i18next.com",
+        "react.i18next.com:443",
+      ]);
+      expect(runner.calls.map(commandLine)).toEqual(["sbx policy ls agent-x --json"]);
+    });
+
+    it("networkRules sin reglas devuelve una lista vacía", async () => {
+      const runner = fakeRunner(when(["policy", "ls"], { stdout: '{"rules":[]}' }));
+
+      await expect(createSbxClient(runner).networkRules("agent-x")).resolves.toEqual([]);
+    });
+
+    it("networkRules falla con un mensaje claro si la salida no es JSON", async () => {
+      const runner = fakeRunner(when(["policy", "ls"], { stdout: "no json" }));
+
+      await expect(createSbxClient(runner).networkRules("agent-x")).rejects.toThrow(/sbx policy ls/);
+    });
+
+    it("allowNetwork agrega todas las reglas en una sola llamada, limitada al sandbox", async () => {
+      const runner = fakeRunner();
+
+      await createSbxClient(runner).allowNetwork("agent-x", ["jestjs.io", "*.callstack.com"]);
+
+      expect(runner.calls.map(commandLine)).toEqual([
+        "sbx policy allow network jestjs.io,*.callstack.com --sandbox agent-x",
+      ]);
+    });
+
+    it("removeNetwork quita una regla del sandbox sin pedir confirmación", async () => {
+      const runner = fakeRunner();
+
+      await createSbxClient(runner).removeNetwork("agent-x", "jestjs.io");
+
+      expect(runner.calls.map(commandLine)).toEqual([
+        "sbx policy rm network --sandbox agent-x --resource jestjs.io -f",
+      ]);
+    });
+
+    it("allowNetwork propaga el error de sbx", async () => {
+      const runner = fakeRunner(when(["policy", "allow"], { exitCode: 1, stderr: "invalid network pattern" }));
+
+      await expect(createSbxClient(runner).allowNetwork("agent-x", ["x"])).rejects.toThrow(/invalid network pattern/);
+    });
+  });
+
   it("create usa clone mode, pull missing y el agente claude", async () => {
     const runner = fakeRunner();
 
     await createSbxClient(runner).create("agent-issue-7", "/repos/docker-sandbox-test");
 
     expect(runner.calls.map(commandLine)).toEqual([
-      "sbx create --clone --name agent-issue-7 --pull missing claude /repos/docker-sandbox-test",
+      "sbx create --clone --name agent-issue-7 --pull missing --static-mcp none claude /repos/docker-sandbox-test",
     ]);
     expect(runner.calls[0]?.options?.timeoutMs).toBeGreaterThan(0);
   });
@@ -68,7 +197,7 @@ describe("createSbxClient", () => {
     await createSbxClient(runner).create("agent-x", "/repos/x", "agent-node");
 
     expect(runner.calls.map(commandLine)).toEqual([
-      "sbx create --clone --name agent-x -t agent-node --pull never claude /repos/x",
+      "sbx create --clone --name agent-x -t agent-node --pull never --static-mcp none claude /repos/x",
     ]);
   });
 

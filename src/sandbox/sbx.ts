@@ -23,6 +23,33 @@ export interface SbxClient {
   removeSecret(name: string): Promise<void>;
   list(): Promise<string[]>;
   listDetailed(): Promise<{ name: string; status: string }[]>;
+  /** Hosts de las reglas `allow` agregadas a este sandbox (sin las del kit de sbx ni las globales). */
+  networkRules(name: string): Promise<string[]>;
+  /** Permite estos hosts solo en este sandbox (idempotente en sbx). */
+  allowNetwork(name: string, patterns: string[]): Promise<void>;
+  /** Quita la regla de este host del sandbox. */
+  removeNetwork(name: string, pattern: string): Promise<void>;
+  /** Servidores MCP registrados en la Mac (`sbx mcp ls`): `type` local o remote, `status` ready o needs-auth. */
+  mcpRegistry(): Promise<McpServerInfo[]>;
+  /** Modo de MCP del sandbox (`static` o `dynamic`) y servidores cargados en su gateway. */
+  mcpServers(name: string): Promise<{ mode: string; servers: string[] }>;
+  /** Conecta un servidor registrado en la Mac (`sbx mcp add`) al gateway del sandbox. */
+  loadMcp(name: string, server: string): Promise<void>;
+  unloadMcp(name: string, server: string): Promise<void>;
+}
+
+export interface McpServerInfo {
+  name: string;
+  type: string;
+  status: string;
+}
+
+interface PolicyRule {
+  scope?: string;
+  decision?: string;
+  editable?: boolean;
+  resources?: string[];
+  provenance?: { created_via?: string };
 }
 
 const TIMEOUTS = { create: 300_000, short: 60_000, remove: 120_000 };
@@ -65,7 +92,11 @@ export function createSbxClient(runner: CommandRunner): SbxClient {
     async create(name, workspacePath, template) {
       if (!isValidSandboxName(name)) throw new Error(cliMessages().sandbox.invalidName(name));
       const image = template ? ["-t", template, "--pull", "never"] : ["--pull", "missing"];
-      await sbx(["create", "--clone", "--name", name, ...image, "claude", workspacePath], TIMEOUTS.create);
+      // MCP estático y vacío: sin `mcp-add`, el agente solo ve los servidores que se cargan con `loadMcp`.
+      await sbx(
+        ["create", "--clone", "--name", name, ...image, "--static-mcp", "none", "claude", workspacePath],
+        TIMEOUTS.create,
+      );
     },
 
     async setGitHubToken(name, token) {
@@ -98,5 +129,63 @@ export function createSbxClient(runner: CommandRunner): SbxClient {
     },
 
     listDetailed,
+
+    async networkRules(name) {
+      const { stdout } = await sbx(["policy", "ls", name, "--json"]);
+      let rules: PolicyRule[];
+      try {
+        rules = (JSON.parse(stdout) as { rules?: PolicyRule[] }).rules ?? [];
+      } catch {
+        throw new Error(cliMessages().sandbox.policyNotJson(name));
+      }
+      return rules
+        .filter(
+          (rule) =>
+            rule.scope === `sandbox:${name}` &&
+            rule.decision === "allow" &&
+            rule.editable === true &&
+            rule.provenance?.created_via === "added",
+        )
+        .flatMap((rule) => rule.resources ?? [])
+        .map((resource) => resource.toLowerCase());
+    },
+
+    async allowNetwork(name, patterns) {
+      await sbx(["policy", "allow", "network", patterns.join(","), "--sandbox", name]);
+    },
+
+    async removeNetwork(name, pattern) {
+      await sbx(["policy", "rm", "network", "--sandbox", name, "--resource", pattern, "-f"]);
+    },
+
+    async mcpRegistry() {
+      const { stdout } = await sbx(["mcp", "ls", "--json"]);
+      // Sin servidores, sbx responde con texto ("No MCP servers registered") en lugar de JSON.
+      if (!stdout.trim().startsWith("[")) return [];
+      return (JSON.parse(stdout) as McpServerInfo[]).map(({ name, type, status }) => ({
+        name: name.toLowerCase(),
+        type,
+        status,
+      }));
+    },
+
+    async mcpServers(name) {
+      const { stdout } = await sbx(["inspect", name, "--json"]);
+      let data: { mcp_mode?: string; mcp_servers?: string[] };
+      try {
+        data = JSON.parse(stdout) as typeof data;
+      } catch {
+        throw new Error(cliMessages().sandbox.inspectNotJson(name));
+      }
+      return { mode: data.mcp_mode ?? "", servers: (data.mcp_servers ?? []).map((server) => server.toLowerCase()) };
+    },
+
+    async loadMcp(name, server) {
+      await sbx(["mcp", "load", server, "--sandbox", name]);
+    },
+
+    async unloadMcp(name, server) {
+      await sbx(["mcp", "unload", server, "--sandbox", name]);
+    },
   };
 }

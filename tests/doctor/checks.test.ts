@@ -17,6 +17,13 @@ import {
   formatDoctor,
   githubChecks,
   macConfigChecks,
+  runnerNodeCheck,
+  runnersNodeChecks,
+  protectedPathsCheck,
+  repoSkillsCheck,
+  sbxSkillsCheck,
+  mcpChecks,
+  networkCheck,
   requiredCliVersion,
   runnerLocalChecks,
   runnerRemoteCheck,
@@ -268,6 +275,97 @@ describe("cliVersionCheck", () => {
   });
 });
 
+describe("runnerNodeCheck", () => {
+  const nvm = (v: string) => `/Users/x/.nvm/versions/node/v${v}/bin`;
+  const current = { node: `${nvm("24.24.0")}/node`, nodeVersion: "24.24.0", version: "1.1.0" };
+  const runtime = (node: string, nodeVersion: string, cliDir = node, cliVersion = "1.1.0") => ({
+    node: `${node}/node`,
+    nodeReal: `${node}/node`,
+    nodeVersion,
+    cli: { path: `${cliDir}/agent-runner`, version: cliVersion },
+  });
+
+  it("igual que la terminal: ok", () => {
+    expect(runnerNodeCheck(runtime(nvm("24.24.0"), "24.24.0"), current)).toMatchObject({
+      section: "Runner (Mac)",
+      name: "Node del runner",
+      status: "ok",
+      detail: "Node 24.24.0 y agent-runner 1.1.0, igual que esta terminal",
+    });
+  });
+
+  it("con un node menor que 24 falla, aunque agent-runner salga de otra versión", () => {
+    const check = runnerNodeCheck(runtime(nvm("18.18.2"), "18.18.2", nvm("24.21.0")), current);
+
+    expect(check.status).toBe("fail");
+    expect(check.detail).toContain("Node 18.18.2");
+    expect(check.detail).toContain(`${nvm("18.18.2")}/node`);
+    expect(check.fix).toContain("agent-runner runner repath");
+    expect(check.fix).toContain("@1.1.0");
+  });
+
+  it("agent-runner de otra versión de Node: avisa", () => {
+    const check = runnerNodeCheck(runtime(nvm("24.24.0"), "24.24.0", nvm("24.21.0")), current);
+
+    expect(check.status).toBe("warn");
+    expect(check.detail).toContain(`${nvm("24.21.0")}/agent-runner`);
+    expect(check.detail).toContain(`${nvm("24.24.0")}/node`);
+  });
+
+  it("otra versión de agent-runner: avisa con las dos versiones", () => {
+    const check = runnerNodeCheck(runtime(nvm("24.24.0"), "24.24.0", nvm("24.24.0"), "1.0.2"), current);
+
+    expect(check.status).toBe("warn");
+    expect(check.detail).toMatch(/agent-runner 1\.0\.2.*1\.1\.0/);
+  });
+
+  it("otro node que el de la terminal: avisa con los dos", () => {
+    const check = runnerNodeCheck(runtime(nvm("24.21.0"), "24.21.0"), current);
+
+    expect(check.status).toBe("warn");
+    expect(check.detail).toMatch(/Node 24\.21\.0.*Node 24\.24\.0/);
+    expect(check.fix).toContain("agent-runner runner repath");
+  });
+
+  it("compara la ruta real del node (enlaces de Homebrew)", () => {
+    const brew = {
+      node: "/opt/homebrew/bin/node",
+      nodeReal: "/opt/homebrew/Cellar/node/26.1.0/bin/node",
+      nodeVersion: "26.1.0",
+      cli: { path: "/opt/homebrew/bin/agent-runner", version: "1.1.0" },
+    };
+    const check = runnerNodeCheck(brew, { node: "/opt/homebrew/Cellar/node/26.1.0/bin/node", nodeVersion: "26.1.0", version: "1.1.0" });
+
+    expect(check.status).toBe("ok");
+  });
+});
+
+describe("runnersNodeChecks (doctor de la Mac)", () => {
+  const current = { node: "/n/24.24.0/node", nodeVersion: "24.24.0", version: "1.1.0" };
+  const ok = { node: "/n/24.24.0/node", nodeReal: "/n/24.24.0/node", nodeVersion: "24.24.0", cli: { path: "/n/24.24.0/agent-runner", version: "1.1.0" } };
+
+  it("todos bien: un solo ok", () => {
+    expect(runnersNodeChecks([{ repo: "a/b", runtime: ok }, { repo: "c/d", runtime: ok }], current)).toEqual([
+      expect.objectContaining({ section: "Repos", name: "Node de los runners", status: "ok" }),
+    ]);
+  });
+
+  it("un chequeo por runner con problemas, con el repo en el nombre", () => {
+    const old = { ...ok, node: "/n/18/node", nodeReal: "/n/18/node", nodeVersion: "18.18.2" };
+    const checks = runnersNodeChecks(
+      [{ repo: "a/b", runtime: ok }, { repo: "c/d", runtime: old }, { repo: "e/f", runtime: undefined }],
+      current,
+    );
+
+    expect(checks.map((check) => `${check.name}/${check.status}`)).toEqual(["Node: c/d/fail", "Node: e/f/fail"]);
+    expect(checks[1]!.detail).toMatch(/no encuentra node/);
+  });
+
+  it("sin runners no muestra nada", () => {
+    expect(runnersNodeChecks([], current)).toEqual([]);
+  });
+});
+
 describe("runnerLocalChecks", () => {
   const dir = "/Users/x/.agent-runner/edcilo/web/runner";
   const plist = (session: "true" | "false") =>
@@ -290,6 +388,15 @@ describe("runnerLocalChecks", () => {
       ["SessionCreate", "ok"],
       ["PATH del runner", "ok"],
     ]);
+  });
+
+  it("con el runtime, agrega Node del runner; si node falta del PATH, solo falla el PATH", () => {
+    const current = { node: "/n/node", nodeVersion: "24.24.0", version: "1.1.0" };
+    const runtime = { node: "/n/node", nodeReal: "/n/node", nodeVersion: "24.24.0", cli: { path: "/n/agent-runner", version: "1.1.0" } };
+
+    expect(statuses(runnerLocalChecks({ ...good, runtime, current })).at(-1)).toEqual(["Node del runner", "ok"]);
+    const names = statuses(runnerLocalChecks({ ...good, missingBins: ["node"], runtime: undefined, current })).map(([name]) => name);
+    expect(names).not.toContain("Node del runner");
   });
 
   it("sin runner: falla e indica init; con el runner viejo, indica la migración", () => {
@@ -397,6 +504,185 @@ describe("sbxCheck", () => {
 
   it("una salida sin resultados reconocibles avisa", () => {
     expect(sbxCheck("command not found").status).toBe("warn");
+  });
+});
+
+describe("networkCheck", () => {
+  it("sin la clave ni reglas propias no hay nada que mostrar", () => {
+    expect(networkCheck(undefined, { exists: true, applied: [] })).toBeUndefined();
+    expect(networkCheck(undefined, { exists: false, applied: [] })).toBeUndefined();
+  });
+
+  it("sin la clave, avisa de las reglas agregadas a mano: se pierden al recrear el sandbox", () => {
+    const check = networkCheck(undefined, { exists: true, applied: ["www.i18next.com", "jestjs.io"] })!;
+
+    expect(check).toMatchObject({ section: "Sandbox", name: "Red del sandbox", status: "warn" });
+    expect(check.detail).toContain("www.i18next.com, jestjs.io");
+    expect(check.detail).toMatch(/se pierden/);
+    expect(check.fix).toMatch(/sandbox\.network/);
+  });
+
+  it("con las reglas aplicadas, las lista", () => {
+    const check = networkCheck(["jestjs.io", "www.i18next.com"], { exists: true, applied: ["www.i18next.com", "jestjs.io"] })!;
+
+    expect(check).toMatchObject({ status: "ok" });
+    expect(check.detail).toMatch(/aplicadas: jestjs\.io, www\.i18next\.com/);
+  });
+
+  it("sin sandbox todavía, dice que se aplican al crearlo", () => {
+    const check = networkCheck(["jestjs.io"], { exists: false, applied: [] })!;
+
+    expect(check).toMatchObject({ status: "ok" });
+    expect(check.detail).toMatch(/jestjs\.io.*se aplican/);
+  });
+
+  it("si difieren, dice qué falta y qué sobra, y que se sincroniza sola en la próxima tarea", () => {
+    const check = networkCheck(["jestjs.io", "reactnative.dev"], { exists: true, applied: ["jestjs.io", "viejo.example.com"] })!;
+
+    expect(check).toMatchObject({ status: "ok" });
+    expect(check.detail).toMatch(/faltan: reactnative\.dev/);
+    expect(check.detail).toMatch(/sobran: viejo\.example\.com/);
+    expect(check.detail).toMatch(/próxima tarea/);
+  });
+
+  it("una lista vacía sin reglas aplicadas no tiene reglas propias", () => {
+    expect(networkCheck([], { exists: true, applied: [] })).toMatchObject({ status: "ok", detail: expect.stringMatching(/sin reglas propias/) });
+  });
+});
+
+describe("mcpChecks", () => {
+  const registry = [
+    { name: "context7", type: "remote", status: "needs-auth" },
+    { name: "notion", type: "remote", status: "ready" },
+    { name: "local-x", type: "local", status: "ready" },
+  ];
+  const staticSandbox = { exists: true, mode: "static", servers: ["notion"] };
+
+  it("sin sandbox.mcp y con el sandbox estático no hay nada que mostrar", () => {
+    expect(mcpChecks(undefined, registry, staticSandbox)).toEqual([]);
+    expect(mcpChecks(undefined, registry, { exists: false, mode: "", servers: [] })).toEqual([]);
+  });
+
+  it("avisa si el sandbox sigue con MCP dinámico, aunque el repo no declare servidores", () => {
+    const [check] = mcpChecks(undefined, registry, { exists: true, mode: "dynamic", servers: [] });
+
+    expect(check).toMatchObject({ section: "Sandbox", name: "MCP del sandbox", status: "warn" });
+    expect(check!.detail).toMatch(/dinámico/);
+    expect(check!.fix).toMatch(/agent-runner sandbox reset/);
+  });
+
+  it("un servidor listo está bien; uno sin autorizar avisa con sbx mcp auth", () => {
+    const checks = mcpChecks(["notion", "context7"], registry, staticSandbox);
+
+    expect(checks.find((c) => c.name === "MCP notion")).toMatchObject({ status: "ok" });
+    expect(checks.find((c) => c.name === "MCP context7")).toMatchObject({
+      status: "warn",
+      fix: expect.stringMatching(/sbx mcp auth context7/),
+    });
+  });
+
+  it("un servidor que no está registrado falla con sbx mcp add", () => {
+    const [check] = mcpChecks(["linear"], registry, staticSandbox);
+
+    expect(check).toMatchObject({ name: "MCP linear", status: "fail", fix: expect.stringMatching(/sbx mcp add linear/) });
+  });
+
+  it("un servidor local falla: correría en la Mac con todos tus permisos", () => {
+    const [check] = mcpChecks(["local-x"], registry, staticSandbox);
+
+    expect(check).toMatchObject({ name: "MCP local-x", status: "fail" });
+    expect(check!.detail).toMatch(/Mac/);
+  });
+
+  it("con servidores declarados y el sandbox estático, dice cuáles están cargados", () => {
+    const checks = mcpChecks(["notion", "context7"], registry, staticSandbox);
+
+    expect(checks.find((c) => c.name === "MCP del sandbox")).toMatchObject({
+      status: "ok",
+      detail: expect.stringMatching(/cargados: notion.*próxima tarea: context7/),
+    });
+  });
+});
+
+describe("protectedPathsCheck", () => {
+  it("con .github/ y .claude/ protegidas está bien", () => {
+    expect(protectedPathsCheck([".github/", ".claude/"])).toMatchObject({
+      section: "Archivos",
+      name: "Rutas protegidas",
+      status: "ok",
+      detail: ".github/, .claude/",
+    });
+  });
+
+  it("acepta .claude sin barra o con ./", () => {
+    expect(protectedPathsCheck([".github/", ".claude"]).status).toBe("ok");
+    expect(protectedPathsCheck([".github/", "./.claude/"]).status).toBe("ok");
+  });
+
+  it("sin .claude/ avisa: el agente podría cambiar sus propias skills y configuración", () => {
+    const check = protectedPathsCheck([".github/", "infra/"]);
+
+    expect(check.status).toBe("warn");
+    expect(check.detail).toMatch(/\.claude\//);
+    expect(check.fix).toContain('protectedPaths: [".github/", "infra/", ".claude/"]');
+  });
+});
+
+describe("repoSkillsCheck", () => {
+  const skill = (name: string, description = "Use when…") => `---\nname: ${name}\ndescription: ${description}\n---\n\n# ${name}\n`;
+
+  it("sin .claude/skills no hay nada que mostrar", () => {
+    expect(repoSkillsCheck(undefined)).toBeUndefined();
+    expect(repoSkillsCheck([])).toBeUndefined();
+  });
+
+  it("lista las skills bien formadas", () => {
+    const check = repoSkillsCheck([
+      { dir: "release-codename", skillMd: skill("release-codename") },
+      { dir: "api-style", skillMd: skill("api-style") },
+    ])!;
+
+    expect(check).toMatchObject({ section: "Archivos", name: "Skills del repo", status: "ok" });
+    expect(check.detail).toContain("release-codename, api-style");
+  });
+
+  it("avisa de una carpeta sin SKILL.md y de un frontmatter sin name o description", () => {
+    const check = repoSkillsCheck([
+      { dir: "ok", skillMd: skill("ok") },
+      { dir: "vacia", skillMd: undefined },
+      { dir: "sin-desc", skillMd: "---\nname: sin-desc\n---\n" },
+      { dir: "sin-frontmatter", skillMd: "# Hola\n" },
+      { dir: "yaml-roto", skillMd: "---\nname: [x\n---\n" },
+    ])!;
+
+    expect(check.status).toBe("warn");
+    expect(check.detail).toMatch(/vacia: sin SKILL\.md/);
+    expect(check.detail).toMatch(/sin-desc: .*description/);
+    expect(check.detail).toMatch(/sin-frontmatter: .*name.*description/);
+    expect(check.detail).toMatch(/yaml-roto: /);
+    expect(check.detail).not.toMatch(/(^|; )ok:/);
+    expect(check.fix).toMatch(/SKILL\.md/);
+  });
+});
+
+describe("sbxSkillsCheck", () => {
+  it("la carpeta de skills de sbx vacía o inexistente está bien", () => {
+    expect(sbxSkillsCheck([])).toMatchObject({ section: "Sandbox", name: "Skills de sbx", status: "ok" });
+    expect(sbxSkillsCheck(undefined)).toMatchObject({ status: "ok" });
+  });
+
+  it("con contenido avisa: se montaría en todos los sandboxes", () => {
+    const check = sbxSkillsCheck(["mi-skill", ".DS_Store"]);
+
+    expect(check).toMatchObject({ status: "warn" });
+    expect(check.detail).toContain("mi-skill");
+    expect(check.detail).not.toContain(".DS_Store");
+    expect(check.detail).toMatch(/todos los sandboxes/);
+    expect(check.fix).toMatch(/\.claude\/skills/);
+  });
+
+  it("ignora los archivos ocultos del sistema", () => {
+    expect(sbxSkillsCheck([".DS_Store"]).status).toBe("ok");
   });
 });
 
