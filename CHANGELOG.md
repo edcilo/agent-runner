@@ -6,6 +6,8 @@ Versions before 1.0.0 were installed from the repository's tags and were never p
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-11
+
 ### Added
 
 - `sandbox.network` in `.github/agent-runner.yml`: hosts the repo's sandbox can reach besides the `sbx` global policy. They're applied on every task, so they survive the sandbox being recreated, and patterns that open too much (`*`, `**`, `*.com`) are rejected. `network: []` removes them.
@@ -199,7 +201,8 @@ The first public release, published to npm as `@edcilo/agent-runner`.
 - One reusable sandbox per repo, a global limit of agents on the Mac, protected paths and the sandbox environment from `.github/agent-runner.yml`, a target branch per task, and closing issues when their PR merges into any branch.
 - The version check (`--requires`) between the workflows and the CLI.
 
-[Unreleased]: https://github.com/edcilo/agent-runner/compare/v1.0.2...HEAD
+[Unreleased]: https://github.com/edcilo/agent-runner/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/edcilo/agent-runner/compare/v1.0.2...v1.1.0
 [1.0.2]: https://github.com/edcilo/agent-runner/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/edcilo/agent-runner/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/edcilo/agent-runner/compare/v0.4.1...v1.0.0
