@@ -124,6 +124,34 @@ describe("runDoctor: red del sandbox", () => {
   });
 });
 
+describe("runDoctor: rutas protegidas", () => {
+  it("avisa si agent.protectedPaths no incluye .claude/", async () => {
+    const { deps } = fakeDeps({
+      files: async () => ({
+        input: {
+          repo: REPO,
+          defaultBranch: "main",
+          config: { found: true, base: "main", baseExists: true },
+          planned: [{ path: ".github/workflows/agent-diagnose.yml", content: "", action: "keep" }],
+          initPr: undefined,
+        },
+        template: undefined,
+        protectedPaths: [".github/"],
+      }),
+    });
+
+    const checks = await runDoctor(deps, { ...options, sandboxTest: false });
+
+    expect(checks.find((check) => check.name === "Rutas protegidas")).toMatchObject({ status: "warn" });
+  });
+
+  it("sin config válido no lo revisa", async () => {
+    const checks = await runDoctor(fakeDeps().deps, { ...options, sandboxTest: false });
+
+    expect(checks.some((check) => check.name === "Rutas protegidas")).toBe(false);
+  });
+});
+
 describe("runDoctor: skills", () => {
   it("revisa las skills del repo y la carpeta de skills de sbx", async () => {
     const { deps } = fakeDeps({

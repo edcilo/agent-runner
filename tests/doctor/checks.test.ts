@@ -17,6 +17,7 @@ import {
   formatDoctor,
   githubChecks,
   macConfigChecks,
+  protectedPathsCheck,
   repoSkillsCheck,
   sbxSkillsCheck,
   mcpChecks,
@@ -498,6 +499,30 @@ describe("mcpChecks", () => {
       status: "ok",
       detail: expect.stringMatching(/cargados: notion.*próxima tarea: context7/),
     });
+  });
+});
+
+describe("protectedPathsCheck", () => {
+  it("con .github/ y .claude/ protegidas está bien", () => {
+    expect(protectedPathsCheck([".github/", ".claude/"])).toMatchObject({
+      section: "Archivos",
+      name: "Rutas protegidas",
+      status: "ok",
+      detail: ".github/, .claude/",
+    });
+  });
+
+  it("acepta .claude sin barra o con ./", () => {
+    expect(protectedPathsCheck([".github/", ".claude"]).status).toBe("ok");
+    expect(protectedPathsCheck([".github/", "./.claude/"]).status).toBe("ok");
+  });
+
+  it("sin .claude/ avisa: el agente podría cambiar sus propias skills y configuración", () => {
+    const check = protectedPathsCheck([".github/", "infra/"]);
+
+    expect(check.status).toBe("warn");
+    expect(check.detail).toMatch(/\.claude\//);
+    expect(check.fix).toContain('protectedPaths: [".github/", "infra/", ".claude/"]');
   });
 });
 

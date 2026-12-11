@@ -559,6 +559,18 @@ export function sbxCheck(diagnose: string): Check {
   };
 }
 
+// --- Rutas protegidas ---
+
+/** `agent.protectedPaths` debe incluir `.claude/`: skills y configuración del agente en el repo (D5, Fase 12). */
+export function protectedPathsCheck(paths: readonly string[]): Check {
+  const m = msg();
+  const base = { section: m.sections.files, name: m.sbx.protectedPaths };
+  const covered = paths.some((path) => path.replace(/^\.\//, "").replace(/\/+$/, "") === ".claude");
+  if (covered) return { ...base, status: "ok", detail: paths.join(", ") };
+  const line = `protectedPaths: [${[...paths, ".claude/"].map((path) => JSON.stringify(path)).join(", ")}]`;
+  return { ...base, status: "warn", detail: m.sbx.protectedPathsNoClaude(paths.join(", ")), fix: m.sbx.protectedPathsFix(line) };
+}
+
 // --- Skills ---
 
 /** Carpeta de skills de sbx: se monta en `~/.claude/skills` de todos los sandboxes, en solo lectura. */

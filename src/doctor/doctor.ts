@@ -9,6 +9,7 @@ import {
   fileChecks,
   githubChecks,
   macConfigChecks,
+  protectedPathsCheck,
   repoSkillsCheck,
   sbxSkillsCheck,
   mcpChecks,
@@ -58,6 +59,8 @@ export interface DoctorDeps {
     workflowsRepo?: string;
     /** `sandbox.network` del config; undefined sin la clave o si no se pudo leer. */
     network?: string[] | undefined;
+    /** `agent.protectedPaths` del config; undefined si no se pudo leer. */
+    protectedPaths?: string[] | undefined;
     /** `sandbox.mcp` del config; undefined sin la clave o si no se pudo leer. */
     mcp?: string[] | undefined;
   }>;
@@ -121,6 +124,7 @@ export async function runDoctor(deps: DoctorDeps, options: DoctorOptions): Promi
   const github = await section(m.sections.github, deps.github, githubChecks);
   if (github?.outcome === "refused") return checks;
   const files = await section(m.sections.files, deps.files, ({ input }) => fileChecks(input));
+  if (files?.protectedPaths) checks.push(protectedPathsCheck(files.protectedPaths));
   await section(m.sections.files, deps.repoSkills, (skills) => {
     const check = repoSkillsCheck(skills);
     return check ? [check] : [];

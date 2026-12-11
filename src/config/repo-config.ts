@@ -47,6 +47,9 @@ export interface RepoFiles {
   read(path: string, ref: string): Promise<string | undefined>;
 }
 
+/** Rutas que el agente no modifica salvo petición explícita: el flujo (.github/) y su propia configuración (.claude/). */
+export const DEFAULT_PROTECTED_PATHS = [".github/", ".claude/"];
+
 const login = z.string().regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/, { error: () => c().login });
 // Nombres de rama sin espacios ni caracteres que git rechaza.
 const branch = z.string().regex(/^(?!\/)(?!.*\.\.)[^\s~^:?*[\\]+(?<![/.])$/, { error: () => c().branchName });
@@ -74,9 +77,9 @@ const schema = z
       .strictObject({
         model: z.string().trim().min(1).default("claude-opus-5-5"),
         timeoutMinutes: z.number().int().positive().default(45),
-        protectedPaths: z.array(z.string().trim().min(1)).default([".github/"]),
+        protectedPaths: z.array(z.string().trim().min(1)).default(DEFAULT_PROTECTED_PATHS),
       })
-      .default({ model: "claude-opus-5-5", timeoutMinutes: 45, protectedPaths: [".github/"] }),
+      .default({ model: "claude-opus-5-5", timeoutMinutes: 45, protectedPaths: DEFAULT_PROTECTED_PATHS }),
     sandbox: z
       .strictObject({
         setup: command,

@@ -15,7 +15,7 @@ describe("parseRepoConfig", () => {
       project: 1,
       pullRequest: { base: "main" },
       protectedBranches: ["main"],
-      agent: { model: "claude-opus-5-5", timeoutMinutes: 45, protectedPaths: [".github/"] },
+      agent: { model: "claude-opus-5-5", timeoutMinutes: 45, protectedPaths: [".github/", ".claude/"] },
       sandbox: {},
       workflows: { repo: DEFAULT_WORKFLOWS_REPO },
       language: "es",

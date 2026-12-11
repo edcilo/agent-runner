@@ -737,6 +737,7 @@ export async function doctorCommand({ repo, sandboxTest }: { repo: string | unde
         workflowsRepo: config.workflows.repo,
         network: config.sandbox.network,
         mcp: config.sandbox.mcp,
+        protectedPaths: config.agent.protectedPaths,
       };
     },
     async secretNames() {

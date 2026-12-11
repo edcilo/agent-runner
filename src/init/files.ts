@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import type { Octokit } from "octokit";
 import { MODEL_LABELS } from "../config/models.js";
-import { REPO_CONFIG_PATH } from "../config/repo-config.js";
+import { DEFAULT_PROTECTED_PATHS, REPO_CONFIG_PATH } from "../config/repo-config.js";
 import { LANGUAGES, parseLang, type Lang } from "../i18n/index.js";
 import { DEFAULT_WORKFLOWS_REPO, WORKFLOWS_REF } from "../version.js";
 import { initMessages as msg } from "./messages.js";
@@ -229,7 +229,7 @@ export function renderRepoConfig(answers: InitAnswers, project: number): string 
     "agent:",
     `  model: ${answers.model} # ${c.model}`,
     `  timeoutMinutes: ${TIMEOUT_MINUTES}`,
-    `  protectedPaths: [".github/"] # ${c.protectedPaths}`,
+    `  protectedPaths: ${flow(DEFAULT_PROTECTED_PATHS)} # ${c.protectedPaths}`,
     "",
     ...c.sandbox,
     sandbox.length === 0 ? "sandbox: {}" : "sandbox:",
